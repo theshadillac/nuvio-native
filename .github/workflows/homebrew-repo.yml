@@ -90,11 +90,11 @@ jobs:
           [ "$(printf '%s\n' "$ipk" | wc -l)" -eq 1 ]
           has_manifest=$(gh release view "${{ steps.release.outputs.tag }}" \
             --repo "${{ github.repository }}" --json assets \
-            --jq 'any(.assets[]; .name == "com.nuvionative.app.manifest.json")')
+            --jq 'any(.assets[]; .name == "com.theshadillac.plynuvio.manifest.json")')
           if [ "$has_manifest" = "true" ]; then
             gh release download "${{ steps.release.outputs.tag }}" \
               --repo "${{ github.repository }}" \
-              --pattern 'com.nuvionative.app.manifest.json' --dir release
+              --pattern 'com.theshadillac.plynuvio.manifest.json' --dir release
           else
             echo "::notice::release has no manifest asset — generating one from the published IPK"
             debs=$(python3 ci/deps.py fetch webosbrew-toolbox --asset gen-manifest)
@@ -104,9 +104,9 @@ jobs:
               -i "https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/pkg/icon160.png" \
               -l "https://github.com/${{ github.repository }}" \
               -r false \
-              -o release/com.nuvionative.app.manifest.json
+              -o release/com.theshadillac.plynuvio.manifest.json
           fi
-          cat release/com.nuvionative.app.manifest.json
+          cat release/com.theshadillac.plynuvio.manifest.json
 
       - name: Build and validate the feed
         # The generator refuses a manifest whose id, hash, size or version disagrees with the
@@ -117,7 +117,7 @@ jobs:
           python3 ci/nuvio_homebrew.py --selftest
           python3 ci/nuvio_homebrew.py \
             --ipk "$(ls release/*.ipk)" \
-            --manifest release/com.nuvionative.app.manifest.json \
+            --manifest release/com.theshadillac.plynuvio.manifest.json \
             --sha release/ipk.sha256 \
             --tag "${{ steps.release.outputs.tag }}" \
             --repo "${{ github.repository }}" \
@@ -130,9 +130,9 @@ jobs:
           site = pathlib.Path("_site")
           repo = json.loads((site / "repo.json").read_text())
           package, = repo["packages"]
-          assert package["id"] == "com.nuvionative.app", package["id"]
+          assert package["id"] == "com.theshadillac.plynuvio", package["id"]
           assert package["manifestUrl"].startswith("https://"), package["manifestUrl"]
-          for name in ("repo.json", "com.nuvionative.app.manifest.json", "description.html", "index.html"):
+          for name in ("repo.json", "com.theshadillac.plynuvio.manifest.json", "description.html", "index.html"):
               text = (site / name).read_text()
               assert "plxnative.com" not in text, f"{name} still names the upstream domain"
           print(f"feed serves {package['title']} from {package['manifestUrl']}")

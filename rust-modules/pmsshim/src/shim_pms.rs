@@ -158,6 +158,10 @@ const DEFAULT_EPISODE_MS: i64 = 45 * 60_000;
 const DEFAULT_MOVIE_MS: i64 = 110 * 60_000;
 const SECTION_MOVIES: i64 = 1;
 const SECTION_SHOWS: i64 = 2;
+// Plyńuvio: the two libraries are named for their source, so they read apart from the Plex
+// server's own "Movies" and "TV Shows" in the library header, Library order and search.
+const SECTION_MOVIES_TITLE: &str = "Nuvio Movies";
+const SECTION_SHOWS_TITLE: &str = "Nuvio TV Shows";
 /// Where the C torrent engine's loopback serves, and the last-resort "torrents are available"
 /// marker when no URL is configured: with the engine loaded the URL is never dialled, but the
 /// stream list and the resolve gate both ask `torrent_server()` whether torrents may be offered.
@@ -7365,7 +7369,7 @@ impl Shim {
             "guid": format!("nuvio://{}/{}", p.type_, p.id),
             "type": if series { "show" } else { "movie" },
             "title": p.name, "titleSort": title_sort_key(&p.name),
-            "librarySectionID": section, "librarySectionTitle": if series { "TV Shows" } else { "Movies" },
+            "librarySectionID": section, "librarySectionTitle": if series { SECTION_SHOWS_TITLE } else { SECTION_MOVIES_TITLE },
             "librarySectionKey": format!("/library/sections/{section}"),
             "summary": p.description.clone().unwrap_or_default(),
             "thumb": poster,
@@ -8522,7 +8526,7 @@ impl Shim {
             "guid": format!("nuvio://collection/{}", collection.id),
             "type": "collection", "title": collection.name, "titleSort": collection.name,
             "index": collection.id,
-            "librarySectionID": SECTION_MOVIES, "librarySectionTitle": "Movies",
+            "librarySectionID": SECTION_MOVIES, "librarySectionTitle": SECTION_MOVIES_TITLE,
             "librarySectionKey": format!("/library/sections/{SECTION_MOVIES}"),
             "summary": collection.overview.clone().unwrap_or_default(),
             "thumb": poster, "childCount": collection.parts.len(),
@@ -9316,7 +9320,7 @@ impl Shim {
             "parentTitle": m.name, "parentThumb": m.poster.clone().unwrap_or_default(),
             "thumb": m.poster.clone().unwrap_or_default(), "art": m.background.clone().unwrap_or_default(),
             "UltraBlurColors": blur_colors(&m.poster.clone().unwrap_or_default()),
-            "librarySectionID": SECTION_SHOWS, "librarySectionTitle": "TV Shows",
+            "librarySectionID": SECTION_SHOWS, "librarySectionTitle": SECTION_SHOWS_TITLE,
             "librarySectionKey": format!("/library/sections/{SECTION_SHOWS}"),
             "summary": m.description.clone().unwrap_or_default(),
             "leafCount": eps.len(), "viewedLeafCount": viewed,
@@ -9374,7 +9378,7 @@ impl Shim {
             "art": m.background.clone().unwrap_or_default(),
             "UltraBlurColors": blur_colors(m.background.as_deref().unwrap_or_default()),
             "summary": v.overview.clone().unwrap_or_default(),
-            "librarySectionID": SECTION_SHOWS, "librarySectionTitle": "TV Shows",
+            "librarySectionID": SECTION_SHOWS, "librarySectionTitle": SECTION_SHOWS_TITLE,
             "librarySectionKey": format!("/library/sections/{SECTION_SHOWS}"),
             "duration": runtime_ms(m.runtime.as_deref()).unwrap_or(DEFAULT_EPISODE_MS),
             "addedAt": 0, "updatedAt": 0,
@@ -11133,8 +11137,8 @@ impl Shim {
             (_, ["api", ..]) => Response::json_status(404, &json!({"error": "no plex.tv here"})),
 
             (_, ["library", "sections"]) => Response::json(&container(json!({"Directory": [
-                {"key": "1", "type": "movie", "title": "Movies", "agent": "tv.plex.agents.movie", "scanner": "Plex Movie", "language": "en-US", "refreshing": false, "allowSync": false},
-                {"key": "2", "type": "show", "title": "TV Shows", "agent": "tv.plex.agents.series", "scanner": "Plex TV Series", "language": "en-US", "refreshing": false, "allowSync": false},
+                {"key": "1", "type": "movie", "title": SECTION_MOVIES_TITLE, "agent": "tv.plex.agents.movie", "scanner": "Plex Movie", "language": "en-US", "refreshing": false, "allowSync": false},
+                {"key": "2", "type": "show", "title": SECTION_SHOWS_TITLE, "agent": "tv.plex.agents.series", "scanner": "Plex TV Series", "language": "en-US", "refreshing": false, "allowSync": false},
             ]}))),
             (_, ["library", "sections", k, rest @ ..]) => {
                 self.section(req, k.parse().unwrap_or(0), rest)

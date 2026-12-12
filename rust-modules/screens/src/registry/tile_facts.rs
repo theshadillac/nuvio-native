@@ -24,7 +24,7 @@ use std::os::raw::c_int;
 use plx_data::pms::{PmsMovie, KIND_COLLECTION};
 use plx_ui::caption_policy::CaptionFacts;
 use plx_plex::plex::artwork;
-use plx_ui::tile::{DeckArt, Resume, TileFacts, TileKind};
+use plx_ui::tile::{DeckArt, Resume, Source, TileFacts, TileKind};
 
 /// The facts of a catalog row a caption policy words its lines from: every poster shelf's captions
 /// (Home, Recommended, the Library grid, the Watchlist) and the Under posters preview's tiles read
@@ -119,6 +119,7 @@ pub fn of(m: &PmsMovie) -> TileFacts<'_> {
         added_at: m.added_at,
         // No surface opts in here: a deck builds its own keys and sets this itself.
         deck: None,
+        source: Some(if m.nuvio { Source::Nuvio } else { Source::Plex }),
     }
 }
 

@@ -1113,6 +1113,11 @@ pub const TILE_MARK_INK: [f32; 4] = COOL_0;
 /// ONE veil role: every tile corner mark — the watched tick, and any unplayable mark added later —
 /// reads it, never a literal alpha.
 pub const TILE_MARK_VEIL: [f32; 4] = with_a(BLACK, 0.55);
+/// Plyńuvio: the **source mark**'s Plex chevron (`widgets::source_mark`), in Plex's own gold, which
+/// is what makes the chevron read as Plex and not as a "next" arrow. It is the resume bar's hue on
+/// purpose: the two never meet, because the bar runs along a poster's foot and this is a small
+/// glyph in its top-left corner. The Nuvio mark is Nuvio's own picture and takes no tint.
+pub const SOURCE_MARK_PLEX: [f32; 4] = AMBER_500;
 /// Letter-spacing of the Watchlist board's title (DS8; no page draws it since the Watchlist took the
 /// Library's header row): aliases the gfx text const, no literal.
 pub const TRACKING_TITLE_TIGHT: f32 = plx_gfx::text::TRACKING_TITLE_TIGHT;

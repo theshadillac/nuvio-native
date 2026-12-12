@@ -1212,6 +1212,12 @@ pub fn card_fitted(p: Painter, frame: Rect, art: Art, fan_name: Option<&str>, ra
                 if poster_mark(&m) == PosterMark::Watched {
                     watched_mark(p, r, rad);
                 }
+                // Plyńuvio: where the title comes from, in the opposite corner (`source_mark`).
+                if t != 0 {
+                    if let Some(source) = m.source {
+                        source_mark(p, r, rad, r.w, source);
+                    }
+                }
             }
         }
         Art::Thumb { key, .. } => {
@@ -1268,7 +1274,15 @@ pub fn card_fitted(p: Painter, frame: Rect, art: Art, fan_name: Option<&str>, ra
             // The row is still carried rather than dropped back to `Art::Thumb`: `still_key`'s
             // fallback chain is a property of the ITEM, and the resume bar the caller draws needs
             // it too.
-            let _ = m;
+            //
+            // Plyńuvio: the source mark is not a state, so it is not the disc this paragraph rules
+            // out; it rides a 250 tile's ratios, as the versions mark does, so a wide still wears
+            // one of the poster's size.
+            if t != 0 {
+                if let Some(source) = m.and_then(|m| m.source) {
+                    source_mark(p, r, rad, crate::consts::CARD_W * r.w / frame.w.max(1.0), source);
+                }
+            }
         }
         Art::Channel { sid, logo, number, name } => channel_tile::draw(p, frame, r, rad, f, &channel_tile::Face { sid, logo, number, name }, image),
         Art::Person { key, .. } => {
@@ -1514,6 +1528,55 @@ fn veil_tex_at(slot: &AtomicU32, mirrored: bool) -> std::os::raw::c_uint {
 /// is the case that decided against a bare tick alone.
 pub fn watched_mark(p: Painter, card: Rect, rad: f32) {
     corner_mark(p, card, rad, crate::icons::Icon::Check);
+}
+
+/// Plyńuvio: **the source mark** — where a tile's title comes from, at its TOP-LEFT corner: the
+/// Plex chevron in Plex gold ([`theme::SOURCE_MARK_PLEX`]) for a title on a Plex server, Nuvio's
+/// own logo for one from the Nuvio catalogs. A fact about the item, like the resume bar and the
+/// tick, and never a promise about the press. It is the corner mark's object mirrored, as
+/// [`versions_mark`] is: the same left veil, inset, glyph box and shadow, so the tick (top-right)
+/// and this never meet.
+///
+/// `card` is the rect actually drawn and `rad` its radius; `unit_w` is the width the ratios are
+/// taken on (the poster's own, or a 250 tile's for a wider still). Drawn only over a resolved
+/// picture: a skeleton says "loading" and wears no mark.
+pub fn source_mark(p: Painter, card: Rect, rad: f32, unit_w: f32, source: crate::tile::Source) {
+    let v = unit_w * VEIL_RATIO;
+    // A recording painter submits nothing, so it must not upload a texture either.
+    let veil = if p.is_recording() { 0 } else { veil_tex_left() };
+    p.tex(veil, Rect::new(card.x, card.y, v, v), rad, theme::TILE_MARK_VEIL);
+    let (d, ins) = tick_box(unit_w);
+    let glyph = Rect::new(card.x + ins, card.y + ins, d, d);
+    p.shadow(glyph, d * 0.5, d * TICK_SHADOW_BLUR, d * TICK_SHADOW_DY, theme::TILE_MARK_SHADOW);
+    match source {
+        crate::tile::Source::Plex => {
+            crate::icons::draw(p, crate::icons::Icon::PlexMark, glyph, theme::SOURCE_MARK_PLEX)
+        }
+        crate::tile::Source::Nuvio => {
+            let t = if p.is_recording() { 0 } else { nuvio_mark_tex() };
+            p.tex(t, glyph, 0.0, theme::TINT_WHITE);
+        }
+    }
+}
+
+/// The Nuvio logo the source mark draws, as straight-alpha RGBA built by
+/// `tools/mk-source-marks.py` from the package's own launcher icon (`pkg/largeIcon.png`).
+const NUVIO_MARK_PX: usize = 48;
+static NUVIO_MARK_RGBA: &[u8; NUVIO_MARK_PX * NUVIO_MARK_PX * 4] =
+    include_bytes!("../../../assets/marks/nuvio-mark-48.rgba");
+static NUVIO_MARK_TEX: AtomicU32 = AtomicU32::new(0);
+
+/// The Nuvio mark's texture, uploaded once on first use and reused at every size (it is drawn
+/// at the tick's ~26 px box, about half its 48 px raster, so linear filtering keeps it clean).
+fn nuvio_mark_tex() -> std::os::raw::c_uint {
+    let cached = NUVIO_MARK_TEX.load(Relaxed);
+    if cached != 0 {
+        return cached;
+    }
+    let n = NUVIO_MARK_PX as std::os::raw::c_int;
+    let tex = plx_gfx::gfx::upload_rgba(0, n, n, NUVIO_MARK_RGBA.as_ptr());
+    NUVIO_MARK_TEX.store(tex, Relaxed);
+    tex
 }
 
 /// **A tile's one corner mark**: the veil, then `icon` bare over it in the tick's slot. The watched

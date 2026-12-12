@@ -1,17 +1,17 @@
 [
   {
     "name": "stable",
-    "app_id": "com.nuvionative.app",
+    "app_id": "com.theshadillac.plynuvio",
     "object_id": "plxstate.stable"
   },
   {
     "name": "debug",
-    "app_id": "com.nuvionative.app.debug",
+    "app_id": "com.theshadillac.plynuvio.debug",
     "object_id": "plxstate.debug"
   },
   {
     "name": "nightly",
-    "app_id": "com.nuvionative.app.nightly",
+    "app_id": "com.theshadillac.plynuvio.nightly",
     "object_id": "plxstate.night"
   }
 ]

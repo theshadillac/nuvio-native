@@ -876,7 +876,7 @@ tried first. None of it is reconstructable from the code without repeating the m
   not, and every page wash with a gradient dithers on every frame (a wash of one colour has
   nothing to band and is drawn as a clear of its box).
 
-## Card marks — three marks, three meanings, and no card may blur them
+## Card marks — three marks, three meanings, and no card may blur them (plus the source mark)
 
 Library All uses the shared caption-band policy for movies, shows, seasons and collections (so does every other POSTER tile: Home's shelves,
 Recommended's poster shelves, Search's poster rows, the person page's filmography, Detail's Related and collection shelves and the Collection
@@ -923,6 +923,11 @@ its ground participate in backdrop discovery, including texture changes and UV c
   100 px, shrinking to 64);
   `resume_bar` (the full-bleed band) is for posters and `StillFooter::Shelf` stills.
 - A **`✓`** means **finished** — likewise a state, not a promise.
+- Plyńuvio: the **source mark** at the TOP-LEFT means **where the title comes from**: the Plex chevron in Plex gold
+  (`theme::SOURCE_MARK_PLEX`) for a Plex server's row, Nuvio's own logo for a Nuvio row (`widgets::source_mark`,
+  read off `TileFacts::source`, which `tile_facts::of` fills from `PmsMovie::nuvio`). A fact, not a state and not a
+  promise; it is the corner mark mirrored (the versions mark's object), drawn only over a resolved picture, on
+  posters and on `Art::Still` tiles at a 250 tile's ratios.
 
 **What a press does is a fact of the route, not of a mark**: an episode navigates to its own detail page,
 except on Continue Watching, where it opens the SHOW on the card's season

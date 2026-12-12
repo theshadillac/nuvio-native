@@ -118,6 +118,17 @@ pub struct TileFacts<'a> {
     /// `widgets::still_key`'s chain exactly, so a surface that did not opt in draws what it did
     /// before. An opted-in card whose keys are both empty is still `Some`.
     pub deck: Option<DeckArt<'a>>,
+    /// Plyńuvio: which side of the app the title comes from, for the tile's source mark
+    /// (`widgets::source_mark`). `None` draws no mark.
+    pub source: Option<Source>,
+}
+
+/// Plyńuvio: where a catalog row comes from — a Plex server, or the in-process Nuvio backend.
+/// A fact of the row (`PmsMovie::nuvio`), never a registry lookup.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Source {
+    Plex,
+    Nuvio,
 }
 
 impl Tile for TileFacts<'_> {

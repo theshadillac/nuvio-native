@@ -12,10 +12,10 @@ the hash on the television, where a mismatch is invisible until install time.
 Usage::
 
     python3 ci/nuvio_homebrew.py --selftest
-    python3 ci/nuvio_homebrew.py --ipk release/com.nuvionative.app_0.1.1_arm.ipk \\
-        --manifest release/com.nuvionative.app.manifest.json \\
+    python3 ci/nuvio_homebrew.py --ipk release/com.theshadillac.plynuvio_0.1.1_arm.ipk \\
+        --manifest release/com.theshadillac.plynuvio.manifest.json \\
         --sha release/ipk.sha256 --tag v0.1.1 \\
-        --repo Rofocale11/nuvio-native --out _site
+        --repo theshadillac/nuvio-native --out _site
 """
 from __future__ import annotations
 
@@ -29,9 +29,9 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-PACKAGE_ID = "com.nuvionative.app"
-TITLE = "Nuvio Native"
-SHORT_DESCRIPTION = "Unofficial Nuvio client for webOS TVs — native UI, no browser. GPL-3.0-or-later"
+PACKAGE_ID = "com.theshadillac.plynuvio"
+TITLE = "Plyńuvio"
+SHORT_DESCRIPTION = "Your Plex library and Nuvio streams in one native webOS app. GPL-3.0-or-later"
 MANIFEST_NAME = f"{PACKAGE_ID}.manifest.json"
 REPO_JSON = "repo.json"
 DESCRIPTION_HTML = "description.html"

@@ -28,6 +28,7 @@ on:
     # dispatch (its Actions page lists no workflow until one has run).
     branches:
       - combo-test
+      - plynuvio
 
 permissions:
   contents: write
@@ -247,23 +248,23 @@ jobs:
             -i "$icon" \
             -l "https://github.com/${{ github.repository }}" \
             -r false \
-            -o "pkg/com.nuvionative.app.manifest.json"
-          cat pkg/com.nuvionative.app.manifest.json
+            -o "pkg/com.theshadillac.plynuvio.manifest.json"
+          cat pkg/com.theshadillac.plynuvio.manifest.json
           # The hash is checked on the television and by nothing else there, so a mismatch is
           # invisible until install time. Fail the release here instead.
-          python3 - "$ipk" pkg/com.nuvionative.app.manifest.json "${{ github.ref_name }}" <<'PY'
+          python3 - "$ipk" pkg/com.theshadillac.plynuvio.manifest.json "${{ github.ref_name }}" <<'PY'
           import hashlib, json, pathlib, sys
           ipk, manifest_path, tag = sys.argv[1:]
           m = json.loads(pathlib.Path(manifest_path).read_text())
           version = tag.removeprefix("v")
           have = hashlib.sha256(pathlib.Path(ipk).read_bytes()).hexdigest()
-          if m.get("id") != "com.nuvionative.app":
+          if m.get("id") != "com.theshadillac.plynuvio":
               sys.exit(f"::error::manifest id {m.get('id')!r} is not the fork's app id")
           if str(m.get("version", "")) != version:
               sys.exit(f"::error::manifest version {m.get('version')!r} != tag {version!r}")
           if m.get("ipkHash", {}).get("sha256") != have:
               sys.exit(f"::error::manifest sha256 != artifact {have}")
-          if pathlib.Path(ipk).name != f"com.nuvionative.app_{version}_arm.ipk":
+          if pathlib.Path(ipk).name != f"com.theshadillac.plynuvio_{version}_arm.ipk":
               sys.exit(f"::error::artifact name does not match the manifest's id and version")
           if m.get("rootRequired") is not False:
               sys.exit(f"::error::manifest rootRequired is {m.get('rootRequired')!r}, want false")
@@ -335,7 +336,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: nuvio-native-homebrew-manifest
-          path: pkg/com.nuvionative.app.manifest.json
+          path: pkg/com.theshadillac.plynuvio.manifest.json
           if-no-files-found: error
 
       - name: Render the release body from the committed note
@@ -363,6 +364,6 @@ jobs:
           files: |
             pkg/*.ipk
             pkg/ipk.sha256
-            pkg/com.nuvionative.app.manifest.json
+            pkg/com.theshadillac.plynuvio.manifest.json
           body_path: dist/body.md
           generate_release_notes: true

@@ -71,3 +71,16 @@ fn a_season_row_takes_its_show_guid_from_parent_guid() {
     let row = crate::pms::parse_item(&episode, plx_plex::plex::ServerId::UNSET);
     assert_eq!(row.show_guid, decode_hex(HEX), "an episode keeps grandparentGuid");
 }
+
+/// Plyńuvio: a row knows whether it came from the Nuvio backend by its own `nuvio://` guid, the
+/// fact the poster's source mark reads; every other row (a Plex agent's guid, a local one, or none)
+/// is a Plex server's.
+#[test]
+fn a_nuvio_guid_marks_the_row_as_nuvio_and_every_other_row_as_plex() {
+    let nuvio = |json: &str| crate::pms::parse_item(&record(json), plx_plex::plex::ServerId::UNSET).nuvio;
+    assert!(nuvio(r#"{"ratingKey":"1","type":"movie","guid":"nuvio://movie/tt0111161"}"#));
+    assert!(nuvio(r#"{"ratingKey":"2","type":"episode","guid":"nuvio://episode/tt0903747:1:1"}"#));
+    assert!(!nuvio(&format!(r#"{{"ratingKey":"3","type":"movie","guid":"plex://movie/{HEX}"}}"#)));
+    assert!(!nuvio(r#"{"ratingKey":"4","type":"movie","guid":"local://4"}"#));
+    assert!(!nuvio(r#"{"ratingKey":"5","type":"movie"}"#));
+}

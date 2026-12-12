@@ -62,17 +62,17 @@ pub const ENV_STEERABLE: bool = cfg!(feature = "sim");
 ///
 /// It is a FALLBACK and a comparison value — never the answer on its own. See [`app_id`]: which
 /// app this process is depends on where it was installed, not on what it was compiled with.
-pub const STABLE_APP_ID: &str = "com.nuvionative.app";
+pub const STABLE_APP_ID: &str = "com.theshadillac.plynuvio";
 
 /// The Nuvio Native Developer Mode install directory, kept as a webOS MIGRATION source only.
 ///
 /// Fork Nuvio: this literal must name THIS fork's shipped app id — upstream's
 /// `com.beb.plxnative` is a different install. It is not the app's last resort any more: the
 /// platform states the fallback directory, and a test there holds the two together.
-const LEGACY_APP_DIR: &str = "/media/developer/apps/usr/palm/applications/com.nuvionative.app";
+const LEGACY_APP_DIR: &str = "/media/developer/apps/usr/palm/applications/com.theshadillac.plynuvio";
 
-/// **Which install this process is** — `com.nuvionative.app` for the app users get, or
-/// `com.nuvionative.app.<flavour>` for a developer build sitting beside it on the same television.
+/// **Which install this process is** — `com.theshadillac.plynuvio` for the app users get, or
+/// `com.theshadillac.plynuvio.<flavour>` for a developer build sitting beside it on the same television.
 ///
 /// Read from the INSTALL DIRECTORY, not compiled in, and that is the whole design.
 ///
@@ -132,7 +132,7 @@ fn installed_app_id(exe: &Path) -> Option<String> {
 }
 
 /// The flavour suffix of [`app_id`] — `None` for the app users get, `Some("debug")` for
-/// `com.nuvionative.app.debug`.
+/// `com.theshadillac.plynuvio.debug`.
 ///
 /// One definition, so no caller has to know how a flavour is spelled. Everything that must differ
 /// between two installs on one television — the runtime root, the session file, the plex.tv device
@@ -1284,13 +1284,13 @@ mod tests {
     fn nuvio_data_dir_has_app_id_temp_rung_before_nondurable_runtime() {
         let persistent = PathBuf::from("/media/developer/apps/usr/palm/applications/id/state/nuvio");
         let runtime = PathBuf::from("/tmp/nuvio");
-        let c = super::nuvio_data_dir_candidates("com.nuvionative.app", persistent.clone(), runtime.clone());
+        let c = super::nuvio_data_dir_candidates("com.theshadillac.plynuvio", persistent.clone(), runtime.clone());
         assert_eq!(
             c,
             vec![
-                PathBuf::from("/media/developer/com.nuvionative.app.nuvio"),
+                PathBuf::from("/media/developer/com.theshadillac.plynuvio.nuvio"),
                 persistent,
-                PathBuf::from("/media/developer/temp/com.nuvionative.app-nuvio"),
+                PathBuf::from("/media/developer/temp/com.theshadillac.plynuvio-nuvio"),
                 runtime,
             ]
         );
@@ -1310,7 +1310,7 @@ mod tests {
         let euid = unsafe { libc::geteuid() };
         let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().mode() & 0o7777;
 
-        let fresh = base.join("shared-temp").join("com.nuvionative.app-nuvio");
+        let fresh = base.join("shared-temp").join("com.theshadillac.plynuvio-nuvio");
         assert!(super::create_private_dir_with_owner(&fresh, euid));
         assert_eq!(mode(&fresh), 0o700);
         assert!(fresh.is_dir());
@@ -1382,21 +1382,21 @@ mod tests {
     #[test]
     fn the_app_id_is_the_install_directory_and_only_a_real_one() {
         use std::path::Path;
-        let dev = "/media/developer/apps/usr/palm/applications/com.nuvionative.app.debug/plxnative";
-        let hbc = "/media/cryptofs/apps/usr/palm/applications/com.nuvionative.app/plxnative";
+        let dev = "/media/developer/apps/usr/palm/applications/com.theshadillac.plynuvio.debug/plxnative";
+        let hbc = "/media/cryptofs/apps/usr/palm/applications/com.theshadillac.plynuvio/plxnative";
         let nightly =
-            "/media/developer/apps/usr/palm/applications/com.nuvionative.app.nightly/plxnative";
+            "/media/developer/apps/usr/palm/applications/com.theshadillac.plynuvio.nightly/plxnative";
         assert_eq!(
             super::installed_app_id(Path::new(dev)).as_deref(),
-            Some("com.nuvionative.app.debug")
+            Some("com.theshadillac.plynuvio.debug")
         );
         assert_eq!(
             super::installed_app_id(Path::new(hbc)).as_deref(),
-            Some("com.nuvionative.app")
+            Some("com.theshadillac.plynuvio")
         );
         assert_eq!(
             super::installed_app_id(Path::new(nightly)).as_deref(),
-            Some("com.nuvionative.app.nightly")
+            Some("com.theshadillac.plynuvio.nightly")
         );
         // A host build: the parent is `debug`, whose parent is `target-sim` — not `applications`.
         // Without this arm the simulator would mint an app called `debug`, take `/tmp/debug` as its
@@ -1427,13 +1427,13 @@ mod tests {
             None
         );
         assert_eq!(
-            "com.nuvionative.app.debug"
+            "com.theshadillac.plynuvio.debug"
                 .strip_prefix(super::STABLE_APP_ID)
                 .and_then(|r| r.strip_prefix('.')),
             Some("debug")
         );
         assert_eq!(
-            "com.nuvionative.app.nightly"
+            "com.theshadillac.plynuvio.nightly"
                 .strip_prefix(super::STABLE_APP_ID)
                 .and_then(|r| r.strip_prefix('.')),
             Some("nightly")
@@ -1458,11 +1458,11 @@ mod tests {
             return; // a host build answers from the environment first; this is the television rule
         }
         let stable = super::resolve_runtime_dir(None, None, super::STABLE_APP_ID);
-        let debug = super::resolve_runtime_dir(None, None, "com.nuvionative.app.debug");
-        let nightly = super::resolve_runtime_dir(None, None, "com.nuvionative.app.nightly");
+        let debug = super::resolve_runtime_dir(None, None, "com.theshadillac.plynuvio.debug");
+        let nightly = super::resolve_runtime_dir(None, None, "com.theshadillac.plynuvio.nightly");
         assert_eq!(stable, std::path::Path::new("/tmp"));
-        assert_eq!(debug, std::path::Path::new("/tmp/com.nuvionative.app.debug"));
-        assert_eq!(nightly, std::path::Path::new("/tmp/com.nuvionative.app.nightly"));
+        assert_eq!(debug, std::path::Path::new("/tmp/com.theshadillac.plynuvio.debug"));
+        assert_eq!(nightly, std::path::Path::new("/tmp/com.theshadillac.plynuvio.nightly"));
         assert_ne!(
             stable.join("plxnative-events.log"),
             debug.join("plxnative-events.log")
@@ -1611,7 +1611,7 @@ mod tests {
             ]
         };
         let a = named(super::STABLE_APP_ID);
-        let b = named("com.nuvionative.app.debug");
+        let b = named("com.theshadillac.plynuvio.debug");
         assert!(
             a.iter().all(|p| !b.contains(p)),
             "{a:?} and {b:?} share a session file"

@@ -66,7 +66,7 @@ RELEASE_REPO = "plyn-tv/plyn-nightly"
 SITE_ORIGIN = "https://plyn.tv"
 REPO_JSON_URL = f"{SITE_ORIGIN}/nightly/repo.json"
 GUIDE_URL = f"{SITE_ORIGIN}/nightly/"
-PACKAGE_ID = "com.nuvionative.app.nightly"
+PACKAGE_ID = "com.theshadillac.plynuvio.nightly"
 # Fork Nuvio: the Samsung constants are upstream's and unused here; this fork only publishes the webOS package id below.
 SAMSUNG_GUIDE_URL = f"{GUIDE_URL}samsung/"
 SAMSUNG_ALPHA = (
@@ -769,7 +769,7 @@ def _selftest() -> int:
         except SystemExit:
             return True
         return False
-    check(refuses({**good_manifest, "id": "com.nuvionative.app"}),
+    check(refuses({**good_manifest, "id": "com.theshadillac.plynuvio"}),
           "a manifest for the STABLE id is refused (it would install over the wrong app)")
     check(refuses(good_manifest, sha="cd" * 32), "a manifest whose sha256 differs from nightly.sha256 is refused")
     check(refuses(good_manifest, sha=""), "an empty published checksum is refused, not matched against")

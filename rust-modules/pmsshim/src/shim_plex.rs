@@ -60,12 +60,12 @@ pub fn servers(dir: Option<&Path>) -> Vec<Value> {
         "Accept: application/json".to_string(),
         format!("X-Plex-Token: {token}"),
         format!("X-Plex-Client-Identifier: {shim_id}-combo"),
-        "X-Plex-Product: Nuvio Native (combo)".to_string(),
+        "X-Plex-Product: Plynuvio".to_string(),
     ];
-    match plx_stremio::http::request_json(RESOURCES, "GET", &headers, None, plx_stremio::http::CONTROL) {
+    match plx_stremio::addon_http::request_json(RESOURCES, "GET", &headers, None, plx_stremio::addon_http::CONTROL) {
         Ok(answer) => {
             let list = servers_from(answer, shim_id);
-            eprintln!("combo: plex.tv lists {} server(s) beside Nuvio", list.len());
+            eprintln!("plynuvio: plex.tv lists {} server(s) beside Nuvio", list.len());
             *CACHE.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), list.clone()));
             list
         }
@@ -74,7 +74,7 @@ pub fn servers(dir: Option<&Path>) -> Vec<Value> {
                 plx_stremio::model::Error::Status(code) => format!("HTTP {code}"),
                 _ => "network or parse failure".to_string(),
             };
-            eprintln!("combo: plex.tv resources failed ({kind}); keeping the last list");
+            eprintln!("plynuvio: plex.tv resources failed ({kind}); keeping the last list");
             CACHE.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|(_, l)| l.clone()).unwrap_or_default()
         }
     }

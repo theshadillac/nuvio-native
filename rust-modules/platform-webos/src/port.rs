@@ -29,7 +29,7 @@ const DISPLAY: &dyn plx_os::tv::sink::DisplaySink = SINK;
 /// together.
 // Fork Nuvio: the shipped install is Nuvio Native's app id; upstream's id names a different
 // package on the set, so naming it here would point the migration source at another install.
-const INSTALL_DIR: &str = "/media/developer/apps/usr/palm/applications/com.nuvionative.app";
+const INSTALL_DIR: &str = "/media/developer/apps/usr/palm/applications/com.theshadillac.plynuvio";
 
 /// What the lower layers read: the webOS identity, key manager, Home key and toast, the storage helper
 /// and the native playback seam. The window, the bus pump and the frame probe are the loop's own, in [`PLATFORM`].
@@ -400,7 +400,7 @@ mod tests {
         assert_eq!(
             SERVICES.layout.fallback_dir,
             // Fork Nuvio: the two spellings must agree on the Nuvio Native install id.
-            "/media/developer/apps/usr/palm/applications/com.nuvionative.app"
+            "/media/developer/apps/usr/palm/applications/com.theshadillac.plynuvio"
         );
         // The same directory `paths` names as the shipped install's migration source: on a shipped (no
         // flavour) install the session candidates carry its `auth.json`.

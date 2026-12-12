@@ -53,7 +53,7 @@ class EnsureBinary(unittest.TestCase):
                     #!/bin/sh
                     case " $* " in
                       *" print-flavor "*)
-                        printf '%s\\n' debug com.nuvionative.app.debug "$0/app" "$0/run" "$0/events" 8911 fake-host
+                        printf '%s\\n' debug com.theshadillac.plynuvio.debug "$0/app" "$0/run" "$0/events" 8911 fake-host
                         ;;
                       *)
                         printf '%s\\n' deploy-called >> "{root / 'calls'}"
@@ -324,7 +324,7 @@ class GuestIdentity(unittest.TestCase):
             # parse time, in that exact order -- same shape as EnsureBinary's fake `make` above.
             (bin_dir / "make").write_text(
                 "#!/bin/sh\n"
-                "printf '%s\\n' debug com.nuvionative.app.debug /app /run /events 8911 fake-host\n",
+                "printf '%s\\n' debug com.theshadillac.plynuvio.debug /app /run /events 8911 fake-host\n",
                 encoding="utf-8",
             )
             (bin_dir / "python3").write_text(
@@ -584,7 +584,7 @@ class SoundSubcommand(unittest.TestCase):
     def _fake_make(bin_dir):
         (bin_dir / "make").write_text(
             "#!/bin/sh\n"
-            "printf '%s\\n' debug com.nuvionative.app.debug /app /run /events 8911 fake-host\n",
+            "printf '%s\\n' debug com.theshadillac.plynuvio.debug /app /run /events 8911 fake-host\n",
             encoding="utf-8",
         )
         for command in bin_dir.iterdir():
@@ -819,11 +819,11 @@ class LifecycleSubcommand(unittest.TestCase):
     """
 
     # Fork Nuvio: `background` guards that OUR app is already in front before launching the parking
-    # app over it (tv-session.sh's `before != APPID` refusal). APPID is the fork's `com.nuvionative.app.debug`
+    # app over it (tv-session.sh's `before != APPID` refusal). APPID is the fork's `com.theshadillac.plynuvio.debug`
     # (from the stubbed `make print-appid` above), so the stubbed foreground app must be that same id, not
     # upstream's `com.beb.plxnative.debug`: otherwise the guard fires and the contract under test (a launch
     # that takes, or fails to) is never reached. The guard itself is left in place in tv-session.sh.
-    def _run(self, call, *, fg="com.nuvionative.app.debug", launch_takes=True, pid_after="4242"):
+    def _run(self, call, *, fg="com.theshadillac.plynuvio.debug", launch_takes=True, pid_after="4242"):
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
             (root / "tools").mkdir()

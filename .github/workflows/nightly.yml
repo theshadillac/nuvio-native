@@ -235,7 +235,7 @@ jobs:
       # than on every push, so the cache's turnaround benefit is smaller and not worth the same
       # trade here either.
       caches: false
-      # The nightly package's own manifest (`com.nuvionative.app.nightly.manifest.json`), which
+      # The nightly package's own manifest (`com.theshadillac.plynuvio.nightly.manifest.json`), which
       # `ci/nightly.py repo-json` turns into the project's Homebrew Channel repository. It is
       # NOT the webosbrew catalogue's stable listing — that one is keyed to the stable app id
       # and release.yml alone feeds it.
@@ -309,13 +309,13 @@ jobs:
           set -euo pipefail
           mkdir -p dist
           ipk="plxnative-v${LABEL}.ipk"
-          cp raw/com.nuvionative.app.nightly_*_arm.ipk "dist/$ipk"
+          cp raw/com.theshadillac.plynuvio.nightly_*_arm.ipk "dist/$ipk"
           ( cd dist && sha256sum "$ipk" > nightly.sha256 )
           # The package's manifest, with its bare `ipkUrl` pointed at the name the .ipk has on the
           # release, so the release's own copy resolves (a bare filename is relative to the
           # manifest's URL). `ci/nightly.py repo-json` later makes it absolute for the site.
-          python3 - "raw/com.nuvionative.app.nightly.manifest.json" "$ipk" \
-            "dist/com.nuvionative.app.nightly.manifest.json" <<'PYEOF'
+          python3 - "raw/com.theshadillac.plynuvio.nightly.manifest.json" "$ipk" \
+            "dist/com.theshadillac.plynuvio.nightly.manifest.json" <<'PYEOF'
           import hashlib, json, sys
           src, ipk, dst = sys.argv[1:4]
           manifest = json.load(open(src))
@@ -384,7 +384,7 @@ jobs:
           # The release repository has none of this repository's commits, so its own copy of the
           # tag sits on its `main`; the built commit is the tag above, which the notes link.
           # Fork Rofocale11: NuvioNightly stages and publishes the manifest named for the
-          # com.nuvionative.app.nightly install (ci/nightly.py PACKAGE_ID and the Stage step above);
+          # com.theshadillac.plynuvio.nightly install (ci/nightly.py PACKAGE_ID and the Stage step above);
           # upstream's com.beb.plxnative.nightly manifest is a DIFFERENT app id and the TV would
           # refuse the package. Upstream's tag-push + separate-release-repo flow is kept intact.
           # Fork Rofocale11: the fork's manifest id names the NuvioNightly install; upstream's
@@ -396,7 +396,7 @@ jobs:
             samsung_assets=("dist/$TPK" dist/nightly-tizen.sha256 dist/tizen-log-receiver.py dist/tizen-sdl-source.tar)
           fi
           gh release create "$TAG" --repo "$release_repo" \
-            "dist/$IPK" dist/nightly.sha256 dist/com.nuvionative.app.nightly.manifest.json dist/ffmpeg-*.tar.xz dist/build-ffmpeg.sh dist/plxnative-source-*.tar.gz* \
+            "dist/$IPK" dist/nightly.sha256 dist/com.theshadillac.plynuvio.nightly.manifest.json dist/ffmpeg-*.tar.xz dist/build-ffmpeg.sh dist/plxnative-source-*.tar.gz* \
             "${samsung_assets[@]}" \
             --target main \
             --title "PlxNative $LABEL" \
@@ -422,11 +422,11 @@ jobs:
           # The published manifest must name the published package's hash — the one thing the
           # television checks on install.
           # Fork Rofocale11: verify the manifest that actually ships in this nightly — the
-          # com.nuvionative.app.nightly one (the staged asset above). Upstream's
+          # com.theshadillac.plynuvio.nightly one (the staged asset above). Upstream's
           # com.beb.plxnative.nightly name belongs to the shipping PlxNative app id and is not an
           # asset of this release, so downloading it would fail or verify the wrong hash.
-          gh release download "$TAG" --repo "$release_repo" --pattern com.nuvionative.app.nightly.manifest.json --dir verify
-          test "$(python3 -c "import json;print(json.load(open('verify/com.nuvionative.app.nightly.manifest.json'))['ipkHash']['sha256'])")" = "$(cut -d' ' -f1 dist/nightly.sha256)"
+          gh release download "$TAG" --repo "$release_repo" --pattern com.theshadillac.plynuvio.nightly.manifest.json --dir verify
+          test "$(python3 -c "import json;print(json.load(open('verify/com.theshadillac.plynuvio.nightly.manifest.json'))['ipkHash']['sha256'])")" = "$(cut -d' ' -f1 dist/nightly.sha256)"
 
       - name: Mark the Sentry release as shipped
         if: ${{ needs.plan.outputs.dry != 'true' }}

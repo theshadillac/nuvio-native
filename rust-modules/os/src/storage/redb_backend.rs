@@ -258,7 +258,7 @@ mod tests {
     use super::*;
     use super::super::state::Generation;
 
-    const SERVICE: &str = "com.nuvionative.app.storage";
+    const SERVICE: &str = "com.theshadillac.plynuvio.storage";
 
     #[test]
     fn a_redb_object_round_trips_with_a_revision_fence() {
@@ -267,7 +267,7 @@ mod tests {
         let mut rpc = RedbRpc::new(store, Flavor::Stable, SERVICE.into());
         // The addon-shaped object exercises the CAS fence without carrying a canonical state,
         // which the read-side self-heal now validates.
-        let one = json!({"_id":"nvaddons.stable","_kind":"com.nuvionative.app.storage:1","nuvio":"{}" });
+        let one = json!({"_id":"nvaddons.stable","_kind":"com.theshadillac.plynuvio.storage:1","nuvio":"{}" });
         assert_eq!(rpc.call("luna://com.palm.db/put", &json!({"objects":[one.clone()]})).unwrap()["returnValue"], true);
         let got = rpc.call("luna://com.palm.db/get", &json!({"ids":["nvaddons.stable"]})).unwrap();
         assert_eq!(got["results"][0]["nuvio"], "{}");
@@ -308,7 +308,7 @@ mod tests {
         let mut rpc = RedbRpc::new(store.clone(), Flavor::Stable, SERVICE.into());
         let foreign = json!({
             "_id": "plxstate.stable",
-            "_kind": "com.nuvionative.app.debug.storage:1",
+            "_kind": "com.theshadillac.plynuvio.debug.storage:1",
             "_rev": 1,
             "state": "{}",
         });

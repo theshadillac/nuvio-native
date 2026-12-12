@@ -47,13 +47,13 @@ class StorageServicePackage(unittest.TestCase):
     def test_archive_checker_rejects_a_packaged_helper_service(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            foreign = root / "usr/palm/services/com.nuvionative.app.debug.storage"
+            foreign = root / "usr/palm/services/com.theshadillac.plynuvio.debug.storage"
             foreign.mkdir(parents=True)
             (foreign / "plxnative-storage").write_bytes(b"\x7fELF")
             archive = root.parent / (root.name + ".tar.gz")
             try:
                 mkipk.write_targz(archive, root, "")
-                errors = mkipk.storage_archive_errors(archive.read_bytes(), "com.nuvionative.app")
+                errors = mkipk.storage_archive_errors(archive.read_bytes(), "com.theshadillac.plynuvio")
                 self.assertIn("Nuvio Native must not package a storage helper service", errors)
             finally:
                 archive.unlink(missing_ok=True)
@@ -61,11 +61,11 @@ class StorageServicePackage(unittest.TestCase):
     def test_archive_checker_rejects_obsolete_state(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            (root / "usr/palm/applications/com.nuvionative.app/state").mkdir(parents=True)
+            (root / "usr/palm/applications/com.theshadillac.plynuvio/state").mkdir(parents=True)
             archive = root.parent / (root.name + ".tar.gz")
             try:
                 mkipk.write_targz(archive, root, "")
-                errors = mkipk.storage_archive_errors(archive.read_bytes(), "com.nuvionative.app")
+                errors = mkipk.storage_archive_errors(archive.read_bytes(), "com.theshadillac.plynuvio")
                 self.assertIn("obsolete writable app state is forbidden", errors)
             finally:
                 archive.unlink(missing_ok=True)
@@ -74,12 +74,12 @@ class StorageServicePackage(unittest.TestCase):
         for name in ("session.json", "consent.json"):
             with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
-                data = root / "data/usr/palm/applications/com.nuvionative.app"
+                data = root / "data/usr/palm/applications/com.theshadillac.plynuvio"
                 data.mkdir(parents=True)
                 (data / name).write_text("{}")
                 archive = root / "data.tar.gz"
                 mkipk.write_targz(archive, root / "data", "")
-                errors = mkipk.storage_archive_errors(archive.read_bytes(), "com.nuvionative.app")
+                errors = mkipk.storage_archive_errors(archive.read_bytes(), "com.theshadillac.plynuvio")
                 self.assertIn("runtime credentials or rendezvous files must not be packaged", errors)
 
 

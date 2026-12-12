@@ -328,8 +328,8 @@ class NightlyHomebrewRepository(unittest.TestCase):
         build = code("build-package.yml")
         start = build.index("Generate the Homebrew Channel manifest")
         step = build[start:build.index("LGPL corresponding source", start)]
-        self.assertIn("app_id=com.nuvionative.app.nightly", step)
-        self.assertIn("app_id=com.nuvionative.app\n", step)
+        self.assertIn("app_id=com.theshadillac.plynuvio.nightly", step)
+        self.assertIn("app_id=com.theshadillac.plynuvio\n", step)
         self.assertIn('-o "pkg/${app_id}.manifest.json"', step)
         # the hash gate also pins the id and the version, not just the bytes
         self.assertIn("manifest['id']}_{manifest['version']}_arm.ipk", step)
@@ -342,9 +342,9 @@ class NightlyHomebrewRepository(unittest.TestCase):
 
     def test_the_manifest_is_published_with_the_release_and_checked_after(self):
         publish = job_body("nightly.yml", "publish")
-        self.assertIn("dist/com.nuvionative.app.nightly.manifest.json", publish.split("gh release create")[1].split("--target")[0])
+        self.assertIn("dist/com.theshadillac.plynuvio.nightly.manifest.json", publish.split("gh release create")[1].split("--target")[0])
         self.assertLess(publish.index("gh release create"),
-                        publish.index("--pattern com.nuvionative.app.nightly.manifest.json"))
+                        publish.index("--pattern com.theshadillac.plynuvio.nightly.manifest.json"))
 
     def test_samsung_is_optional_in_the_shared_nightly(self):
         publish = job_body("nightly.yml", "publish")

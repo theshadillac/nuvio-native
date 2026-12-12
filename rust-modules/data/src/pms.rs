@@ -124,6 +124,11 @@ pub struct PmsMovie {
     pub guid: Option<[u8; 12]>,
     /// The parent show's catalog id, from `grandparentGuid` (episode); `None` as above.
     pub show_guid: Option<[u8; 12]>,
+    /// Plyńuvio: the row came from the in-process Nuvio backend, read off its `nuvio://` guid by
+    /// [`parse_item`] (only that backend mints one, the fact `Detail`'s `is_nuvio_item` reads too).
+    /// `false` is a Plex server's row. Drives the tile's source mark.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub nuvio: bool,
     pub season_index: c_int, // season number (episode: parentIndex, or [`SEASON_UNKNOWN`]; season: index)
     pub show_title: String, // episode: grandparentTitle; season: parentTitle
     pub ep_index: c_int, // episode only: episode number within the season
@@ -625,6 +630,7 @@ pub fn parse_item(it: &plx_plex::plex::Metadata, sid: ServerId) -> PmsMovie {
     m.aired = clean(&it.originally_available_at);
     m.guid = it.guid_hex();
     m.show_guid = it.show_guid_hex();
+    m.nuvio = it.guid.starts_with("nuvio://");
     m.kind = match it.kind.as_str() {
         "show" => KIND_SHOW,
         "season" => 2,
