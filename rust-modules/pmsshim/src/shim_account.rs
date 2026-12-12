@@ -186,6 +186,9 @@ pub struct Account {
     /// synthetic boots have no account. They start signed out, and the routes
     /// that would write account state (sign-out, sign-in) refuse instead.
     synthetic: bool,
+    /// Combo fork: the shim's data directory, where `shim_plex` looks for the owner's Plex token.
+    /// `None` on a synthetic boot.
+    combo_dir: Option<std::path::PathBuf>,
 }
 
 /// A durable row stays paintable this long before a reader asks the account again. Same contract as
@@ -329,7 +332,9 @@ impl Account {
             let _ = write_session_doc(store.as_deref(), &value);
             Some(value)
         });
-        Self::from_stored(store, token, stored, false)
+        let mut account = Self::from_stored(store, token, stored, false);
+        account.combo_dir = dir.map(std::path::Path::to_path_buf);
+        account
     }
 
     /// a synthetic boot must start signed out even when this TV has a real
@@ -364,6 +369,7 @@ impl Account {
             token: token.to_string(),
             origin: Mutex::new(String::new()),
             synthetic,
+            combo_dir: None,
         }
     }
 
@@ -1055,13 +1061,19 @@ impl Account {
     fn resources(&self) -> Response {
         let origin = self.origin.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let port = origin.rsplit(':').next().and_then(|p| p.parse::<u16>().ok()).unwrap_or(0);
-        Response::json(&json!([{
+        let mut list = vec![json!({
             "name": "Nuvio", "clientIdentifier": crate::shim_core::MACHINE_ID, "provides": "server",
             "owned": true, "home": false, "ownerId": 1, "presence": true, "accessToken": self.token,
             "httpsRequired": false, "publicAddressMatches": true,
             "connections": [{"protocol": "http", "address": "127.0.0.1", "port": port, "uri": origin,
                              "local": true, "relay": false, "IPv6": false}],
-        }]))
+        })];
+        // Combo fork: the owner's real Plex servers beside Nuvio (`shim_plex`). A synthetic boot
+        // never reaches the owner's account.
+        if !self.synthetic {
+            list.extend(crate::shim_plex::servers(self.combo_dir.as_deref()));
+        }
+        Response::json(&Value::Array(list))
     }
 
     /// `{"users": [...]}`, not a bare array: the client parses this answer into

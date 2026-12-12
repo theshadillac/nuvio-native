@@ -60,6 +60,9 @@ pub mod shim_tmdb_ids;
 // carry the played source across episodes of a series, so Next keeps the
 // season-pack torrent instead of falling to a higher-ranked (and often expired) debrid URL.
 pub mod shim_source_memory;
+// Combo fork (theshadillac): the owner's real Plex servers listed beside Nuvio. Fork-owned file;
+// the only edit elsewhere is the `resources` answer in shim_account.rs.
+pub mod shim_plex;
 // the Under posters details line words Length and Age rating from the row. A thin catalog entry
 // (Nuvio's TMDB catalogs send no runtime and no rating) borrows them from the title's own meta,
 // fetched once off the request path and cached in the same MetaCache a detail open reads.
