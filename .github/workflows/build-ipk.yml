@@ -24,6 +24,10 @@ on:
   push:
     tags:
       - 'v*'
+    # Combo test: a push to this branch builds the debug package, so the fork needs no manual
+    # dispatch (its Actions page lists no workflow until one has run).
+    branches:
+      - combo-test
 
 permissions:
   contents: write
@@ -156,7 +160,7 @@ jobs:
         # fails at src/access.o with "arm-webos-linux-gnueabi-gcc: No such file or directory".
         run: |
           export PATH="$HOME/.cargo/bin:$PATH"
-          FLAVOR="${{ github.event.inputs.flavor || 'stable' }}"
+          FLAVOR="${{ github.event.inputs.flavor || (startsWith(github.ref, 'refs/heads/') && 'debug') || 'stable' }}"
           echo "Building FLAVOR=$FLAVOR RELEASE=1"
           make FLAVOR="$FLAVOR" RELEASE=1 ipk
         env:
@@ -320,7 +324,7 @@ jobs:
       - name: Upload IPK artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: nuvio-native-ipk-${{ github.event.inputs.flavor || 'stable' }}
+          name: nuvio-native-ipk-${{ github.event.inputs.flavor || (startsWith(github.ref, 'refs/heads/') && 'debug') || 'stable' }}
           path: |
             pkg/*.ipk
             pkg/ipk.sha256
