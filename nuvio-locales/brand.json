@@ -115,7 +115,7 @@
       "nl": "De bijdragers van Plyńuvio zijn alleen verantwoordelijk voor de gegevens die deze app lokaal opslaat en voor de optionele rapporten die je besluit te delen. Het oorspronkelijke PlxNative is © Gleb Linnik en bijdragers."
     },
     "settings.legal.privacy.plex_body": {
-      "en": "Plyńuvio uses your Nuvio account and the Stremio addons you configure. Metadata and artwork come from TMDB and BetterPosters. Your account provider handles the data sent to it; this app's developer does not receive it.",
+      "en": "Plyńuvio uses your Nuvio account and the Stremio addons you configure. Metadata and artwork come from TMDB and BetterPosters. With a Plex token on this television, it also asks plex.tv for the Plex servers on your account and plays from them; Plex handles that data under its own privacy policy. Your account providers handle the data sent to them; this app's developer does not receive it.",
       "es": "Plyńuvio usa tu cuenta de Nuvio y los addons de Stremio que configuras. Los metadatos y las carátulas proceden de TMDB y BetterPosters. Tu proveedor de cuenta gestiona los datos que recibe; el desarrollador de esta app no los recibe.",
       "be": "Plyńuvio выкарыстоўвае ваш уліковы запіс Nuvio і дадатак Stremio, якія вы наладзілі. Метаданыя і малюнкі паступаюць ад TMDB і BetterPosters. Ваш правайдэр уліковага запісу апрацоўвае даныя, якія яму адпраўляюцца; распрацоўшчык гэтай праграмы іх не атрымлівае.",
       "ca": "Plyńuvio utilitza el teu compte de Nuvio i els addons d'Stremio que configures. Les dades i les imatges provenen de TMDB i BetterPosters. El proveïdor del teu compte gestiona les dades que rep; el desenvolupador d'aquesta app no les rep.",

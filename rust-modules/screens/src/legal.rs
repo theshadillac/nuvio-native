@@ -32,7 +32,7 @@ mod legal_tmdb;
 /// **The one contact address the application prints.**
 /// Fork Nuvio: the fork has no upstream support mailbox, so the single contact point is the
 /// project's GitHub Issues. `screens::consent` imports it for the consent ID pages.
-pub const CONTACT_URL: &str = "github.com/Rofocale11/nuvio-native/issues";
+pub const CONTACT_URL: &str = "github.com/theshadillac/nuvio-native/issues";
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Page {
@@ -752,13 +752,14 @@ mod tests {
 
     #[test]
     fn plex_boundary_is_explicit() {
-        // Fork Nuvio: no upstream Plex services are described any more. The policy names the
-        // Nuvio account, the Stremio addons and the two artwork providers, and points at this repo.
+        // Fork Nuvio: the policy names the Nuvio account, the Stremio addons and the two artwork
+        // providers, and points at this repo. Plyńuvio: it also names the one Plex service it
+        // talks to, plex.tv's server list for the owner's own account.
         assert!(PRIVACY.contains("Stremio addons"));
         assert!(PRIVACY.contains("TMDB"));
         assert!(PRIVACY.contains("BetterPosters"));
-        assert!(!PRIVACY.to_ascii_lowercase().contains("plex"), "the policy describes no Plex service");
-        assert!(PRIVACY.contains("github.com/Rofocale11/nuvio-native"));
+        assert!(PRIVACY.contains("plex.tv"), "the policy describes the Plex connection");
+        assert!(PRIVACY.contains("github.com/theshadillac/nuvio-native"));
         assert!(!TRADEMARKS.contains("used under licence"));
     }
 

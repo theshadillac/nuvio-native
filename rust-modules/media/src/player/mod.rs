@@ -4230,7 +4230,7 @@ mod tests {
         assert_eq!(
             line,
             format!(
-                "Nuvio Native {} · webOS 4.10.2 · 43LM6300PVB · m3r · tv_pipeline",
+                "Plyńuvio {} · webOS 4.10.2 · 43LM6300PVB · m3r · tv_pipeline",
                 plx_plex::plex::identity::version()
             )
         );
