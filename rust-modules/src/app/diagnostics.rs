@@ -3356,6 +3356,8 @@ mod tests {
             }));
             text.extend(panel.chart_values.iter().cloned());
             for t in &text {
+                // Plyńuvio: the product's own name is a brand, not a translation leaking in.
+                let t = &t.replace(plx_os::brand::UI_PRODUCT, "");
                 let stray: Vec<char> = t.chars().filter(|c| !c.is_ascii() && !"·×—≤±…→".contains(*c)).collect();
                 assert!(stray.is_empty(), "{}: {t:?} carries {stray:?}", pref.tag());
             }
