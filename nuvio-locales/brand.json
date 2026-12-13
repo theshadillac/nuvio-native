@@ -305,6 +305,20 @@
       "ru": "Выйти из Plyńuvio", "pl": "Zamknij Plyńuvio", "nl": "Plyńuvio afsluiten",
       "hr": "Izađi iz Plyńuvia", "sq": "Dil nga Plyńuvio"
     },
+    "settings.account.exit_question": {
+      "description": "Plyńuvio: the question BACK on Home asks before closing the app. Keep the product name Plyńuvio as is.",
+      "en": "Exit Plyńuvio?", "es": "¿Salir de Plyńuvio?", "be": "Выйсці з Plyńuvio?",
+      "ca": "Vols sortir de Plyńuvio?", "fr": "Quitter Plyńuvio ?", "it": "Uscire da Plyńuvio?",
+      "pt": "Sair da Plyńuvio?", "de": "Plyńuvio beenden?", "hu": "Kilépsz a Plyńuvióból?",
+      "ru": "Выйти из Plyńuvio?", "pl": "Zamknąć Plyńuvio?", "nl": "Plyńuvio afsluiten?",
+      "hr": "Izaći iz Plyńuvia?", "sq": "Të dalësh nga Plyńuvio?"
+    },
+    "settings.account.exit_confirm": {
+      "description": "Plyńuvio: the answer to the exit question that closes the app (the other answer is Cancel).",
+      "en": "Exit", "es": "Salir", "be": "Выйсці", "ca": "Surt", "fr": "Quitter", "it": "Esci",
+      "pt": "Sair", "de": "Beenden", "hu": "Kilépés", "ru": "Выйти", "pl": "Zamknij", "nl": "Afsluiten",
+      "hr": "Izađi", "sq": "Dil"
+    },
     "settings.addons.syncing": {
       "description": "Settings > Addons action row while the cloud addon pull is in flight.",
       "en": "Syncing addons…", "es": "Sincronizando addons…", "be": "Сінхранізацыя дадаткаў…",

@@ -526,8 +526,8 @@ pub(crate) mod tests {
             plx_ui::a11y::conform::<MenuHost, _>(menu, cx);
             let mut keys = Vec::new();
             Focusable::<MenuHost>::a11y_elems(menu, GroupId(0), cx, &mut keys);
-            assert_eq!(keys.len(), 2);
-            for (key, id) in keys.iter().zip(["settings", "sign_out"]) {
+            assert_eq!(keys.len(), 3);
+            for (key, id) in keys.iter().zip(["settings", "exit", "sign_out"]) {
                 let a = Focusable::<MenuHost>::a11y(menu, key, cx).expect("a row projects");
                 let want = A11yPath::parse_relative(id).unwrap();
                 assert_eq!((a.path.clone(), a.role), (want.clone(), Role::Row));
@@ -726,7 +726,7 @@ impl AuthLike for MenuHost {
         let s = local(Session { account_token: "acct".into(), ..Default::default() });
         let acc = s.account(None);
         assert_eq!(rows_of(&acc, true).iter().map(|a| label(*a)).collect::<Vec<_>>(),
-            vec!["Settings", "Sign out"]);
+            vec!["Settings", "Exit Plyńuvio", "Sign out"]);
         assert_eq!(rows_of(&acc, false)[0], Action::ChangeProfile);
 
         let _serial = plx_base::testlock::serial();
@@ -848,7 +848,7 @@ impl AuthLike for MenuHost {
     fn signed_out_profile_menu_does_not_offer_playback_diagnostics() {
         let (name, rows) = menu(&Session::default(), None);
         assert_eq!(name, "Account");
-        assert_eq!(rows, vec!["Sign in", "Settings"]);
+        assert_eq!(rows, vec!["Sign in", "Settings", "Exit Plyńuvio"]);
     }
 
     /// THE BUG: a signed-in account with no Plex Home never gets a profile written, so the active
@@ -863,7 +863,7 @@ impl AuthLike for MenuHost {
         });
         let (name, rows) = menu(&s, Some(&UserRef::default()));
         assert_eq!(name, "Gleb");
-        assert_eq!(rows, vec!["Change profile", "Settings", "Sign out"]);
+        assert_eq!(rows, vec!["Change profile", "Settings", "Exit Plyńuvio", "Sign out"]);
     }
 
     /// A picked managed profile names the header even though the roster also could.
@@ -880,7 +880,7 @@ impl AuthLike for MenuHost {
         };
         let (name, rows) = menu(&s, Some(&active));
         assert_eq!(name, "Kid");
-        assert_eq!(rows, vec!["Change profile", "Settings", "Sign out"]);
+        assert_eq!(rows, vec!["Change profile", "Settings", "Exit Plyńuvio", "Sign out"]);
     }
 
     /// The roster hop looks for a NAMED entry, admin first: an admin tile that happens to carry an
@@ -906,7 +906,7 @@ impl AuthLike for MenuHost {
         });
         let (name, rows) = menu(&s, Some(&UserRef::default()));
         assert_eq!(name, "Account");
-        assert_eq!(rows, vec!["Change profile", "Settings", "Sign out"]);
+        assert_eq!(rows, vec!["Change profile", "Settings", "Exit Plyńuvio", "Sign out"]);
     }
 
     /// A server-only session (no plex.tv token) is still signed IN — it is streaming — but cannot
@@ -924,7 +924,7 @@ impl AuthLike for MenuHost {
         });
         let (name, rows) = menu(&s, None);
         assert_eq!(name, "Gleb");
-        assert_eq!(rows, vec!["Settings", "Sign out"]);
+        assert_eq!(rows, vec!["Settings", "Exit Plyńuvio", "Sign out"]);
     }
 
     /// The seam the mount actually uses: the crate-global active profile really does reach the

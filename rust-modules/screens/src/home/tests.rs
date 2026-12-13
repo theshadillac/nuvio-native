@@ -2852,9 +2852,56 @@ fn back_from_grid_folds_to_hero_before_root_back() {
         elem: HERO_PLAY_ELEM,
     };
     let (_, root, _) = step(&mut s, snapshot.view(), Some(hero), &back);
-    assert!(root
+    // Plyńuvio: the root BACK asks "Exit Plyńuvio?" instead of handing the screen to the TV.
+    assert!(s.asks_exit(), "the root BACK asks the exit question");
+    assert!(!root
         .iter()
         .any(|stamped| matches!(&stamped.fx, Fx::App(AppFx::Loop(LoopReq::BackAtRoot)))));
+}
+
+/// Plyńuvio: **BACK at Home's root asks "Exit Plyńuvio?"**, seated on *Cancel*. BACK again (or
+/// *Cancel*) stays in the app; *Exit* asks the loop to close it, and nothing ever asks for the
+/// television's Home.
+#[test]
+fn back_at_the_root_asks_to_exit_and_only_exit_closes_the_app() {
+    let _guard = plx_base::testlock::serial();
+    let mut state = plx_data::pms::PmsState::default();
+    let adapter = std::sync::Arc::new(plx_data::pms::PmsAdapter::default());
+    plx_data::pms::seed_for_test(&mut state, &adapter, 1, plx_data::pms::HubState::Ready);
+    let snapshot = plx_data::pms::hubs_snapshot(&state);
+    let back = ScreenEvent::Input(InputEvent {
+        at: Tick::default(),
+        source: Source::Sdl,
+        kind: InputKind::Key { key: Key::Back, sym: 0, wcode: 0, edge: Edge::Down, at_edge: false },
+    });
+    let loop_reqs = |out: &[Stamped<TestHost>]| out.iter().filter_map(|stamped| match &stamped.fx {
+        Fx::App(AppFx::Loop(req)) => Some(*req),
+        _ => None,
+    }).collect::<Vec<_>>();
+
+    let mut s = screen(snapshot.view());
+    s.snap.jump(0.0);
+    let hero = FocusKey { entry: s.entry, elem: HERO_PLAY_ELEM };
+    let (_, asked, _) = step(&mut s, snapshot.view(), Some(hero), &back);
+    assert!(s.asks_exit());
+    assert!(loop_reqs(&asked).is_empty(), "asking is not leaving: {:?}", loop_reqs(&asked));
+    let mut groups = Vec::new();
+    Focusable::<TestHost>::groups(&s, &cx(snapshot.view(), None), &mut groups);
+    assert_eq!(groups.iter().map(|g| g.id).collect::<Vec<_>>(), [PLAINTEXT_GROUP],
+        "the answers are the page's only group while it asks");
+
+    let cancel = Some(FocusKey { entry: s.entry, elem: PLAINTEXT_CANCEL_ELEM });
+    let (_, stayed, _) = step(&mut s, snapshot.view(), cancel, &back);
+    assert!(!s.asks_exit(), "BACK on the question is Cancel");
+    assert!(loop_reqs(&stayed).is_empty(), "Cancel stays in the app");
+
+    let mut s = screen(snapshot.view());
+    s.snap.jump(0.0);
+    let hero = FocusKey { entry: s.entry, elem: HERO_PLAY_ELEM };
+    step(&mut s, snapshot.view(), Some(hero), &back);
+    let exit = Some(FocusKey { entry: s.entry, elem: PLAINTEXT_CONNECT_ELEM });
+    let (_, left, _) = step(&mut s, snapshot.view(), exit, &ScreenEvent::PressCommit(plx_machine::machine::PressId(1)));
+    assert_eq!(loop_reqs(&left), [LoopReq::ExitApp], "Exit closes the app");
 }
 
 fn enter_target(out: &[Stamped<TestHost>]) -> Option<FocusTarget<u32>> {

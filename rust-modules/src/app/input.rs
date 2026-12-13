@@ -2275,6 +2275,9 @@ pub(crate) fn key_back(
 /// SAM's `closeByAppId` exactly as `make kill`, `tests/run.py` and `tools/tv-session.sh` already do.
 /// That is why the old `/tmp/plxnative-noexitconfirm` bypass went with the alert: it existed to let
 /// a headless caller quit by pressing BACK, and BACK is no longer a quit for anybody.
+///
+/// Plyńuvio: Home no longer reaches this — its root BACK asks "Exit Plyńuvio?" on its own alert
+/// (`screens::home`, `PlaintextAlert::open_exit`); the first consent question's still does.
 pub(crate) fn back_at_root() {
     if plx_os::tv::home::take_root_press() {
         plx_os::tv::home::go_home();

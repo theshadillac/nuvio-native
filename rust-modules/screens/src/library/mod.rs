@@ -1361,6 +1361,8 @@ impl LibraryScreen {
                 self.reseat(FocusTarget::ContainerGroup(STATUS_GROUP), fx);
                 return Handled::Yes;
             }
+            // Plyńuvio: only Home asks the exit question (`PlaintextAlert::open_exit`).
+            AlertStep::Exit => return Handled::Yes,
         }
         match ev {
             ScreenEvent::Mount | ScreenEvent::StoreChanged(..) => {

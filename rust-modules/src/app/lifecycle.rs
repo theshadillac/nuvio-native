@@ -314,11 +314,12 @@ mod root_back_tests {
         }
     }
 
-    /// A real Home instance owns its root decision and emits exactly the request whose production
-    /// performer is `back_at_root`. EntryId/InstanceId prove the root was neither replaced nor
-    /// torn down, and the container's root fallback is not accidentally entered a second time.
+    /// Plyńuvio: **a real Home instance answers its root BACK by asking "Exit Plyńuvio?"** — no
+    /// loop request, nothing asked of the platform, and the root neither replaced nor torn down
+    /// (EntryId/InstanceId). Upstream handed the screen to the television here (`back_at_root`,
+    /// still what the first consent question's root BACK does).
     #[test]
-    fn owned_home_root_back_reaches_platform_home_without_moving_the_root() {
+    fn owned_home_root_back_asks_to_exit_without_moving_the_root() {
         let _guard = plx_base::testlock::serial();
         plx_os::tv::home::release_root_press();
         let before = plx_os::tv::home::home_requests();
@@ -331,16 +332,16 @@ mod root_back_tests {
         let instance = d.nav.instance_of(entry).expect("owned Home body");
         assert!(d.top_screen().unwrap().as_any().unwrap()
             .is::<plx_screens::home::HomeScreen>());
+        let _ = rig.take_observed_loop_commands(); // the mount's own effects are not what this grades
 
         let (_, report) = crate::app::bridge::frame(&mut d, &mut rig,
             plx_machine::machine::Tick { ms: 16, dt_us: 16_000 }, vec![back_input(16)]);
-        assert!(!report.back_at_root, "Home answered its own root BACK exactly once");
-        let requests = rig.take_observed_loop_commands();
-        assert!(matches!(requests.as_slice(),
-            [plx_screens::registry::LoopReq::BackAtRoot]));
-        assert!(rig.retained.screen_command_receipts.iter().any(|(_, _, outcome)|
-            *outcome == plx_machine::machine::AppCommandOutcome::Completed));
-        assert_eq!(plx_os::tv::home::home_requests(), before + 1);
+        assert!(!report.back_at_root, "Home answered its own root BACK");
+        assert!(rig.take_observed_loop_commands().is_empty(), "asking is not leaving");
+        assert!(d.top_screen().unwrap().as_any().unwrap()
+            .downcast_ref::<plx_screens::home::HomeScreen>().unwrap().asks_exit(),
+            "the root BACK asks \"Exit Plyńuvio?\"");
+        assert_eq!(plx_os::tv::home::home_requests(), before, "nothing is asked of the platform");
         assert_eq!(d.nav.top_page().map(|page| page.id), Some(entry));
         assert_eq!(d.nav.instance_of(entry), Some(instance));
         plx_os::tv::home::release_root_press();

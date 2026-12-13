@@ -160,9 +160,15 @@ pub fn enter_group<H: Host>(fx: &mut Effects<'_, H>, to: MachineId, group: Group
 /// this first and fall through to their own when it answers `None`. It draws over whatever the
 /// host drew, registers its answers as stops once settled (a pointer hit is positional —
 /// `DecisionAlert::settled`), and turns an answer into the one [`SessionCmd`].
+///
+/// Plyńuvio: the same alert also asks **"Exit Plyńuvio?"** ([`PlaintextAlert::open_exit`]), which
+/// Home puts on BACK at its root. One sheet, one focus group and one set of host hooks serve both
+/// questions; an *Exit* answer is [`AlertStep::Exit`].
 pub struct PlaintextAlert {
     alert: DecisionAlert,
     question: PlaintextQuestion,
+    /// Which question the alert is asking (or last asked, while it fades out).
+    asking: Asking,
     group: GroupId,
     cancel: u32,
     affirm: u32,
@@ -175,6 +181,7 @@ impl PlaintextAlert {
         Self {
             alert: DecisionAlert::new(),
             question: PlaintextQuestion::new(),
+            asking: Asking::Plaintext,
             group,
             cancel,
             affirm,
@@ -206,13 +213,32 @@ impl PlaintextAlert {
     /// ([`enter_group`]) — on *Not now*.
     pub fn open<H: Host>(&mut self, machine_id: &str, sid: Option<ServerId>, to: MachineId,
         fx: &mut Effects<'_, H>) {
+        self.asking = Asking::Plaintext;
         self.question.open(&mut self.alert, machine_id, sid);
         enter_group(fx, to, self.group);
     }
 
-    /// Take the question down unanswered — its subject went away.
-    pub fn withdraw(&mut self) {
+    /// Plyńuvio: ask **"Exit Plyńuvio?"**, seating focus — on the screen `to` — on *Cancel*, so
+    /// the BACK that opened it, or an OK right after, never closes the app.
+    pub fn open_exit<H: Host>(&mut self, to: MachineId, fx: &mut Effects<'_, H>) {
         self.question.withdraw(&mut self.alert);
+        self.asking = Asking::Exit;
+        self.alert.set_tone(Tone::Neutral);
+        self.alert.open(exit_question());
+        enter_group(fx, to, self.group);
+    }
+
+    /// Is the exit question open?
+    pub fn asks_exit(&self) -> bool {
+        self.asking == Asking::Exit && self.alert.is_open()
+    }
+
+    /// Take the plaintext question down unanswered — its subject went away. The exit question has
+    /// no subject to lose, so it stays.
+    pub fn withdraw(&mut self) {
+        if self.asking == Asking::Plaintext {
+            self.question.withdraw(&mut self.alert);
+        }
     }
 
     /// Step the alert's motion.
@@ -228,20 +254,32 @@ impl PlaintextAlert {
     }
 
     /// A press on `elem`: an answer while the question is open, else `None` (not this alert's).
-    /// `Some(None)` means it was an answer but nothing was being asked.
-    pub fn press(&mut self, elem: u32) -> Option<Option<SessionCmd>> {
+    pub fn press(&mut self, elem: u32) -> Option<AlertStep> {
         if !self.is_open() || !self.owns(elem) {
             return None;
         }
-        Some(self.question.answer(&mut self.alert, elem == self.affirm))
+        Some(self.answer(elem == self.affirm))
     }
 
-    /// BACK while open: *Not now*. `None` when the alert is not open (BACK is the host's).
-    pub fn back(&mut self) -> Option<Option<SessionCmd>> {
+    /// BACK while open: *Not now* / *Cancel*. `None` when the alert is not open (BACK is the host's).
+    pub fn back(&mut self) -> Option<AlertStep> {
         if !self.is_open() {
             return None;
         }
-        Some(self.question.answer(&mut self.alert, false))
+        Some(self.answer(false))
+    }
+
+    /// The person answered the question being asked: `affirm` is *Connect* or *Exit*. The alert is
+    /// dismissed either way (an answer is never an instant hide).
+    fn answer(&mut self, affirm: bool) -> AlertStep {
+        match self.asking {
+            Asking::Plaintext => AlertStep::Answer(self.question.answer(&mut self.alert, affirm)),
+            Asking::Exit => {
+                self.alert.dismiss();
+                plx_base::eventlog::log(if affirm { "exit: the person chose Exit" } else { "exit: the person stayed" });
+                if affirm { AlertStep::Exit } else { AlertStep::Answer(None) }
+            }
+        }
     }
 
     /// **Route one screen event through the alert first.** While it is open the alert answers
@@ -262,7 +300,7 @@ impl PlaintextAlert {
                 // already answered it, and the stale focus key must not answer it twice.
                 match cx.focus.current.map(|k| k.elem) {
                     Some(elem) if self.owns(elem) => match self.press(elem) {
-                        Some(cmd) => AlertStep::Answer(cmd),
+                        Some(step) => step,
                         None => AlertStep::Done(Handled::Yes),
                     },
                     _ if self.visible() => AlertStep::Done(Handled::Yes),
@@ -277,7 +315,7 @@ impl PlaintextAlert {
                 }
                 match key {
                     Key::Back if *edge == Edge::Down => {
-                        AlertStep::Answer(self.back().flatten())
+                        self.back().unwrap_or(AlertStep::Done(Handled::Yes))
                     }
                     Key::Back | Key::Up | Key::Down => AlertStep::Done(Handled::Yes),
                     _ => AlertStep::Done(Handled::No),
@@ -366,9 +404,14 @@ impl PlaintextAlert {
         (g == self.group).then(|| self.key(entry, self.cancel))
     }
 
-    /// The answers as an accessibility id names them: `alert.not_now` and `alert.connect`.
+    /// The answers as an accessibility id names them: `alert.not_now` and `alert.connect`, or for
+    /// the exit question `alert.cancel` and `alert.exit`.
     pub fn answers(&self) -> AlertAnswers {
-        PlaintextQuestion::answer_ids(self.group, self.cancel, self.affirm).counted(self.alert.answers())
+        let ids = match self.asking {
+            Asking::Plaintext => PlaintextQuestion::answer_ids(self.group, self.cancel, self.affirm),
+            Asking::Exit => AlertAnswers::new(self.group, self.cancel, self.affirm, "cancel", "exit"),
+        };
+        ids.counted(self.alert.answers())
     }
 
     /// `Focusable::a11y` while open: `Some(answer)` — `Some(None)` for a key that is not an
@@ -400,7 +443,10 @@ impl PlaintextAlert {
             return;
         }
         self.alert.draw_scrim(f);
-        let (cancel, affirm) = PlaintextQuestion::verbs();
+        let (cancel, affirm) = match self.asking {
+            Asking::Plaintext => PlaintextQuestion::verbs(),
+            Asking::Exit => exit_verbs(),
+        };
         self.alert.draw(cancel, affirm, f.measure, f.route_navigation(), f.press);
         let frames = self.alert.frames(f.measure);
         self.frames.set(Some(frames));
@@ -431,6 +477,25 @@ pub enum AlertStep {
     /// The person answered: push the command (if any), seat focus back on the host's own
     /// controls, and return `Handled::Yes`.
     Answer(Option<SessionCmd>),
+    /// Plyńuvio: the person answered *Exit* to [`PlaintextAlert::open_exit`]: ask the loop to close
+    /// the app (`LoopReq::ExitApp`). Only a host that asks the exit question can see it.
+    Exit,
+}
+
+/// Which question a [`PlaintextAlert`] is asking.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Asking {
+    Plaintext,
+    Exit,
+}
+
+/// Plyńuvio: the exit question and its two verbs, *Cancel* / *Exit*.
+fn exit_question() -> &'static CStr {
+    plx_os::i18n::msg::settings_account_exit_question_c()
+}
+
+fn exit_verbs() -> (&'static CStr, &'static CStr) {
+    (plx_os::i18n::msg::settings_cancel_c(), plx_os::i18n::msg::settings_account_exit_confirm_c())
 }
 
 /// The offer a signed-in failure read-out speaks about, as its host caches it — the verdict and
@@ -517,6 +582,7 @@ mod tests {
                 msg::widgets_repair_action_c(),
                 PlaintextQuestion::verbs().0,
                 PlaintextQuestion::verbs().1,
+                super::exit_verbs().1,
             ];
             for label in answers {
                 let w = Button::pill_w_measured(label, theme::size::BODY, false, None, &ShippedMeasure);

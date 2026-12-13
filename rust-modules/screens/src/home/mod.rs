@@ -2412,6 +2412,11 @@ impl HomeScreen {
     /// Is a card focused that the item menu may open on now ([`Self::item_menu_card`])? The
     /// `plxnative-itemmenu` boot trigger's question, so that it queues the command only when this
     /// page would answer it.
+    /// Plyńuvio: is "Exit Plyńuvio?" up (BACK at Home's root asked it)?
+    pub fn asks_exit(&self) -> bool {
+        self.plaintext_alert.asks_exit()
+    }
+
     pub fn item_menu_reachable(&self, focus: Option<FocusKey<u32>>) -> bool {
         self.item_menu_card(focus).is_some()
     }
@@ -3826,6 +3831,11 @@ impl<H: HomeLike> Machine<H> for HomeScreen {
                 fx.invalidate(Provenance::Input);
                 return Handled::Yes;
             }
+            // Plyńuvio: *Exit* on the exit question — the loop ends as the EXIT key ends it.
+            AlertStep::Exit => {
+                fx.push(Fx::App(AppFx::Loop(LoopReq::ExitApp)));
+                return Handled::Yes;
+            }
         }
         if let ScreenEvent::Input(InputEvent { at, kind: InputKind::Key { key, edge, .. }, .. }) = ev {
             self.backdrop.note_key(*key, *edge, at.ms);
@@ -4137,7 +4147,12 @@ impl<H: HomeLike> Machine<H> for HomeScreen {
                     fx.push(Fx::App(AppFx::Home(HomeReq::FoldToHero)));
                     fx.invalidate(Provenance::Input);
                 } else {
-                    fx.push(Fx::App(AppFx::Loop(LoopReq::BackAtRoot)));
+                    // Plyńuvio: BACK at Home's root asks "Exit Plyńuvio?" on the page's own alert
+                    // (seated on Cancel). Upstream hands the screen to the television here
+                    // (`LoopReq::BackAtRoot`); the owner chose a way out of the app instead. The
+                    // remote's HOME key still sends it to the background.
+                    self.plaintext_alert.open_exit(MachineId::Instance(self.instance), fx);
+                    fx.invalidate(Provenance::Input);
                 }
                 Handled::Yes
             }

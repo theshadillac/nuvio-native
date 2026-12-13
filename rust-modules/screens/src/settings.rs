@@ -1756,6 +1756,8 @@ impl Machine<InnerHost> for RootPage {
                 self.alert_answer(cmd, cx.views.directory, fx);
                 return Handled::Yes;
             }
+            // Plyńuvio: only Home asks the exit question (`PlaintextAlert::open_exit`).
+            AlertStep::Exit => return Handled::Yes,
         }
         match ev {
             ScreenEvent::Enter(_) => {

@@ -354,8 +354,8 @@ impl AddonBackend {
 
     /// The Home-eligible catalogues as Settings > Home catalogues rows them:
     /// `(key, bare shelf title, addon display name)` in addon order. The title is
-    /// [`info`]'s heading without its multi-addon `· {addon}` suffix — the page
-    /// carries the addon as its own line, so the suffix would say it twice.
+    /// [`info`]'s heading without the `· {addon}` suffix it takes when two addons share a
+    /// title — the page carries the addon as its own line, so the suffix would say it twice.
     pub fn home_catalog_view_rows(&self) -> Vec<(String, String, String)> {
         home_view_rows_of(&self.snapshot())
     }
@@ -398,12 +398,24 @@ pub fn home_view_rows_of(set: &plx_stremio::addons::AddonSet) -> Vec<(String, St
         .collect()
 }
 
+/// A catalogue's heading (a Home shelf, the Library's Catalogs control, a search group).
+///
+/// Plyńuvio: the bare title alone. The addon's name ("· AIOMetadata | ElfHosted") is added only
+/// when another enabled addon offers a catalogue of the same title and kind, where it is what
+/// tells the two apart; on every other heading it was noise the owner asked to drop.
 fn info(set: &plx_stremio::addons::AddonSet, c: &plx_stremio::addons::CatalogRef) -> CatalogInfo {
     let addon = &set.addons[c.addon].manifest;
     let genres = c.decl.extra.iter().find(|e| e.name == "genre").map(|e| e.options.clone()).unwrap_or_default();
     let title = bare_title(c);
-    let title = if set.addons.len() > 1 && addon.id != "com.linvo.cinemeta" { format!("{title} · {}", addon.name) } else { title };
+    let title = if shares_title(set, c, &title) { format!("{title} · {}", addon.name) } else { title };
     CatalogInfo { key: c.key(set), title, type_: c.decl.type_.clone(), genres }
+}
+
+/// Does another enabled addon offer a catalogue titled `title` of `c`'s kind?
+fn shares_title(set: &plx_stremio::addons::AddonSet, c: &plx_stremio::addons::CatalogRef, title: &str) -> bool {
+    set.browse_catalogs().iter().any(|other| other.addon != c.addon
+        && other.decl.type_ == c.decl.type_
+        && bare_title(other) == title)
 }
 
 impl Backend for AddonBackend {
@@ -889,5 +901,42 @@ mod rated_meta_tests {
         let meta = rated_meta(fallback_set(), "movie", "tt0133093", &mut Vec::new())
             .expect("missing prerequisite: live network access to the public Cinemeta/Nuvio Catalog fallback addons returned no rated meta");
         assert!(meta.certification.as_deref().is_some_and(|c| !c.trim().is_empty()));
+    }
+}
+
+#[cfg(test)]
+mod heading_tests {
+    use super::*;
+
+    fn addon(set: &mut plx_stremio::addons::AddonSet, id: &str, name: &str, catalogs: serde_json::Value) {
+        let mut a = plx_stremio::addons::builtin_cinemeta();
+        a.manifest = plx_stremio::addons::parse_manifest(serde_json::json!({
+            "id": id, "name": name, "version": "1", "resources": ["catalog"],
+            "types": ["movie", "series"], "catalogs": catalogs,
+        })).expect("manifest");
+        a.transport_url = format!("https://{id}.example/manifest.json");
+        set.addons.push(a);
+    }
+
+    /// Plyńuvio: **a Home shelf is headed by its catalogue's own title**, not "· AIOMetadata |
+    /// ElfHosted"; the addon's name is added only where two addons offer the same title and kind.
+    #[test]
+    fn a_heading_names_the_addon_only_when_two_addons_share_the_title() {
+        let mut set = plx_stremio::addons::AddonSet::default();
+        addon(&mut set, "aio", "AIOMetadata | ElfHosted", serde_json::json!([
+            {"type": "movie", "id": "tmdb.popular", "name": "TMDB Popular"},
+            {"type": "series", "id": "tmdb.popular", "name": "TMDB Popular"},
+            {"type": "movie", "id": "trending", "name": "Trending"},
+        ]));
+        addon(&mut set, "other", "Other", serde_json::json!([
+            {"type": "movie", "id": "trending", "name": "Trending"},
+            {"type": "series", "id": "anime", "name": "Anime"},
+        ]));
+        let backend = AddonBackend::new(set);
+        let titles: Vec<String> = backend.catalogs().into_iter().map(|c| c.title).collect();
+        assert_eq!(titles, [
+            "TMDB Popular Movies", "TMDB Popular Series", "Trending Movies · AIOMetadata | ElfHosted",
+            "Trending Movies · Other", "Anime Series",
+        ]);
     }
 }
