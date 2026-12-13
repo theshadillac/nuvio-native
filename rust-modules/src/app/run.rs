@@ -124,6 +124,12 @@ pub(crate) unsafe fn run(app: &mut App) {
             hint_taught: &mut hint_taught, pace: None };
         plx_ui::dispatch::Dispatcher::product_frame(&mut runtime);
         if runtime.fr.present { watchdog.presented(); }
+        // Plyńuvio: the profile menu's Exit row ends the loop the way the EXIT key does; the
+        // ordinary shutdown then releases what is held.
+        if app.bridge.take_exit_request() {
+            log("Exit row: terminating");
+            app.running = false;
+        }
     }
 }
 
@@ -3660,6 +3666,11 @@ pub(super) fn execute_loop_command(req: plx_screens::registry::LoopReq,
             // has taken a `&PlaybackSession` since phase 9, and `lab::request_upload` with it).
             plx_screens::registry::LoopReq::AccountSendDiagnostics => {
                 crate::lab::request_upload("menu", &resources.player.session, &resources.adapters.player);
+            }
+            // Plyńuvio: the run loop reads this after the frame and stops (`run`).
+            plx_screens::registry::LoopReq::ExitApp => {
+                resources.theme_music.stop_immediate();
+                bridge.retained.exit_requested = true;
             }
         }
         AppCommandOutcome::Completed

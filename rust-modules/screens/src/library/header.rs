@@ -308,11 +308,21 @@ impl LibraryScreen {
         let mut widest = Vec::new();
         if self.listing == Listing::Collections { return (live, widest); }
         if self.catalogs {
-            let current = self.current_catalog(cx).unwrap_or_default();
-            let longest = H::listing(cx).catalogs().iter().map(|catalog| catalog.title.as_str())
-                .max_by(|a, b| page_header::cluster_width(&[item(*a)], cx.measure)
-                    .total_cmp(&page_header::cluster_width(&[item(*b)], cx.measure)))
-                .unwrap_or_default().to_owned();
+            // Plyńuvio: a catalog title stands in at most `CATALOG_VALUE_W`, ellipsized past it.
+            // Addon titles run long ("TMDB Popular Series · AIOMetadata | ElfHosted"), and the
+            // widest one is reserved out of the names' budget: uncapped, it folded every other
+            // library off the row, and this fork has no "…" opener to reach a folded one.
+            let fit = |title: &str| -> String {
+                if cx.measure.width_str(title, theme::size::BODY, false) <= layout::CATALOG_VALUE_W {
+                    return title.to_owned();
+                }
+                cx.measure.fit_line(title, layout::CATALOG_VALUE_W, theme::size::BODY, false).to_string_lossy().into_owned()
+            };
+            let current = fit(&self.current_catalog(cx).unwrap_or_default());
+            let longest = H::listing(cx).catalogs().iter().map(|catalog| fit(&catalog.title))
+                .max_by(|a, b| page_header::cluster_width(&[item(a.as_str())], cx.measure)
+                    .total_cmp(&page_header::cluster_width(&[item(b.as_str())], cx.measure)))
+                .unwrap_or_default();
             live.push(HeaderItem { value: (!current.is_empty()).then_some(current), fold_glyph: true,
                 a11y: Some("catalogs"), ..item(msg::library_header_catalogs()) });
             widest.push(HeaderItem { value: (!longest.is_empty()).then_some(longest), fold_glyph: true,

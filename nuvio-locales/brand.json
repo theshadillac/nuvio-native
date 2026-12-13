@@ -297,6 +297,14 @@
       "ru": "Синхронизировать дополнения", "pl": "Synchronizuj dodatki", "nl": "Addons synchroniseren",
       "hr": "Sinkroniziraj dodatke", "sq": "Sync addons"
     },
+    "settings.account.exit": {
+      "description": "Profile menu row (Plyńuvio): close the app completely, as the remote's EXIT key does. Keep the product name Plyńuvio as is.",
+      "en": "Exit Plyńuvio", "es": "Salir de Plyńuvio", "be": "Выйсці з Plyńuvio",
+      "ca": "Surt de Plyńuvio", "fr": "Quitter Plyńuvio", "it": "Esci da Plyńuvio",
+      "pt": "Sair da Plyńuvio", "de": "Plyńuvio beenden", "hu": "Kilépés a Plyńuvióból",
+      "ru": "Выйти из Plyńuvio", "pl": "Zamknij Plyńuvio", "nl": "Plyńuvio afsluiten",
+      "hr": "Izađi iz Plyńuvia", "sq": "Dil nga Plyńuvio"
+    },
     "settings.addons.syncing": {
       "description": "Settings > Addons action row while the cloud addon pull is in flight.",
       "en": "Syncing addons…", "es": "Sincronizando addons…", "be": "Сінхранізацыя дадаткаў…",

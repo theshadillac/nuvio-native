@@ -1,6 +1,7 @@
 //! The **profile menu** — a registered `Style::Sheet` surface on the shared `ModalStack`, opened
 //! from the top-left profile chip. Switch Plex Home profile ("Change profile" → who's-watching),
-//! "Sign out", "Sign in", Settings, and — in a lab build — "Send diagnostics".
+//! "Sign out", "Sign in", Settings, "Exit Plyńuvio" (this fork: the one in-app way to close the
+//! app), and — in a lab build — "Send diagnostics".
 //!
 //! **Navigation owns its lifetime, its phase, its input scope and its dim.** It was
 //! `ui/account_menu.rs` — a `Popover` plus three `static mut`s (`POP`, `TABLE`, `ROWS`) driven by
@@ -64,6 +65,10 @@ pub enum Action {
     /// (`docs/lab-diagnostics.md` §7). Never offered in any other build —
     /// [`plx_os::labcfg::menu_row_enabled`] is `false` at compile time.
     SendDiagnostics,
+    /// Plyńuvio: **close the app**, as the remote's EXIT key does (`Key::Exit`). BACK and HOME on
+    /// webOS only send it to the background, so this is the one in-app way out. It sits below
+    /// Settings, never where the menu opens, and away from *Sign out*.
+    Exit,
 }
 
 /// A row's identity IS its action. Its focus key is hand-assigned, never the enum's discriminant,
@@ -76,6 +81,7 @@ impl FormId for Action {
             Action::SignOut => 3,
             Action::Settings => 4,
             Action::SendDiagnostics => 5,
+            Action::Exit => 6,
         })
     }
     fn a11y(&self) -> Option<&'static str> {
@@ -85,6 +91,7 @@ impl FormId for Action {
             Action::SignOut => "sign_out",
             Action::Settings => "settings",
             Action::SendDiagnostics => "send_diagnostics",
+            Action::Exit => "exit",
         })
     }
 }
@@ -172,6 +179,7 @@ fn label(a: Action) -> &'static str {
         Action::SignOut => plx_os::i18n::msg::settings_account_sign_out(),
         Action::Settings => plx_os::i18n::msg::settings_account_settings(),
         Action::SendDiagnostics => plx_os::i18n::msg::settings_account_diagnostics(),
+        Action::Exit => plx_os::i18n::msg::settings_account_exit(),
     }
 }
 
@@ -202,6 +210,8 @@ fn account_form(inputs: &AccountInputs) -> (String, Form<Action, Action, Infalli
         (Action::SignIn, !signed_in),
         (Action::Settings, true),
         (Action::SendDiagnostics, inputs.lab),
+        // Plyńuvio: the way out of the app, in every account state, above Sign out's rule.
+        (Action::Exit, true),
     ];
     for (action, offered) in rows {
         sec = sec.item_if(offered, action, RowKind::Button, action, action_row(action));
@@ -317,6 +327,7 @@ impl AccountMenuScreen {
                     Action::SignOut => LoopReq::AccountSignOut,
                     Action::Settings => LoopReq::OpenSettings(crate::registry::SettingsPage::Root),
                     Action::SendDiagnostics => LoopReq::AccountSendDiagnostics,
+                    Action::Exit => LoopReq::ExitApp,
                 };
                 fx.push(Fx::App(AppFx::Loop(req)));
                 fx.push(Fx::Nav(NavOp::Dismiss(self.entry)));
@@ -541,7 +552,7 @@ pub(crate) mod tests {
         let read = published(true);
         let mut menu = AccountMenuScreen::new(EntryId(0));
         tick(&mut menu, &read);
-        assert_eq!(menu_rows(&menu), [Action::Settings, Action::SignOut], "rig: the rows this test names");
+        assert_eq!(menu_rows(&menu), [Action::Settings, Action::Exit, Action::SignOut], "rig: the rows this test names");
         let cx = cx_of(&read);
         read_menu(&menu, &cx)
     }
@@ -745,7 +756,7 @@ impl AuthLike for MenuHost {
         let mut menu = AccountMenuScreen::new(EntryId(0));
         tick(&mut menu, &published(true));
         assert!(!menu_rows(&menu).contains(&Action::ChangeProfile), "rig: the roster was refused");
-        assert_eq!(menu_rows(&menu), [Action::Settings, Action::SignOut], "rig: Sign out is behind Settings");
+        assert_eq!(menu_rows(&menu), [Action::Settings, Action::Exit, Action::SignOut], "rig: Sign out is behind Settings");
         assert_ne!(menu.menu.form().selected_id(), Some(&Action::SignOut),
             "the menu opened focused on Sign out");
         assert_eq!(menu.menu.form().selected_id(), Some(&Action::Settings));
@@ -1028,12 +1039,12 @@ impl AuthLike for MenuHost {
     #[test]
     fn each_account_state_offers_its_rows_in_order() {
         assert_eq!(rows_of(&Session::default().account(None), false),
-            [Action::SignIn, Action::Settings]);
+            [Action::SignIn, Action::Settings, Action::Exit]);
         let s = local(Session { account_token: "acct".into(), ..Default::default() });
         assert_eq!(rows_of(&s.account(None), false),
-            [Action::ChangeProfile, Action::Settings, Action::SignOut]);
+            [Action::ChangeProfile, Action::Settings, Action::Exit, Action::SignOut]);
         assert_eq!(rows_of(&local(Session::default()).account(None), false),
-            [Action::Settings, Action::SignOut]);
+            [Action::Settings, Action::Exit, Action::SignOut]);
     }
 
     /// **The menu does not head itself with what the chip above it already says** (N-c: "DEMO" over the
@@ -1081,6 +1092,23 @@ impl AuthLike for MenuHost {
             assert!(t.id_at(n - 3).is_some(), "{why}: and the rows it closes sit above that");
         }
         assert!(!rows_of(&Session::default().account(None), false).contains(&Action::SignOut));
+    }
+
+    /// Plyńuvio: **Exit is offered in every account state, never as the row the menu opens on**, and
+    /// picking it asks the loop to close the app.
+    #[test]
+    fn exit_is_offered_everywhere_and_never_where_the_menu_opens() {
+        let signed_in = local(Session { account_token: "acct".into(), ..Default::default() });
+        for (account, why) in [(Session::default().account(None), "signed out"),
+            (signed_in.account(None), "signed in"), (local(Session::default()).account(None), "server only")] {
+            let rows = rows_of(&account, false);
+            assert!(rows.contains(&Action::Exit), "{why}: no Exit row in {rows:?}");
+            assert_ne!(rows.first(), Some(&Action::Exit), "{why}: Exit is never the first row");
+            let mut t = FormTable::<Action, Action, Infallible>::new(crate::registry::BAND);
+            t.set(account_form(&AccountInputs::of(&account, false)).1, None);
+            assert_ne!(t.opening_key(), Some(Action::Exit.key()), "{why}: the menu never opens on Exit");
+        }
+        assert_eq!(label(Action::Exit), "Exit Plyńuvio");
     }
 
     /// Reordering the form moves no focus key and no behaviour: two forms that differ only in the

@@ -490,11 +490,32 @@ fn the_widest_catalog_title_reserves_a_stable_budget() {
         let mut catalogs = test_catalogs();
         catalogs.push(plx_data::browse::CatalogEntry { key: long.into(), title: long.into(), active: false });
         let (fixture, page, engine) = grid_page_with_catalogs(3, catalogs, Some(active));
-        let (left, widest) = page.header_left(&fixture.cx(&engine));
+        let cx = fixture.cx(&engine);
+        let (left, widest) = page.header_left(&cx);
+        // Plyńuvio: a title wider than the control's cap stands in ellipsized.
+        let fit = |t: &str| if cx.measure.width_str(t, plx_ui::theme::size::BODY, false) <= super::layout::CATALOG_VALUE_W {
+            t.to_owned()
+        } else {
+            cx.measure.fit_line(t, super::layout::CATALOG_VALUE_W, plx_ui::theme::size::BODY, false).to_string_lossy().into_owned()
+        };
         assert_eq!(left.len(), 2, "Catalogs then Recommended");
-        assert_eq!(widest[0].value.as_deref(), Some(long), "the widest title is reserved");
-        assert_eq!(left[0].value.as_deref(), Some(title), "the active title is drawn");
+        assert_eq!(widest[0].value.as_deref(), Some(fit(long).as_str()), "the widest title is reserved");
+        assert_eq!(left[0].value.as_deref(), Some(fit(title).as_str()), "the active title is drawn");
     }
+}
+
+/// Plyńuvio: **a long catalog title cannot fold the other libraries off the row.** This fork has no
+/// "…" opener, so a folded library could not be reached at all (the owner's Plex "TV Shows" vanished
+/// from the row once "Nuvio TV Shows" listed "TMDB Popular Series · AIOMetadata | ElfHosted").
+#[test]
+fn a_long_catalog_title_leaves_the_library_names_on_the_row() {
+    let _guard = plx_base::testlock::serial();
+    let long = "TMDB Popular Series · AIOMetadata | ElfHosted · the longest catalog an addon could name";
+    let mut catalogs = test_catalogs();
+    catalogs.push(plx_data::browse::CatalogEntry { key: long.into(), title: long.into(), active: false });
+    let (_, page, _) = grid_page_with_catalogs(2, catalogs, Some(long));
+    assert!(page.folded.is_empty(), "no library is folded off the row: {:?}", page.folded);
+    assert_eq!(page.libraries.len(), 2, "both libraries keep their pill");
 }
 
 /// **The names are packed against a budget that does not depend on which catalog is in force**:

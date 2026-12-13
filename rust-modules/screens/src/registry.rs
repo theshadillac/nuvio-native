@@ -2090,6 +2090,9 @@ pub enum LoopReq {
     /// Lab builds only, and it changes no route: the tester stays where they were and the toast
     /// says what happened.
     AccountSendDiagnostics,
+    /// Plyńuvio: the profile menu's *Exit* row. The loop ends exactly as the remote's EXIT key
+    /// ends it (`Key::Exit`): the run loop stops, then the ordinary shutdown releases what is held.
+    ExitApp,
 }
 
 /// Any host that carries this bundle. The screens under `screens/` are written against it, so the

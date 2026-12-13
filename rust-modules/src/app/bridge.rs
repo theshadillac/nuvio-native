@@ -763,6 +763,9 @@ pub(crate) struct BridgeRetained {
     // Fork Nuvio: the (sid, rk) dedup for focus-dwell shim metadata warms, with a 60 s TTL.
     // Lives in the app runner (not the screen machine), so a refused worker can release its key.
     warm_dedup: WarmDedup,
+    /// Plyńuvio: the profile menu's *Exit* row was picked (`LoopReq::ExitApp`). The run loop reads
+    /// it after the frame ([`BridgeRetained::take_exit_request`]) and stops, as the EXIT key does.
+    pub(super) exit_requested: bool,
     /// Host IO chosen at boot: production trigger reader, or an explicit neutral/scripted reader.
     metadata_alt_host: fn(plx_data::metadata::AltStandInReq, Option<&str>) -> plx_data::metadata::AltStandInAnswer,
     /// How many store jobs a pump had to start because their sender left them on a store's outbox
@@ -937,6 +940,12 @@ impl Bridge<'_> {
 }
 
 impl BridgeRetained {
+    /// Plyńuvio: whether the profile menu asked to close the app since the last call (it is
+    /// answered once).
+    pub(super) fn take_exit_request(&mut self) -> bool {
+        std::mem::take(&mut self.exit_requested)
+    }
+
     /// The wall time of this frame's clock reading: `None` where there is no reading or the zone's
     /// offset could not be read ([`super::clock::Reading::wall`]).
     fn wall(&self) -> Option<plx_ui::fmt::Wall> {
@@ -1206,6 +1215,7 @@ impl BridgeRetained {
             trace_save: None,
             nuvio_results: Default::default(),
             warm_dedup: WarmDedup::new(),
+            exit_requested: false,
             media_delete: Default::default(),
             deleted_media: Vec::new(),
             metadata_alt_host: crate::dev::scenarios::metadata_alt_stand_in,
@@ -6433,6 +6443,9 @@ mod session_resource_tests;
 #[cfg(test)]
 #[path = "recording_erasure_tests.rs"]
 mod recording_erasure_tests;
+#[cfg(test)]
+#[path = "exit_row_tests.rs"]
+mod exit_row_tests;
 #[cfg(test)]
 #[path = "consent_owner_tests.rs"]
 mod consent_owner_tests;
