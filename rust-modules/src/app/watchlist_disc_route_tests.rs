@@ -72,10 +72,14 @@ fn the_home_heros_disc_adds_then_removes_the_title_by_keys() {
     assert_eq!(w.writes(), vec![(HEX, Intent::Add), (HEX, Intent::Remove)], "OK again sends the removal");
     assert_eq!(home_disc(&w), Some((HEX, Membership::Off)), "and the face goes back");
 
+    // Plyńuvio: BACK at Home's root asks "Exit Plyńuvio?" (focus on its Cancel); BACK again stays.
     w.press(Key::Back);
     assert!(w.on(&AppArg::Home), "BACK on the disc leaves Home on top");
     assert!(!menu_up(&w), "and opens no menu");
-    assert_eq!(w.elem(), disc, "with focus where it was");
+    assert!(home(&w).asks_exit(), "it asks whether to exit");
+    w.press(Key::Back);
+    assert!(!home(&w).asks_exit(), "BACK again is Cancel");
+    assert!(w.on(&AppArg::Home), "and Home stays on top");
     assert_eq!(w.writes().len(), 2, "and writes nothing");
 }
 
