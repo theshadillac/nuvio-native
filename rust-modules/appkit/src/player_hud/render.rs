@@ -84,7 +84,7 @@ use plx_ui::{Painter, Rect, View};
 use super::classic::{ draw_playbar_look, draw_player_title_at, draw_scrim_at, draw_scrub_preview, hud_env, hud_tab_state, tab_labels,
     tab_of_section, Kicker, Playbar, PlaybarLook, TitleLook,
 };
-use super::command::{HudCommand, Section, SeekBy, TrackTab};
+use super::command::{HudCommand, Section, SeekBy, SeekDir, TrackTab};
 use super::geometry::{GROUP_ROW, GROUP_SECTION};
 use super::model::HudModel;
 use super::motion::HudMotion;
@@ -913,7 +913,9 @@ fn classic_glyph(act: Option<HudCommand>, m: &HudModel) -> Icon {
 /// The glyph the control `c` draws now: its `face` picked at the command's state, else the command's own.
 fn glyph_of<'a>(compiled: &'a Compiled, c: &crate::hud_format::compile::ControlRect, m: &HudModel) -> Glyph<'a> {
     let picked = match c.act {
-        Some(HudCommand::Seek(SeekBy::Setting(_))) => c.face.pick_interval(m.skip_secs),
+        // Plyńuvio: each direction wears its own interval's rung.
+        Some(HudCommand::Seek(SeekBy::Setting(SeekDir::Back))) => c.face.pick_interval(m.skip_back_secs),
+        Some(HudCommand::Seek(SeekBy::Setting(SeekDir::Forward))) => c.face.pick_interval(m.skip_secs),
         Some(act) => c.face.pick(face_state(act, m)),
         None => c.face.pick("default"),
     };

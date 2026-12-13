@@ -818,21 +818,24 @@ pub const SCRUB_RELEASE_DEBOUNCE_MS: u32 = 50;
 pub const SCRUB_REPEAT_RESTART_MS: u32 = 700;
 
 /// Sets the Skip interval for one test and puts the prior value back on drop. The caller holds
-/// `testlock::serial()`: the live value is a process global, like every preference.
+/// `testlock::serial()`: the live value is a process global, like every preference. Plyńuvio:
+/// both hops, back and forward.
 #[cfg(any(test, feature = "test-support"))]
-pub struct SkipIntervalGuard(plx_media::route::SkipInterval);
+pub struct SkipIntervalGuard(plx_media::route::SkipInterval, plx_media::route::SkipInterval);
 #[cfg(any(test, feature = "test-support"))]
 impl SkipIntervalGuard {
     pub fn set(interval: plx_media::route::SkipInterval) -> Self {
-        let prior = plx_media::route::skip_interval();
+        let prior = (plx_media::route::skip_interval(), plx_media::route::skip_back_interval());
         plx_media::route::restore_skip_interval(interval);
-        Self(prior)
+        plx_media::route::restore_skip_back_interval(interval);
+        Self(prior.0, prior.1)
     }
 }
 #[cfg(any(test, feature = "test-support"))]
 impl Drop for SkipIntervalGuard {
     fn drop(&mut self) {
         plx_media::route::restore_skip_interval(self.0);
+        plx_media::route::restore_skip_back_interval(self.1);
     }
 }
 

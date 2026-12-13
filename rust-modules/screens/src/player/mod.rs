@@ -905,7 +905,12 @@ impl<H: PlayerLike + crate::registry::MetadataLike> Machine<H> for PlayerScreen 
                         Self::ask(fx, request);
                     }
                     player_hud::command::HudCommand::Seek(by) => {
-                        let interval = H::screen_inputs(cx).preference::<plx_plex::plex::session::SkipIntervalPref>();
+                        // Plyńuvio: a "by setting" control hops its own direction's interval.
+                        let steps = H::screen_inputs(cx).skip_steps();
+                        let interval = match by {
+                            player_hud::command::SeekBy::Setting(player_hud::command::SeekDir::Back) => steps.back,
+                            _ => steps.forward,
+                        };
                         let step = by.step_ns(player_hud::scrub_step_ns(interval));
                         if let Some(target) = self.jump_by(H::session(cx), step, true, *now) {
                             Self::ask(fx, PlayerReq::CommitSeek(target));
@@ -1160,7 +1165,7 @@ impl<H: PlayerLike + crate::registry::MetadataLike> Machine<H> for PlayerScreen 
                         self.handle_key(
                             ps, cx.measure, classified, *edge, *at_edge, input.at.ms,
                             focused, self.focused_command(focused), fx, H::metadata(cx),
-                            H::screen_inputs(cx).preference::<plx_plex::plex::session::InstantDpadSeekingPref>(), H::screen_inputs(cx).preference::<plx_plex::plex::session::SkipIntervalPref>(),
+                            H::screen_inputs(cx).preference::<plx_plex::plex::session::InstantDpadSeekingPref>(), H::screen_inputs(cx).skip_steps(),
                         )
                     }
                     InputKind::Click { hit, x, y } => {
@@ -1582,7 +1587,7 @@ impl PlayerScreen {
         fx: &mut Effects<'_, H>,
         meta: plx_data::metadata::MetadataView<'_>,
         instant_dpad_seeking: plx_plex::plex::session::InstantDpadSeeking,
-        interval: plx_plex::plex::session::SkipInterval,
+        steps: plx_plex::plex::session::SkipSteps,
     ) -> Handled {
         use consts::Key;
         if edge == Edge::Down && !matches!(key, Key::Left { .. } | Key::Right { .. }) {
@@ -1636,7 +1641,7 @@ impl PlayerScreen {
         if live && matches!(key, Key::Left { alt: true } | Key::Right { alt: true }) {
             return Handled::Yes;
         }
-        if !live && self.jump_key(ps, key, edge, now, fx, instant_dpad_seeking, interval) {
+        if !live && self.jump_key(ps, key, edge, now, fx, instant_dpad_seeking, steps) {
             return Handled::Yes;
         }
         if self.hud.visible_at_press && matches!(self.hud.nav.focus, GROUP_ROW | GROUP_STRIP | GROUP_CAST)
@@ -1767,7 +1772,7 @@ impl PlayerScreen {
                         if self.scrub.key.release_pending() && !self.scrub.key.continues(fwd, now) {
                             self.end_hold("a different press settled the release");
                         }
-                        self.key_scrub_fresh(ps, key, now, fx, meta, interval)
+                        self.key_scrub_fresh(ps, key, now, fx, meta, steps)
                     }
                     Edge::Repeat => self.key_scrub_repeat(now),
                     Edge::Up => self.key_scrub_release(now),
@@ -2052,7 +2057,7 @@ impl PlayerScreen {
         now: u32,
         fx: &mut Effects<'_, H>,
         meta: plx_data::metadata::MetadataView<'_>,
-        interval: plx_plex::plex::session::SkipInterval,
+        steps: plx_plex::plex::session::SkipSteps,
     ) {
         let fwd = matches!(key, consts::Key::Right { .. });
         let Some(dur) = plx_media::player::duration_ns(ps) else { return };
@@ -2112,7 +2117,7 @@ impl PlayerScreen {
                     self.scrub.ns = plx_media::player::intended_pos_ns(ps);
                 }
                 if !self.scrub.key.engaged {
-                    let step = input::scrub_step_ns(interval) * if fwd { 1 } else { -1 };
+                    let step = input::scrub_step_ns(steps.toward(fwd)) * if fwd { 1 } else { -1 };
                     self.scrub.ns = Scrub::clamp_target(self.scrub.ns.max(0) + step, dur);
                 }
                 self.scrub.key.press(now, fwd);
@@ -5505,6 +5510,28 @@ mod scrub_ownership_tests {
                 );
             }
         }
+    }
+
+    /// Plyńuvio: **Left hops Skip back and Right hops Skip forward**, each its own interval (10 s
+    /// back and 30 s forward here, as in the Plex app).
+    #[test]
+    fn left_hops_skip_back_and_right_hops_skip_forward() {
+        use plx_plex::plex::session::{SkipInterval, SkipSteps};
+        use plx_ui::consts::SDLK_LEFT;
+        let _g = plx_base::testlock::serial();
+        let mut f = Fixture::new(false);
+        const S: i64 = 1_000_000_000;
+        f.playhead(50 * S);
+        let prior = super::overlay_tests::SkipIntervalGuard::set(SkipInterval::Seconds10);
+        super::overlay_tests::set_skip_steps(SkipSteps { back: SkipInterval::Seconds10, forward: SkipInterval::Seconds30 });
+        for (sym, want) in [(SDLK_RIGHT, 80 * S), (SDLK_LEFT, 40 * S)] {
+            let mut page = page_on_the_bar();
+            let (handled, reqs) = key(&f.session, &mut page, sym, Edge::Down, 1_000);
+            assert_eq!(handled, Handled::Yes);
+            assert!(seeks(reqs).is_empty(), "sym {sym}: the press commits nothing");
+            assert_eq!(page.scrub.ns, want, "sym {sym}");
+        }
+        drop(prior);
     }
 
     /// **(b) A pointer drag taken while PAUSED leaves the film paused.**

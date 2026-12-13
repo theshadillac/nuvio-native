@@ -14,8 +14,8 @@ pub(super) fn seek_stays_hidden(ps: &plx_media::route::PlaybackSession, dismisse
 }
 
 /// One scrub step toward `forward`'s end of the bar.
-fn signed_step(forward: bool, interval: plx_plex::plex::session::SkipInterval) -> i64 {
-    input::scrub_step_ns(interval) * if forward { 1 } else { -1 }
+fn signed_step(forward: bool, steps: plx_plex::plex::session::SkipSteps) -> i64 {
+    input::scrub_step_ns(steps.toward(forward)) * if forward { 1 } else { -1 }
 }
 
 impl PlayerScreen {
@@ -36,8 +36,8 @@ impl PlayerScreen {
     }
 
     fn commit_jump<H: AppLike>(&mut self, ps: &plx_media::route::PlaybackSession,
-        forward: bool, now: u32, fx: &mut Effects<'_, H>, interval: plx_plex::plex::session::SkipInterval) {
-        if let Some(target) = self.jump_by(ps, signed_step(forward, interval), false, now) {
+        forward: bool, now: u32, fx: &mut Effects<'_, H>, steps: plx_plex::plex::session::SkipSteps) {
+        if let Some(target) = self.jump_by(ps, signed_step(forward, steps), false, now) {
             Self::ask(fx, PlayerReq::CommitSeek(target));
         }
     }
@@ -65,7 +65,7 @@ impl PlayerScreen {
     }
 
     pub(super) fn jump_key<H: AppLike>(&mut self, ps: &plx_media::route::PlaybackSession,
-        key: consts::Key, edge: Edge, now: u32, fx: &mut Effects<'_, H>, instant_dpad_seeking: InstantDpadSeeking, interval: plx_plex::plex::session::SkipInterval) -> bool {
+        key: consts::Key, edge: Edge, now: u32, fx: &mut Effects<'_, H>, instant_dpad_seeking: InstantDpadSeeking, steps: plx_plex::plex::session::SkipSteps) -> bool {
         let (forward, transport) = match key {
             consts::Key::Left { alt } => (false, alt),
             consts::Key::Right { alt } => (true, alt),
@@ -98,7 +98,7 @@ impl PlayerScreen {
                     if self.transport_tap && self.hud.visible_at_press {
                         if let Some(duration) = plx_media::player::duration_ns(ps) {
                             self.scrub.ns = Scrub::clamp_target(
-                                self.scrub.ns.saturating_add(signed_step(forward, interval)), duration);
+                                self.scrub.ns.saturating_add(signed_step(forward, steps)), duration);
                         }
                         self.scrub.reveal = false;
                     }
@@ -111,7 +111,7 @@ impl PlayerScreen {
                     if self.transport_tap {
                         self.transport_tap = false;
                         // `commit_jump` publishes its own result
-                        self.commit_jump(ps, forward, now, fx, interval);
+                        self.commit_jump(ps, forward, now, fx, steps);
                         return true;
                     }
                     self.key_scrub_release(now);
@@ -125,7 +125,7 @@ impl PlayerScreen {
             self.seek_burst.reset();
             return false;
         }
-        if edge == Edge::Down { self.commit_jump(ps, forward, now, fx, interval); }
+        if edge == Edge::Down { self.commit_jump(ps, forward, now, fx, steps); }
         // The opt-in D-pad path is one immediate jump per fresh press, without a held scrub.
         true
     }
@@ -568,7 +568,7 @@ mod tests {
                 command,
                 &mut Effects::new(&mut out, MachineId::Instance(InstanceId(3)), &mut present),
                 plx_data::stores::metadata::MetadataStore::default().view(),
-                super::super::overlay_tests::dpad_input(), plx_plex::plex::session::SkipInterval::Seconds10,
+                super::super::overlay_tests::dpad_input(), plx_plex::plex::session::SkipInterval::Seconds10.into(),
             )
         };
         let mut page = PlayerScreen::new(EntryId(9), plx_appkit::player_hud::loaded::classic_for_test());

@@ -128,10 +128,12 @@ fn every_playback_field_pushes_its_picker() {
         [SettingsPage::Picker(PickerKind::DolbyVision),
          // Fork Nuvio: Audio Conversion sits directly below Dolby Vision.
          SettingsPage::Picker(PickerKind::AudioConversion),
+         // Plyńuvio: Skip back, then Skip forward (upstream's Skip interval).
+         SettingsPage::Picker(PickerKind::SkipBack),
          SettingsPage::Picker(PickerKind::SkipInterval), SettingsPage::Picker(PickerKind::InstantDpadSeeking), SettingsPage::Picker(PickerKind::HdrOverlay),
          SettingsPage::PlayerHud,
          SettingsPage::Picker(PickerKind::NextEpisode), SettingsPage::Picker(PickerKind::DeckPress)],
-        "Video: Dolby Vision, Audio Conversion. Player: skip interval, D-pad seeking, HDR overlay, the HUD page. Up next: next episode, continue watching");
+        "Video: Dolby Vision, Audio Conversion. Player: skip back, skip forward, D-pad seeking, HDR overlay, the HUD page. Up next: next episode, continue watching");
     assert_every_nav_item_pushes_exactly_its_dest("playback", &items, &|| consent_opened(SettingsPage::Playback));
 }
 
@@ -387,6 +389,7 @@ fn every_pushed_picker_opens_on_its_checked_line_and_pops_to_its_row() {
     r::restore_next_episode_mode(*ses::NextEpisodeMode::LADDER.last().unwrap());
     r::restore_deck_press(*ses::DeckPress::LADDER.last().unwrap());
     r::restore_skip_interval(*ses::SkipInterval::LADDER.last().unwrap());
+    r::restore_skip_back_interval(*ses::SkipInterval::LADDER.last().unwrap()); // Plyńuvio
     r::restore_instant_dpad_seeking(*ses::InstantDpadSeeking::LADDER.last().unwrap());
     r::restore_remote_control(*ses::RemoteControl::LADDER.last().unwrap());
     r::restore_uri_engine(*ses::UriEngine::LADDER.last().unwrap());
@@ -397,7 +400,7 @@ fn every_pushed_picker_opens_on_its_checked_line_and_pops_to_its_row() {
         subtitle_size: ses::SubtitleSize::LADDER.last().copied(), subtitle_position: ses::SubtitlePosition::LADDER.last().copied(),
         subtitle_tone: ses::SubtitleTone::LADDER.last().copied(), hdr_overlay_brightness: ses::HdrOverlayBrightness::LADDER.last().copied(),
         next_episode_mode: ses::NextEpisodeMode::LADDER.last().copied(), deck_press: ses::DeckPress::LADDER.last().copied(),
-        skip_interval: ses::SkipInterval::LADDER.last().copied(), instant_dpad_seeking: ses::InstantDpadSeeking::LADDER.last().copied(),
+        skip_interval: ses::SkipInterval::LADDER.last().copied(), skip_back_interval: ses::SkipInterval::LADDER.last().copied(), instant_dpad_seeking: ses::InstantDpadSeeking::LADDER.last().copied(),
         remote_control: ses::RemoteControl::LADDER.last().copied(),
         uri_engine: ses::UriEngine::LADDER.last().copied(), dolby_vision_mode: ses::DolbyVisionMode::LADDER.last().copied(),
         audio_conversion: ses::AudioConversion::LADDER.last().copied(), // Fork Nuvio: captured like every other pick
@@ -412,7 +415,7 @@ fn every_pushed_picker_opens_on_its_checked_line_and_pops_to_its_row() {
         PickerKind::HdrOverlay => ladder_last(ses::HdrOverlayBrightness::LADDER.len()),
         PickerKind::NextEpisode => ladder_last(ses::NextEpisodeMode::LADDER.len()),
         PickerKind::DeckPress => ladder_last(ses::DeckPress::LADDER.len()),
-        PickerKind::SkipInterval => ladder_last(ses::SkipInterval::LADDER.len()),
+        PickerKind::SkipInterval | PickerKind::SkipBack => ladder_last(ses::SkipInterval::LADDER.len()),
         PickerKind::InstantDpadSeeking => ladder_last(ses::InstantDpadSeeking::LADDER.len()),
         PickerKind::RemoteControl => ladder_last(ses::RemoteControl::LADDER.len()),
         PickerKind::UriEngine => ladder_last(ses::UriEngine::LADDER.len()),
@@ -422,9 +425,10 @@ fn every_pushed_picker_opens_on_its_checked_line_and_pops_to_its_row() {
     };
     let playback = super::super::preferences::nav_items_for_test(super::super::preferences::Kind::Playback, None);
     // Fork Nuvio: upstream's RemoteControl row is hidden like Quality, Direct Play and Playback
-    // Engine, and there is no rating-source picker any more, so the count is 8: five pickers
-    // (incl. Audio Conversion below Dolby Vision), the HUD page and two Up-next pickers.
-    assert_eq!(playback.len(), 8, "every visible Playback picker and the Player HUD page are in the table: {playback:?}");
+    // Engine, and there is no rating-source picker any more, so the count is 9: six pickers
+    // (incl. Audio Conversion below Dolby Vision, and Plyńuvio's Skip back), the HUD page and
+    // two Up-next pickers.
+    assert_eq!(playback.len(), 9, "every visible Playback picker and the Player HUD page are in the table: {playback:?}");
     assert_eq!(playback.iter().filter(|(_, d)| *d == SettingsPage::PlayerHud).count(), 1, "the Player HUD row is the one that is not a picker");
     for &(row, dest) in playback.iter().filter(|(_, d)| *d != SettingsPage::PlayerHud) {
         let SettingsPage::Picker(kind) = dest else { panic!("a Playback row pushes a picker: {dest:?}") };

@@ -110,6 +110,7 @@ fn every_marker_names_its_own_field() {
     check_row::<HdrOverlayBrightnessPref>(HdrOverlayBrightness::Half);
     check_row::<NextEpisodeModePref>(NextEpisodeMode::Off);
     check_row::<SkipIntervalPref>(SkipInterval::Seconds30);
+    check_row::<super::SkipBackIntervalPref>(SkipInterval::Seconds5); // Plyńuvio: the backward hop
     check_row::<InstantDpadSeekingPref>(InstantDpadSeeking::On);
     check_row::<UriEnginePref>(UriEngine::On);
     check_row::<DolbyVisionModePref>(DolbyVisionMode::Off);
@@ -137,7 +138,7 @@ fn every_marker_names_its_own_field() {
     // `the_version_choices_row_names_its_own_field`) and the per-profile record list
     // (`ProfilePrefsPref`, `profile_prefs_tests::nothing_picked_serializes_to_no_key`): a row needs
     // its line in one of the four places.
-    assert_eq!(DESCRIPTORS.len(), 24 + 6 + 4 + 1 + 1 + 1, "plus `HudSelectionPref`, a `String` row checked by `profile_prefs_tests`"); // Fork Nuvio: +1 for the audio-conversion row
+    assert_eq!(DESCRIPTORS.len(), 24 + 6 + 4 + 1 + 1 + 1 + 1, "plus `HudSelectionPref`, a `String` row checked by `profile_prefs_tests`"); // Fork Nuvio: +1 for the audio-conversion row; Plyńuvio: +1 for Skip back
 }
 
 /// The list rows do what `check_row` proves for the `Copy` ones: the marker names its own field
@@ -231,6 +232,7 @@ fn the_declared_live_and_settings_facts_are_the_ones_main_has() {
         ("direct_play_mode", Some(Confirm)),
         ("next_episode_mode", Some(Confirm)),
         ("skip_interval", Some(Confirm)),
+        ("skip_back_interval", Some(Confirm)), // Plyńuvio: the backward hop
         ("instant_dpad_seeking", Some(Confirm)),
         ("dolby_vision_mode", Some(Confirm)),
         ("audio_conversion", Some(Confirm)), // Fork Nuvio: the fork's audio-conversion row
@@ -377,6 +379,7 @@ fn garbage_fixtures() -> Vec<(&'static str, Vec<Value>)> {
         ("hdr_overlay_brightness", generic()),
         ("next_episode_mode", generic()),
         ("skip_interval", generic()),
+        ("skip_back_interval", generic()), // Plyńuvio: the backward hop
         ("instant_dpad_seeking", generic()),
         ("uri_engine", generic()),
         ("dolby_vision_mode", generic()),

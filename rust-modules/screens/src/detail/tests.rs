@@ -2358,7 +2358,7 @@ fn trailer_act_edge_with_pause(
         plx_machine::machine::MachineId::Instance(plx_machine::machine::InstanceId(1)),
         &mut present,
     );
-    screen.trailer_act::<TestHost>(act, edge, now, Some(0), Some(DurationFixture::DUR), preview_paused, plx_plex::plex::session::SkipInterval::Seconds10, &mut sink);
+    screen.trailer_act::<TestHost>(act, edge, now, Some(0), Some(DurationFixture::DUR), preview_paused, plx_plex::plex::session::SkipInterval::Seconds10.into(), &mut sink);
     drop(sink);
     effects
 }

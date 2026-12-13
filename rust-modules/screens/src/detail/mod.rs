@@ -2713,7 +2713,7 @@ impl<H: ContentLike + crate::registry::MetadataLike + PlayerLike> Machine<H> for
                         if let Some(act) = trailer::trailer_key(key, sym, wcode) {
                             let ps = H::session(cx);
                             self.trailer_act(act, edge, input.at.ms, plx_media::player::playpos_ns(ps), plx_media::player::duration_ns(ps),
-                                plx_media::route::is_preview(ps) && H::transport_paused(cx), H::screen_inputs(cx).preference::<plx_plex::plex::session::SkipIntervalPref>(), fx);
+                                plx_media::route::is_preview(ps) && H::transport_paused(cx), H::screen_inputs(cx).skip_steps(), fx);
                             return Handled::Yes;
                         }
                     }
@@ -5110,14 +5110,14 @@ impl DetailScreen {
         live_ns: Option<i64>,
         duration_ns: Option<i64>,
         preview_paused: bool,
-        interval: plx_plex::plex::session::SkipInterval,
+        steps: plx_plex::plex::session::SkipSteps,
         fx: &mut Effects<'_, H>,
     ) {
         use trailer::TrailerKey;
         if let TrailerKey::Scrub(fwd) = act {
             let commit = match edge {
                 Edge::Down => duration_ns.zip(live_ns).and_then(|(duration_ns, live_ns)| {
-                    self.trailer_ctl.scrub_fresh(fwd, now, duration_ns, live_ns, interval)
+                    self.trailer_ctl.scrub_fresh(fwd, now, duration_ns, live_ns, steps)
                 }),
                 Edge::Repeat => {
                     self.trailer_ctl.scrub_repeat(now);

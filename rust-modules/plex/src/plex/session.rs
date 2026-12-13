@@ -60,7 +60,7 @@ use super::probe::Location;
 mod playback_options;
 pub use playback_options::{AudioConversion, DetailAutoplay, DolbyVisionMode, InstantDpadSeeking, MarkerSkipMode, RemoteControl, UriEngine}; // Fork Nuvio: AudioConversion added for the fork's audio-conversion setting
 
-pub use prefs::{AudioConversionPref, IntroSkipPref, CreditsSkipPref, DetailAutoplayPref, DolbyVisionModePref, InstantDpadSeekingPref, RemoteControlPref, UriEnginePref, HoldHintTaughtPref, effective, effective_hud, normalize_server_catalog, own_prefs, persist_profile_grants, persist_profile_hud, persist_profile_pref, persist_profile_server_catalog, put_own, stored_marker_grants, stored_server_catalog, stored_effective, stored_effective_hud, tenure, CachedSection, CachedServerCatalog, HudSelectionPref, AudioEnhancementsPref, // Fork Nuvio: AudioConversionPref added for the fork's audio-conversion setting
+pub use prefs::{AudioConversionPref, SkipBackIntervalPref, IntroSkipPref, CreditsSkipPref, DetailAutoplayPref, DolbyVisionModePref, InstantDpadSeekingPref, RemoteControlPref, UriEnginePref, HoldHintTaughtPref, effective, effective_hud, normalize_server_catalog, own_prefs, persist_profile_grants, persist_profile_hud, persist_profile_pref, persist_profile_server_catalog, put_own, stored_marker_grants, stored_server_catalog, stored_effective, stored_effective_hud, tenure, CachedSection, CachedServerCatalog, HudSelectionPref, AudioEnhancementsPref, // Fork Nuvio: AudioConversionPref added for the fork's audio-conversion setting
     DeckPressPref, DirectPlayModePref, HdrOverlayBrightnessPref, NextEpisodeModePref, Preferences, ProfilePrefs, ProfilePrefsPref,
     ProfilePrefsRecord, ProfileSetting, ProfileWrite, QualityPref, Row, Setting, SkipIntervalPref,
     SubtitlePositionPref, SubtitleSizePref, SubtitleTonePref, TrailerAutoplayPref, HudEndTimePref, UiResolutionPref, UnderPostersPref};
@@ -1201,7 +1201,9 @@ impl NextEpisodeMode {
 }
 
 /// How far one Left/Right press jumps in the player (and the trailer transport) — one per profile
-/// like [`SubtitleTone`], the same for both directions. Absence is `Seconds10`, the fixed hop
+/// like [`SubtitleTone`]. Plyńuvio: one per direction — `SkipIntervalPref` is the forward hop
+/// ("Skip forward") and `SkipBackIntervalPref` the backward one ("Skip back"), read together as
+/// [`SkipSteps`]. Absence is `Seconds10`, the fixed hop
 /// every build before this preference made. A closed set rather than a free number so the
 /// telemetry code for a pick is a fixed string and a hand-edited file cannot ask for a
 /// zero-length or hour-long hop. Holding a key still ramps by its own curve; this is only the tap.
@@ -1253,6 +1255,51 @@ impl SkipInterval {
     /// The hop in nanoseconds, the unit every scrub position is in.
     pub fn ns(self) -> i64 {
         self.seconds() * 1_000_000_000
+    }
+}
+
+/// Plyńuvio: **the two Skip intervals, back and forward**, as the viewer chose them
+/// (`SkipBackIntervalPref`, `SkipIntervalPref`). Every press that hops — the player's D-pad, its
+/// skip controls, the trailer transport — reads the one for its direction from here.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SkipSteps {
+    pub back: SkipInterval,
+    pub forward: SkipInterval,
+}
+
+impl SkipSteps {
+    /// The interval a press toward `forward`'s end hops.
+    pub fn toward(self, forward: bool) -> SkipInterval {
+        if forward { self.forward } else { self.back }
+    }
+
+    /// That hop, signed: positive forward, negative back, in nanoseconds.
+    pub fn signed_ns(self, forward: bool) -> i64 {
+        let ns = self.toward(forward).ns();
+        if forward { ns } else { -ns }
+    }
+}
+
+/// One interval for both directions (how a caller that knows only one reads it).
+impl From<SkipInterval> for SkipSteps {
+    fn from(interval: SkipInterval) -> Self {
+        SkipSteps { back: interval, forward: interval }
+    }
+}
+
+#[cfg(test)]
+mod skip_steps_tests {
+    use super::{SkipInterval, SkipSteps};
+
+    /// Plyńuvio: each direction hops its own interval; one interval stands for both.
+    #[test]
+    fn each_direction_hops_its_own_interval() {
+        let steps = SkipSteps { back: SkipInterval::Seconds10, forward: SkipInterval::Seconds30 };
+        assert_eq!(steps.toward(true), SkipInterval::Seconds30);
+        assert_eq!(steps.toward(false), SkipInterval::Seconds10);
+        assert_eq!(steps.signed_ns(true), 30_000_000_000);
+        assert_eq!(steps.signed_ns(false), -10_000_000_000);
+        assert_eq!(SkipSteps::from(SkipInterval::Seconds5), SkipSteps { back: SkipInterval::Seconds5, forward: SkipInterval::Seconds5 });
     }
 }
 

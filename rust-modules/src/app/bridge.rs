@@ -1957,6 +1957,7 @@ impl Bridge<'_> {
             hdr_overlay_brightness: Some(plx_media::route::hdr_overlay_brightness()),
             next_episode_mode: Some(plx_media::route::next_episode_mode()),
             skip_interval: Some(plx_media::route::skip_interval()),
+            skip_back_interval: Some(plx_media::route::skip_back_interval()), // Plyńuvio
             uri_engine: Some(plx_media::route::uri_engine()),
             dolby_vision_mode: Some(plx_media::route::dolby_vision_mode()),
             ..Default::default()

@@ -43,8 +43,8 @@ fn census_f1_page_and_picker_use_independent_retained_values() {
         (PickerKind::DolbyVision, Value::DolbyVision(DolbyVisionMode::Off)),
     ] { assert_eq!(resolve_value(field, page_a.state.quality, page_a.state.direct_play, None, &a), want); }
     assert_eq!(page_b.deck_press, DeckPress::Details);
-    assert_eq!(page_a.skip_interval, SkipInterval::Seconds60);
-    assert_eq!(page_b.skip_interval, SkipInterval::Seconds5);
+    assert_eq!(page_a.skip_steps.forward, SkipInterval::Seconds60);
+    assert_eq!(page_b.skip_steps.forward, SkipInterval::Seconds5);
     let picker_a = PickerPage::new(EntryId(2), PickerKind::DeckPress, &a);
     let picker_b = PickerPage::new(EntryId(3), PickerKind::DeckPress, &b);
     assert_ne!(Screen::<InnerHost>::state(&picker_a).hash(), Screen::<InnerHost>::state(&picker_b).hash());
@@ -66,8 +66,8 @@ fn census_f1_profile_fallback_and_live_publication_update_rows_without_storage()
     let b = make("b");
     let mut page = PreferencesPage::new(EntryId(0), Kind::Playback, &a);
     let other = PreferencesPage::new(EntryId(1), Kind::Playback, &b);
-    assert_eq!(page.skip_interval, SkipInterval::Seconds60);
-    assert_eq!(other.skip_interval, SkipInterval::Seconds5);
+    assert_eq!(page.skip_steps.forward, SkipInterval::Seconds60);
+    assert_eq!(other.skip_steps.forward, SkipInterval::Seconds5);
     let mut changed = a.clone();
     changed.preferences = Some(session::ProfilePrefs { skip_interval: Some(SkipInterval::Seconds15), deck_press: Some(DeckPress::Details), ..Default::default() });
     let mut cx = context(0);
@@ -75,10 +75,10 @@ fn census_f1_profile_fallback_and_live_publication_update_rows_without_storage()
     let mut out = Vec::new();
     let mut present = Present::new();
     page.step(&tick(), &cx, &mut Effects::new(&mut out, MachineId::Instance(InstanceId(0)), &mut present));
-    assert_eq!(page.skip_interval, SkipInterval::Seconds15);
+    assert_eq!(page.skip_steps.forward, SkipInterval::Seconds15);
     assert_eq!(page.deck_press, DeckPress::Details);
     assert!(std::sync::Arc::ptr_eq(&page.inputs.session, &saved));
-    assert_eq!(other.skip_interval, SkipInterval::Seconds5);
+    assert_eq!(other.skip_steps.forward, SkipInterval::Seconds5);
     assert_eq!(session::stored_effective::<SkipIntervalPref>(&saved, &a.profile.seat()), SkipInterval::Seconds60);
 }
 

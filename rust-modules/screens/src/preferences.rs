@@ -19,7 +19,7 @@ use std::borrow::Cow;
 use std::cell::RefCell;
 use std::sync::mpsc::{self, Receiver};
 use plx_appkit::skip_policy::MarkerPrefsView;
-use plx_plex::plex::session::{MarkerSkipMode, DolbyVisionMode, InstantDpadSeeking, RemoteControl, UiResolution, UriEngine, DetailAutoplay, QualityPref, DirectPlayModePref, SubtitleSizePref, SubtitlePositionPref, SubtitleTonePref, HdrOverlayBrightnessPref, NextEpisodeModePref, DeckPressPref, SkipIntervalPref, InstantDpadSeekingPref, RemoteControlPref, UriEnginePref, DolbyVisionModePref, DetailAutoplayPref, AudioConversion, AudioConversionPref}; // Fork Nuvio: AudioConversion for the fork's audio-conversion row
+use plx_plex::plex::session::{MarkerSkipMode, DolbyVisionMode, InstantDpadSeeking, RemoteControl, UiResolution, UriEngine, DetailAutoplay, QualityPref, DirectPlayModePref, SubtitleSizePref, SubtitlePositionPref, SubtitleTonePref, HdrOverlayBrightnessPref, NextEpisodeModePref, DeckPressPref, SkipIntervalPref, SkipBackIntervalPref, SkipSteps, InstantDpadSeekingPref, RemoteControlPref, UriEnginePref, DolbyVisionModePref, DetailAutoplayPref, AudioConversion, AudioConversionPref}; // Fork Nuvio: AudioConversion for the fork's audio-conversion row
 use plx_plex::plex::account::{AudioPreferences, PreferenceError, PreferenceRequest, PreferenceSnapshot, PreferenceUpdate};
 use plx_media::route::{Choice, DeckPress, DirectPlayMode, NextEpisodeMode, Quality, SkipInterval, SubtitlePosition, SubtitleSize, SubtitleTone, HdrOverlayBrightness};
 use plx_ui::form::{Form, FormId, FormSection, FormTable, RowKey, RowKind};
@@ -53,6 +53,7 @@ impl PickerKind {
         Self::NextEpisode => plx_os::i18n::msg::settings_playback_next_episode(),
         Self::DeckPress => plx_os::i18n::msg::settings_playback_deck_press(),
         Self::SkipInterval => plx_os::i18n::msg::settings_playback_skip_interval(),
+        Self::SkipBack => plx_os::i18n::msg::settings_playback_skip_back(),
         Self::InstantDpadSeeking => plx_os::i18n::msg::settings_playback_instant_dpad_seeking(),
         Self::UriEngine => plx_os::i18n::msg::settings_playback_uri_engine(),
         Self::DolbyVision => plx_os::i18n::msg::settings_playback_dolby_vision(),
@@ -78,6 +79,7 @@ impl PickerKind {
         Self::NextEpisode => plx_os::i18n::msg::settings_playback_next_episode_copy(),
         Self::DeckPress => plx_os::i18n::msg::settings_playback_deck_press_copy(),
         Self::SkipInterval => plx_os::i18n::msg::settings_playback_skip_interval_copy(),
+        Self::SkipBack => plx_os::i18n::msg::settings_playback_skip_back_copy(),
         Self::InstantDpadSeeking => plx_os::i18n::msg::settings_playback_instant_dpad_seeking_copy(),
         Self::UriEngine => plx_os::i18n::msg::settings_playback_uri_engine_copy(),
         Self::DolbyVision => plx_os::i18n::msg::settings_playback_dolby_vision_copy(),
@@ -93,7 +95,7 @@ impl PickerKind {
     /// The field-list page this field belongs to; `None` for a field the Settings root lists itself.
     fn kind(self) -> Option<Kind> {
         match self {
-            Self::Quality | Self::DirectPlay | Self::HdrOverlay | Self::NextEpisode | Self::DeckPress | Self::SkipInterval | Self::InstantDpadSeeking | Self::RemoteControl | Self::UriEngine | Self::DolbyVision | Self::AudioConversion | Self::IntroSkip | Self::CreditsSkip => Some(Kind::Playback), // Fork Nuvio: AudioConversion listed below Dolby Vision
+            Self::Quality | Self::DirectPlay | Self::HdrOverlay | Self::NextEpisode | Self::DeckPress | Self::SkipInterval | Self::SkipBack | Self::InstantDpadSeeking | Self::RemoteControl | Self::UriEngine | Self::DolbyVision | Self::AudioConversion | Self::IntroSkip | Self::CreditsSkip => Some(Kind::Playback), // Fork Nuvio: AudioConversion listed below Dolby Vision
             Self::AudioLanguage | Self::SubtitleMode | Self::SubtitleLanguage | Self::ForcedSubtitles | Self::SubtitleSize | Self::SubtitlePosition | Self::SubtitleColor => Some(Kind::AudioSubtitles),
             Self::UiResolution | Self::DetailAutoplay => None,
         }
@@ -121,7 +123,7 @@ impl Kind {
 #[derive(Clone, Debug, PartialEq, Eq)]
 // Fork Nuvio: the old `Value::RatingSource` variant was removed with its picker; the remaining
 // variants are upstream's local-preference values (plus the fork's P2P toggle below).
-enum Value { IntroSkip(MarkerSkipMode, u64), CreditsSkip(MarkerSkipMode, u64), InstantDpadSeeking(InstantDpadSeeking), RemoteControl(RemoteControl), UriEngine(UriEngine), DolbyVision(DolbyVisionMode), AudioConversion(AudioConversion), DetailAutoplay(DetailAutoplay), Quality(Quality), DirectPlay(DirectPlayMode), SubtitleSize(SubtitleSize), SubtitlePosition(SubtitlePosition), SubtitleTone(SubtitleTone), HdrOverlay(HdrOverlayBrightness), NextEpisode(NextEpisodeMode), DeckPress(DeckPress), SkipInterval(SkipInterval), UiResolution(UiResolution), Language(String), Mode(i64), Forced(i64), // Fork Nuvio: AudioConversion variant for the fork's audio-conversion row
+enum Value { IntroSkip(MarkerSkipMode, u64), CreditsSkip(MarkerSkipMode, u64), InstantDpadSeeking(InstantDpadSeeking), RemoteControl(RemoteControl), UriEngine(UriEngine), DolbyVision(DolbyVisionMode), AudioConversion(AudioConversion), DetailAutoplay(DetailAutoplay), Quality(Quality), DirectPlay(DirectPlayMode), SubtitleSize(SubtitleSize), SubtitlePosition(SubtitlePosition), SubtitleTone(SubtitleTone), HdrOverlay(HdrOverlayBrightness), NextEpisode(NextEpisodeMode), DeckPress(DeckPress), SkipInterval(SkipInterval), SkipBack(SkipInterval), UiResolution(UiResolution), Language(String), Mode(i64), Forced(i64), // Fork Nuvio: AudioConversion variant for the fork's audio-conversion row
     // Fork Nuvio: the P2P switch writes the shim's install policy through its own command.
     P2pEnabled(bool) }
 
@@ -306,6 +308,7 @@ impl Txn {
             Value::AudioConversion(mode) => PreferenceCmd::Choose(Choice::AudioConversion(mode), reply), // Fork Nuvio: the fork's audio-conversion row
             Value::DetailAutoplay(mode) => PreferenceCmd::Choose(Choice::DetailAutoplay(mode), reply),
             Value::SkipInterval(interval) => PreferenceCmd::Choose(Choice::SkipInterval(interval), reply),
+            Value::SkipBack(interval) => PreferenceCmd::Choose(Choice::SkipBack(interval), reply), // Plyńuvio
             // Install-wide, not a seated profile's live setting, so it has no `Choice`.
             Value::UiResolution(mode) => PreferenceCmd::UiResolution { mode, reply },
             _ => return,
@@ -388,6 +391,8 @@ impl FormId for RowId {
             Self::Field(PickerKind::SubtitleColor) => 18,
             Self::Field(PickerKind::NextEpisode) => 4,
             Self::Field(PickerKind::SkipInterval) => 5,
+            // Plyńuvio: 23 is past every key this page had (AudioConversion's 22 was the last).
+            Self::Field(PickerKind::SkipBack) => 23,
             Self::Field(PickerKind::DeckPress) => 7,
             Self::Field(PickerKind::HdrOverlay) => 8,
             // Listed on the Settings root, never on a field list; the number only keeps the match total.
@@ -419,6 +424,7 @@ impl FormId for RowId {
             Self::Field(PickerKind::HdrOverlay) => "hdr_overlay",
             Self::Field(PickerKind::NextEpisode) => "next_episode",
             Self::Field(PickerKind::SkipInterval) => "skip_interval",
+            Self::Field(PickerKind::SkipBack) => "skip_back",
             Self::Field(PickerKind::DeckPress) => "deck_press",
             Self::Field(PickerKind::AudioLanguage) => "audio_language",
             Self::Field(PickerKind::SubtitleMode) => "subtitle_mode",
@@ -482,7 +488,8 @@ pub struct PreferencesPage {
     /// canonical state, like `look`).
     next_episode: NextEpisodeMode,
     deck_press: DeckPress,
-    skip_interval: SkipInterval,
+    /// Plyńuvio: both hops (back and forward).
+    skip_steps: SkipSteps,
     instant_dpad_seeking: InstantDpadSeeking,
     remote_control: RemoteControl,
     uri_engine: UriEngine,
@@ -499,7 +506,7 @@ impl PreferencesPage {
             copy: String::new(), follow: plx_ui::follow_copy::FollowCopy::new(""), txn: Txn::new(false, &inputs.profile),
             look: preference_look(inputs),
             next_episode: inputs.preference::<NextEpisodeModePref>(), deck_press: inputs.preference::<DeckPressPref>(),
-            skip_interval: inputs.preference::<SkipIntervalPref>(),
+            skip_steps: inputs.skip_steps(),
             instant_dpad_seeking: inputs.preference::<InstantDpadSeekingPref>(),
             remote_control: inputs.preference::<RemoteControlPref>(),
             uri_engine: inputs.preference::<UriEnginePref>(),
@@ -537,7 +544,7 @@ impl PreferencesPage {
         self.look = preference_look(&self.inputs);
         self.next_episode = self.inputs.preference::<NextEpisodeModePref>();
         self.deck_press = self.inputs.preference::<DeckPressPref>();
-        self.skip_interval = self.inputs.preference::<SkipIntervalPref>();
+        self.skip_steps = self.inputs.skip_steps();
         self.instant_dpad_seeking = self.inputs.preference::<InstantDpadSeekingPref>();
         self.remote_control = self.inputs.preference::<RemoteControlPref>();
         self.uri_engine = self.inputs.preference::<UriEnginePref>();
@@ -597,7 +604,7 @@ fn groups_of(kind: Kind) -> [(&'static str, &'static [PickerKind]); 3] {
     match kind {
         Kind::Playback => [
             (msg::settings_playback_group_video(), &[PickerKind::Quality, PickerKind::DirectPlay, PickerKind::DolbyVision, PickerKind::AudioConversion, PickerKind::UriEngine]), // Fork Nuvio: AudioConversion directly below Dolby Vision
-            (msg::settings_playback_group_player(), &[PickerKind::SkipInterval, PickerKind::InstantDpadSeeking, PickerKind::HdrOverlay, PickerKind::IntroSkip, PickerKind::CreditsSkip, PickerKind::RemoteControl]),
+            (msg::settings_playback_group_player(), &[PickerKind::SkipBack, PickerKind::SkipInterval, PickerKind::InstantDpadSeeking, PickerKind::HdrOverlay, PickerKind::IntroSkip, PickerKind::CreditsSkip, PickerKind::RemoteControl]),
             (msg::settings_playback_group_up_next(), &[PickerKind::NextEpisode, PickerKind::DeckPress]),
         ],
         Kind::AudioSubtitles => [
@@ -678,6 +685,7 @@ fn resolve_value(field: PickerKind, quality: Quality, direct_play: DirectPlayMod
         PickerKind::NextEpisode => Value::NextEpisode(local.preference::<NextEpisodeModePref>()),
         PickerKind::DeckPress => Value::DeckPress(local.preference::<DeckPressPref>()),
         PickerKind::SkipInterval => Value::SkipInterval(local.preference::<SkipIntervalPref>()),
+        PickerKind::SkipBack => Value::SkipBack(local.preference::<SkipBackIntervalPref>()), // Plyńuvio
         PickerKind::InstantDpadSeeking => Value::InstantDpadSeeking(local.preference::<InstantDpadSeekingPref>()),
         PickerKind::RemoteControl => Value::RemoteControl(local.preference::<RemoteControlPref>()),
         PickerKind::UriEngine => Value::UriEngine(local.preference::<UriEnginePref>()),
@@ -726,6 +734,8 @@ fn field_options(field: PickerKind, _quality: Quality, _direct_play: DirectPlayM
             .into_iter().map(|m| (detail_autoplay_label(m).into(), Value::DetailAutoplay(m))).collect(),
         PickerKind::SkipInterval => SkipInterval::LADDER.into_iter()
             .map(|i| (skip_interval_label(i), Value::SkipInterval(i))).collect(),
+        PickerKind::SkipBack => SkipInterval::LADDER.into_iter()
+            .map(|i| (skip_interval_label(i), Value::SkipBack(i))).collect(), // Plyńuvio
         PickerKind::UiResolution => UiResolution::LADDER.into_iter()
             .map(|m| (resolution_label(m), Value::UiResolution(m))).collect(),
         PickerKind::SubtitleMode => [(plx_os::i18n::msg::settings_audio_manual(), 0), (plx_os::i18n::msg::settings_audio_foreign(), 1), (plx_os::i18n::msg::settings_audio_always(), 2)]
@@ -968,7 +978,7 @@ impl Machine<InnerHost> for PreferencesPage {
                     || self.look != preference_look(&self.inputs)
                     || self.next_episode != self.inputs.preference::<NextEpisodeModePref>()
                     || self.deck_press != self.inputs.preference::<DeckPressPref>()
-                    || self.skip_interval != self.inputs.preference::<SkipIntervalPref>()
+                    || self.skip_steps != self.inputs.skip_steps()
                     || self.instant_dpad_seeking != self.inputs.preference::<InstantDpadSeekingPref>()
                     || self.remote_control != self.inputs.preference::<RemoteControlPref>()
                     || self.uri_engine != self.inputs.preference::<UriEnginePref>()

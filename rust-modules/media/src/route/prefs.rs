@@ -38,7 +38,7 @@ use super::plan::{supported_quality, Quality, QUALITY_LADDER};
 use plx_plex::plex::session::{
     DetailAutoplay, DetailAutoplayPref, MarkerSkipMode, IntroSkipPref, CreditsSkipPref, DolbyVisionMode, DolbyVisionModePref, InstantDpadSeeking, InstantDpadSeekingPref, RemoteControl, RemoteControlPref, UriEngine, UriEnginePref, effective, own_prefs, persist_profile_pref, AudioEnhancementsPref, DeckPress, DeckPressPref, DirectPlayMode, AudioConversion, AudioConversionPref, // Fork Nuvio: AudioConversion for the fork's audio-conversion row
     DirectPlayModePref, HdrOverlayBrightness, HdrOverlayBrightnessPref, NextEpisodeMode, NextEpisodeModePref, Preferences, ProfilePrefs, ProfilePrefsRecord,
-    ProfileSetting, ProfileWrite, QualityPref, Row, Setting, SkipInterval, SkipIntervalPref, SubtitlePosition,
+    ProfileSetting, ProfileWrite, QualityPref, Row, Setting, SkipBackIntervalPref, SkipInterval, SkipIntervalPref, SkipSteps, SubtitlePosition,
     SubtitlePositionPref, SubtitleSize, SubtitleSizePref, SubtitleTone, SubtitleTonePref, TrailerAutoplayPref, HudEndTimePref, UnderPosters,
     UnderPostersPref,
 };
@@ -256,8 +256,13 @@ live_cell!(
 );
 live_cell!(
     /// How far one Left/Right press jumps in the player and the trailer transport. Read per press
-    /// by `appkit::player_hud::scrub_step_ns`.
+    /// by `appkit::player_hud::scrub_step_ns`. Plyńuvio: the FORWARD hop; Left reads
+    /// [`SKIP_BACK_INTERVAL`].
     pub(super) SKIP_INTERVAL: SkipInterval, "skip interval preference"
+);
+live_cell!(
+    /// Plyńuvio: how far one Left press jumps back in the player and the trailer transport.
+    pub(super) SKIP_BACK_INTERVAL: SkipInterval, "skip back interval preference"
 );
 live_cell!(
     /// What OK does on a Continue Watching card: play, or open its page (a movie's own; an
@@ -383,6 +388,8 @@ live_setting!(SkipIntervalPref, SKIP_INTERVAL, "skip interval",
         });
     }
 );
+// Plyńuvio: the backward hop (see `SkipSteps`).
+live_setting!(SkipBackIntervalPref, SKIP_BACK_INTERVAL, "skip back interval");
 live_setting!(QualityPref, QUALITY, "playback quality",
     fn normalize(q: Quality) -> Quality {
         supported_quality(q)
@@ -422,6 +429,7 @@ pub const LIVE_ROWS: &[LiveRow] = &[
     LiveRow::of::<HdrOverlayBrightnessPref>(),
     LiveRow::of::<NextEpisodeModePref>(),
     LiveRow::of::<SkipIntervalPref>(),
+    LiveRow::of::<SkipBackIntervalPref>(), // Plyńuvio: the backward hop
     LiveRow::of::<InstantDpadSeekingPref>(),
     LiveRow::of::<RemoteControlPref>(),
     LiveRow::of::<UriEnginePref>(),
@@ -863,6 +871,7 @@ choices! {
     DirectPlay => DirectPlayModePref,
     NextEpisode => NextEpisodeModePref,
     SkipInterval => SkipIntervalPref,
+    SkipBack => SkipBackIntervalPref, // Plyńuvio: the backward hop
     InstantDpadSeeking => InstantDpadSeekingPref,
     RemoteControl => RemoteControlPref,
     UriEngine => UriEnginePref,
@@ -1012,6 +1021,11 @@ pub fn restore_audio_conversion(mode: AudioConversion) { restore_live::<AudioCon
 
 pub fn skip_interval() -> SkipInterval { SkipIntervalPref::live() }
 pub fn restore_skip_interval(interval: SkipInterval) { restore_live::<SkipIntervalPref>(interval) }
+/// Plyńuvio: the seated profile's backward hop, beside [`skip_interval`] (the forward one).
+pub fn skip_back_interval() -> SkipInterval { SkipBackIntervalPref::live() }
+pub fn restore_skip_back_interval(interval: SkipInterval) { restore_live::<SkipBackIntervalPref>(interval) }
+/// Plyńuvio: both hops, back and forward.
+pub fn skip_steps() -> SkipSteps { SkipSteps { back: skip_back_interval(), forward: skip_interval() } }
 /// Blocking persistence seam, as [`set_next_episode_mode`].
 pub fn set_skip_interval(interval: SkipInterval) -> bool { confirm::<SkipIntervalPref>(interval) }
 

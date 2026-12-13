@@ -56,6 +56,7 @@ fn the_record_has_one_field_for_each_setting_with_a_legacy_fallback() {
         hdr_overlay_brightness: Some(HdrOverlayBrightness::Half),
         next_episode_mode: Some(NextEpisodeMode::AfterCredits),
         skip_interval: Some(SkipInterval::Seconds30),
+        skip_back_interval: Some(SkipInterval::Seconds5), // Plyńuvio: the backward hop
         instant_dpad_seeking: Some(InstantDpadSeeking::On),
         uri_engine: Some(UriEngine::On),
         dolby_vision_mode: Some(DolbyVisionMode::Off),
@@ -81,7 +82,7 @@ fn the_record_has_one_field_for_each_setting_with_a_legacy_fallback() {
         .filter(|d| d.fallback == Fallback::LegacyInstallKey)
         .map(|d| d.key.to_string())
         .collect();
-    assert_eq!(rows.len(), 22, "every per-profile setting has a legacy fallback"); // Fork Nuvio: +1 for the audio-conversion row
+    assert_eq!(rows.len(), 23, "every per-profile setting has a legacy fallback"); // Fork Nuvio: +1 for the audio-conversion row; Plyńuvio: +1 for Skip back
     assert_eq!(fields, rows, "ProfilePrefs and the rows with a legacy fallback drifted");
     assert!(effective::<HudEndTimePref>(&Preferences::default(), None), "a profile with no pick defaults the end-time label on");
     assert!(!effective::<HudEndTimePref>(&Preferences::default(), Some(&full)), "a profile's explicit OFF overrides the default");

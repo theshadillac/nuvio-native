@@ -73,9 +73,17 @@ impl Drop for SkipIntervalGuard {
     }
 }
 
+/// Sets both hops (Plyńuvio's Skip back and Skip forward) to `value`.
 pub(super) fn set_skip_input(value: plx_plex::plex::session::SkipInterval) {
+    set_skip_steps(plx_plex::plex::session::SkipSteps::from(value));
+}
+
+/// Plyńuvio: sets Skip back and Skip forward apart.
+pub(super) fn set_skip_steps(steps: plx_plex::plex::session::SkipSteps) {
     let mut inputs = INPUTS.with(|inputs| inputs.get().clone());
-    inputs.preferences.get_or_insert_with(Default::default).skip_interval = Some(value);
+    let prefs = inputs.preferences.get_or_insert_with(Default::default);
+    prefs.skip_interval = Some(steps.forward);
+    prefs.skip_back_interval = Some(steps.back);
     INPUTS.with(|current| current.set(Box::leak(Box::new(inputs))));
 }
 

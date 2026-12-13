@@ -265,7 +265,7 @@ impl Transport {
         now: u32,
         dur_ns: i64,
         live_ns: i64,
-        interval: plx_plex::plex::session::SkipInterval,
+        steps: impl Into<plx_plex::plex::session::SkipSteps>,
     ) -> Option<i64> {
         if dur_ns <= 0 {
             return None;
@@ -280,7 +280,7 @@ impl Transport {
         }
         self.scrub_commit_at = 0; // more input → cancel a pending tap commit
         if !self.scrub_key.engaged {
-            let step = plx_appkit::player_hud::scrub_step_ns(interval) * if fwd { 1 } else { -1 };
+            let step = plx_appkit::player_hud::scrub_step_ns(steps.into().toward(fwd)) * if fwd { 1 } else { -1 };
             self.scrub_ns =
                 plx_appkit::player_hud::scrub_clamp_target(self.scrub_ns.max(0) + step, dur_ns);
         }

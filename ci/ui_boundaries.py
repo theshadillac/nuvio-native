@@ -50,13 +50,13 @@ def code(tokens):
 # GL ports stay outside this guard. Imports/function values count as reads too.
 AMBIENT_PREFERENCES = (
     'quality', 'direct_play_mode', 'subtitle_tone', 'subtitle_size', 'subtitle_position',
-    'hdr_overlay_brightness', 'next_episode_mode', 'deck_press', 'skip_interval',
+    'hdr_overlay_brightness', 'next_episode_mode', 'deck_press', 'skip_interval', 'skip_back_interval', 'skip_steps',
     'instant_dpad_seeking', 'uri_engine', 'dolby_vision_mode', 'remote_control',
 )
 PROFILE_SETTINGS = (
     'QualityPref', 'DirectPlayModePref', 'SubtitleTonePref', 'SubtitleSizePref',
     'SubtitlePositionPref', 'HdrOverlayBrightnessPref', 'NextEpisodeModePref',
-    'DeckPressPref', 'SkipIntervalPref', 'InstantDpadSeekingPref', 'UriEnginePref',
+    'DeckPressPref', 'SkipIntervalPref', 'SkipBackIntervalPref', 'InstantDpadSeekingPref', 'UriEnginePref',
     'DolbyVisionModePref', 'RemoteControlPref',
 )
 

@@ -94,6 +94,13 @@ impl ScreenInputs {
         plx_plex::plex::session::effective::<S>(&self.session.prefs, own)
 
     }
+    /// Plyńuvio: the viewer's two Skip intervals, back and forward (`SkipSteps`).
+    pub fn skip_steps(&self) -> plx_plex::plex::session::SkipSteps {
+        plx_plex::plex::session::SkipSteps {
+            back: self.preference::<plx_plex::plex::session::SkipBackIntervalPref>(),
+            forward: self.preference::<plx_plex::plex::session::SkipIntervalPref>(),
+        }
+    }
     /// Whether any playback driver is composed: with none, the Play control has nothing to start.
     pub fn can_play(&self) -> bool { self.backends.uri || self.backends.feed }
     pub fn settled_session(&self) -> Option<&Arc<Session>> { self.settled.then_some(&self.session) }

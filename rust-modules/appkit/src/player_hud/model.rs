@@ -86,8 +86,11 @@ pub struct HudModel {
     /// open the page of (`go_to_detail`).
     pub detail: bool,
     /// The viewer's Skip interval in whole seconds (`plx_media::route::skip_interval().ns() / 1e9`): the
-    /// rung a `seek by: setting` control's `by_interval` face is picked at.
+    /// rung a `seek by: setting` control's `by_interval` face is picked at. Plyńuvio: the FORWARD
+    /// hop; a backward control is picked at [`HudModel::skip_back_secs`].
     pub skip_secs: u32,
+    /// Plyńuvio: the backward hop in whole seconds (`plx_media::route::skip_back_interval()`).
+    pub skip_back_secs: u32,
     /// Stats for nerds is up (`app::diagnostics::enabled()`): the `on` of a `toggle_stats` face.
     pub stats: bool,
     /// `plx_media::player::bitmap_by_key`: the lookup `draw_subtitle_bitmap` calls when the key
@@ -126,6 +129,7 @@ impl Default for HudModel {
             chapters: false,cast: false,
             detail: false,
             skip_secs: 10,
+            skip_back_secs: 10,
             stats: false,
             bitmap_key: None,
             bitmap_by_key: no_bitmap,

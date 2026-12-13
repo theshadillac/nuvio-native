@@ -86,6 +86,28 @@
     ]
   ],
   "override": {
+    "settings.playback.skip_interval": {
+      "en": "Skip forward", "es": "Saltar adelante", "be": "Пераход наперад", "ca": "Salta endavant",
+      "fr": "Saut avant", "it": "Salto avanti", "pt": "Saltar para a frente", "de": "Sprung vorwärts",
+      "hu": "Ugrás előre", "ru": "Перемотка вперёд", "pl": "Przeskok do przodu",
+      "nl": "Vooruit springen", "hr": "Skok naprijed", "sq": "Kërce përpara"
+    },
+    "settings.playback.skip_interval.copy": {
+      "en": "How far one press of Right jumps ahead in the player.",
+      "es": "Cuánto avanza el reproductor con cada pulsación de Derecha.",
+      "be": "Наколькі адно націсканне Управа пераходзіць наперад у прайгравальніку.",
+      "ca": "Quant avança el reproductor amb cada pulsació de Dreta.",
+      "fr": "La distance parcourue vers l'avant par un appui sur Droite dans le lecteur.",
+      "it": "Quanto salta in avanti il lettore con una pressione di Destra.",
+      "pt": "Quanto avança o leitor com cada toque em Direita.",
+      "de": "Wie weit ein Druck auf Rechts im Player vorwärts springt.",
+      "hu": "Mennyit ugrik előre a lejátszó a Jobbra gomb egy nyomására.",
+      "ru": "Насколько одно нажатие «Вправо» перематывает вперёд в плеере.",
+      "pl": "Jak daleko przeskakuje do przodu jedno naciśnięcie W prawo w odtwarzaczu.",
+      "nl": "Hoe ver één druk op Rechts vooruit springt in de speler.",
+      "hr": "Koliko jedan pritisak tipke Desno skoči naprijed u playeru.",
+      "sq": "Sa kërcen përpara lojtësi me një shtypje të Djathtas."
+    },
     "settings.about.body": {
       "en": "Version {version}\nBuild {build}\n\nPlyńuvio — a fork of Nuvio Native and Płyń (formerly PlxNative) under GPL-3.0-or-later\nUpstream © Gleb Linnik and contributors\n\ngithub.com/theshadillac/nuvio-native\n\nThis product uses the TMDB API but is not endorsed or certified by TMDB.\nwww.themoviedb.org\n\nPosters by BetterPosters (btttr.cc); Rotten Tomatoes scores come from that addon.\n\nPlyńuvio is independent and is not affiliated with Plex or LG.",
       "es": "Versión {version}\nCompilación {build}\n\nPlyńuvio — una bifurcación de Płyń (GPL-3.0-or-later)\nCódigo original © Gleb Linnik y colaboradores\n\ngithub.com/theshadillac/nuvio-native\n\nThis product uses the TMDB API but is not endorsed or certified by TMDB.\nwww.themoviedb.org\n\nCarteles de BetterPosters (btttr.cc); las puntuaciones de Rotten Tomatoes provienen de ese addon.\n\nPlyńuvio es independiente y no está afiliada a Plex ni a LG.",
@@ -296,6 +318,30 @@
       "pt": "Sincronizar addons", "de": "Addons synchronisieren", "hu": "Addonok szinkronizálása",
       "ru": "Синхронизировать дополнения", "pl": "Synchronizuj dodatki", "nl": "Addons synchroniseren",
       "hr": "Sinkroniziraj dodatke", "sq": "Sync addons"
+    },
+    "settings.playback.skip_back": {
+      "description": "Plyńuvio: Settings > Playback > Player row: how far one press of Left jumps back in the player (Skip interval is now Skip forward).",
+      "en": "Skip back", "es": "Saltar atrás", "be": "Пераход назад", "ca": "Salta enrere",
+      "fr": "Saut arrière", "it": "Salto indietro", "pt": "Saltar para trás", "de": "Sprung zurück",
+      "hu": "Ugrás vissza", "ru": "Перемотка назад", "pl": "Przeskok do tyłu", "nl": "Terug springen",
+      "hr": "Skok natrag", "sq": "Kërce prapa"
+    },
+    "settings.playback.skip_back.copy": {
+      "description": "Plyńuvio: the sentence beside the Skip back row.",
+      "en": "How far one press of Left jumps back in the player.",
+      "es": "Cuánto retrocede el reproductor con cada pulsación de Izquierda.",
+      "be": "Наколькі адно націсканне Улева вяртае назад у прайгравальніку.",
+      "ca": "Quant retrocedeix el reproductor amb cada pulsació d'Esquerra.",
+      "fr": "La distance parcourue vers l'arrière par un appui sur Gauche dans le lecteur.",
+      "it": "Quanto salta indietro il lettore con una pressione di Sinistra.",
+      "pt": "Quanto recua o leitor com cada toque em Esquerda.",
+      "de": "Wie weit ein Druck auf Links im Player zurückspringt.",
+      "hu": "Mennyit ugrik vissza a lejátszó a Balra gomb egy nyomására.",
+      "ru": "Насколько одно нажатие «Влево» перематывает назад в плеере.",
+      "pl": "Jak daleko cofa jedno naciśnięcie W lewo w odtwarzaczu.",
+      "nl": "Hoe ver één druk op Links terug springt in de speler.",
+      "hr": "Koliko jedan pritisak tipke Lijevo skoči natrag u playeru.",
+      "sq": "Sa kërcen prapa lojtësi me një shtypje të Majtas."
     },
     "settings.account.exit": {
       "description": "Profile menu row (Plyńuvio): close the app completely, as the remote's EXIT key does. Keep the product name Plyńuvio as is.",

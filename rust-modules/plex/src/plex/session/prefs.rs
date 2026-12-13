@@ -130,6 +130,12 @@ pub struct Preferences {
     /// field — committed replay fixtures included — serializes exactly as it did before.
     #[serde(default, deserialize_with = "de_soft_skip_interval", skip_serializing_if = "is_default_skip_interval")]
     pub skip_interval: SkipInterval,
+    /// Plyńuvio: how far one Left press jumps back ("Skip back"); `skip_interval` is now the
+    /// forward hop. A frozen fallback like `skip_interval`: each profile keeps its own pick in
+    /// `profile_prefs`. Absence is `Seconds10`, skipped at the default so an older session
+    /// serializes exactly as it did.
+    #[serde(default, deserialize_with = "de_soft_skip_interval", skip_serializing_if = "is_default_skip_interval")]
+    pub skip_back_interval: SkipInterval,
     /// Hidden-HUD D-pad jumps; off by default.
     #[serde(default, deserialize_with = "de_soft_instant_dpad_seeking", skip_serializing_if = "InstantDpadSeeking::is_default")]
     pub instant_dpad_seeking: InstantDpadSeeking,
@@ -613,6 +619,9 @@ setting!(RemoteControlPref: RemoteControl = remote_control, "remote_control", Pr
     account false, live true, settings Some(SettingsWrite::Confirm), parse Soft);
 setting!(SkipIntervalPref: SkipInterval = skip_interval, "skip_interval", Profile fallback LegacyInstallKey,
     account false, live true, settings Some(SettingsWrite::Confirm), parse Soft);
+// Plyńuvio: the backward hop, beside the forward one above (see [`super::SkipSteps`]).
+setting!(SkipBackIntervalPref: SkipInterval = skip_back_interval, "skip_back_interval", Profile fallback LegacyInstallKey,
+    account false, live true, settings Some(SettingsWrite::Confirm), parse Soft);
 setting!(DeckPressPref: DeckPress = deck_press, "deck_press", Profile fallback LegacyInstallKey,
     account false, live true, settings Some(SettingsWrite::Confirm), parse Soft);
 setting!(UnderPostersPref: UnderPosters = under_posters, "under_posters", Profile fallback LegacyInstallKey,
@@ -788,6 +797,7 @@ pub const DESCRIPTORS: &[Descriptor] = &[
     Descriptor::of::<HdrOverlayBrightnessPref>(),
     Descriptor::of::<NextEpisodeModePref>(),
     Descriptor::of::<SkipIntervalPref>(),
+    Descriptor::of::<SkipBackIntervalPref>(), // Plyńuvio: the backward hop
     Descriptor::of::<InstantDpadSeekingPref>(),
     Descriptor::of::<UriEnginePref>(),
     Descriptor::of::<DolbyVisionModePref>(),

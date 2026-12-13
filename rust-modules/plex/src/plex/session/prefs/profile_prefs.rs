@@ -42,7 +42,7 @@
 //! * **No `extensions`**: a field a later build adds is not carried by this one.
 use super::{
     Fallback, Parse, ProfileKeyed, ProfileRecords, Preferences, Row, Scope, Setting, SettingsWrite,
-    IntroSkipPref, CreditsSkipPref, DetailAutoplayPref, DolbyVisionModePref, InstantDpadSeekingPref, RemoteControlPref, UriEnginePref, AudioEnhancementsPref, DeckPressPref, DirectPlayModePref, HdrOverlayBrightnessPref, NextEpisodeModePref, QualityPref, SkipIntervalPref, AudioConversionPref, // Fork Nuvio: AudioConversionPref for the fork's audio-conversion row
+    IntroSkipPref, CreditsSkipPref, DetailAutoplayPref, DolbyVisionModePref, InstantDpadSeekingPref, RemoteControlPref, UriEnginePref, AudioEnhancementsPref, DeckPressPref, DirectPlayModePref, HdrOverlayBrightnessPref, NextEpisodeModePref, QualityPref, SkipIntervalPref, SkipBackIntervalPref, AudioConversionPref, // Fork Nuvio: AudioConversionPref for the fork's audio-conversion row
     HudSelectionPref, SubtitlePositionPref, SubtitleSizePref, SubtitleTonePref, TrailerAutoplayPref, HudEndTimePref, UnderPostersPref,
 };
 use crate::plex::session::{
@@ -160,6 +160,9 @@ pub struct ProfilePrefs {
     pub next_episode_mode: Option<NextEpisodeMode>,
     #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "super::de_soft_opt")]
     pub skip_interval: Option<SkipInterval>,
+    // Plyńuvio: the profile's backward hop; `None` reads the legacy key, which reads `Seconds10`.
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "super::de_soft_opt")]
+    pub skip_back_interval: Option<SkipInterval>,
     #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "super::de_soft_opt")]
     pub instant_dpad_seeking: Option<InstantDpadSeeking>,
     #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "super::de_soft_opt")]
@@ -288,6 +291,7 @@ profile_setting!(
     HdrOverlayBrightnessPref = hdr_overlay_brightness,
     NextEpisodeModePref = next_episode_mode,
     SkipIntervalPref = skip_interval,
+    SkipBackIntervalPref = skip_back_interval, // Plyńuvio: the backward hop
     InstantDpadSeekingPref = instant_dpad_seeking,
     UriEnginePref = uri_engine,
     DolbyVisionModePref = dolby_vision_mode,
@@ -442,7 +446,7 @@ fn own_for<'a>(session: &'a Session, seat: &Seat) -> Option<&'a ProfilePrefs> {
 pub(crate) fn fill_absent(dest: &mut ProfilePrefs, src: &ProfilePrefs) {
     let ProfilePrefs {
         playback_quality, direct_play_mode, subtitle_tone, subtitle_size, subtitle_position,
-        hdr_overlay_brightness, next_episode_mode, skip_interval, instant_dpad_seeking, uri_engine,
+        hdr_overlay_brightness, next_episode_mode, skip_interval, skip_back_interval, instant_dpad_seeking, uri_engine,
         dolby_vision_mode, audio_conversion, intro_skip, credits_skip, remote_control, deck_press, under_posters, audio_enhancements, // Fork Nuvio: audio_conversion rides the fill like every pick
         trailer_autoplay, detail_autoplay, hud_end_time, hud_selection, marker_grants,
         server_catalog,
@@ -454,7 +458,7 @@ pub(crate) fn fill_absent(dest: &mut ProfilePrefs, src: &ProfilePrefs) {
     }
     keep!(
         playback_quality, direct_play_mode, subtitle_tone, subtitle_size, subtitle_position,
-        hdr_overlay_brightness, next_episode_mode, skip_interval, instant_dpad_seeking, uri_engine,
+        hdr_overlay_brightness, next_episode_mode, skip_interval, skip_back_interval, instant_dpad_seeking, uri_engine,
         dolby_vision_mode, audio_conversion, intro_skip, credits_skip, remote_control, deck_press, under_posters, audio_enhancements, // Fork Nuvio: audio_conversion rides the fill like every pick
         trailer_autoplay, detail_autoplay, hud_end_time, hud_selection, marker_grants,
     );
