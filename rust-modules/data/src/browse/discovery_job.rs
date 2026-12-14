@@ -155,7 +155,8 @@ fn read_source(client: &'static Client, job: SrcJob, want_name: bool) -> (String
     // group with a machine name. One request, once, per source.
     let name = if want_name { client.friendly_name().unwrap_or_default() } else { String::new() };
     let what = match job {
-        SrcJob::Sections => SrcWhat::Sections(client.sections().map(|mc| project_sections(&mc))),
+        // Plyńuvio: a real Plex server's libraries are told apart from the Nuvio ones by name.
+        SrcJob::Sections => SrcWhat::Sections(client.sections().map(|mc| project_sections(&mc, !client.is_nuvio()))),
         SrcJob::Counts(keys) => {
             let mut out = Vec::new();
             for k in keys {

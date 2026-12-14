@@ -4362,17 +4362,32 @@ fn ensure_sections_with(
 /// the top level before it had a tab. What is still missing is the level BELOW the grid — an artist
 /// opens the movie detail page, which has nothing to play — and that belongs to whoever builds the
 /// music level, not to the strip.
-fn project_sections(mc: &plx_plex::plex::MediaContainer) -> Vec<(i64, String, SecKind)> {
+fn project_sections(mc: &plx_plex::plex::MediaContainer, plex: bool) -> Vec<(i64, String, SecKind)> {
     mc.directory
         .iter()
         .filter_map(|d| {
             let kind = SecKind::from_wire(&d.kind)?; // a type this product has no level for at all
+            let title = if plex { plex_library_title(&d.title) } else { d.title.clone() };
             d.key
                 .parse::<i64>()
                 .ok()
-                .map(|k| (k, d.title.clone(), kind))
+                .map(|k| (k, title, kind))
         })
         .collect()
+}
+
+/// Plyńuvio: **a Plex server's "Movies" and "TV Shows" read "Plex Movies" and "Plex TV Shows"**, so
+/// they stand apart from "Nuvio Movies" and "Nuvio TV Shows" on the same row of pills. Only the
+/// app's name for them changes: the server, and every other Plex app, keep theirs. A library with
+/// any other name is left as it is.
+fn plex_library_title(title: &str) -> String {
+    let trimmed = title.trim();
+    for plain in ["Movies", "TV Shows"] {
+        if trimmed.eq_ignore_ascii_case(plain) {
+            return format!("Plex {plain}");
+        }
+    }
+    title.to_owned()
 }
 
 /// A library section's TYPE — the product's closed type list, and the unit the tab projection
@@ -5367,3 +5382,23 @@ mod roster_input_tests;
 #[cfg(test)]
 #[path = "browse_library_order_tests.rs"]
 mod library_order_tests;
+
+#[cfg(test)]
+mod plex_library_title_tests {
+    /// Plyńuvio: **a Plex server's "Movies" and "TV Shows" read "Plex Movies" / "Plex TV Shows"**;
+    /// its other libraries, and the Nuvio server's own, keep their names.
+    #[test]
+    fn plex_movies_and_tv_shows_are_named_for_plex() {
+        let mc: plx_plex::plex::MediaContainer = serde_json::from_value(serde_json::json!({
+            "Directory": [
+                {"key": "1", "type": "movie", "title": "Movies"},
+                {"key": "2", "type": "show", "title": "TV Shows"},
+                {"key": "3", "type": "show", "title": "Saturday AM Cartoons"},
+                {"key": "4", "type": "movie", "title": "movies "},
+            ]
+        })).expect("container");
+        let titles = |plex| super::project_sections(&mc, plex).into_iter().map(|(_, t, _)| t).collect::<Vec<_>>();
+        assert_eq!(titles(true), ["Plex Movies", "Plex TV Shows", "Saturday AM Cartoons", "Plex Movies"]);
+        assert_eq!(titles(false), ["Movies", "TV Shows", "Saturday AM Cartoons", "movies "]);
+    }
+}
