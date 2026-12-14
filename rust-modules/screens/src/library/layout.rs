@@ -5,10 +5,8 @@ use plx_ui::cards::RowStyle;
 use plx_ui::theme;
 
 pub(super) const COLS: usize = 6;
-// Fork Nuvio: the fork Catalogs header packs up to eight pills; upstream dropped the cap.
-pub(super) const MAX_LIBRARY_PILLS: usize = 8;
 /// Plyńuvio: the most room a catalog title takes in the header's Catalogs control (`header_left`),
-/// so the library names beside it always keep theirs.
+/// so the library control beside it always keeps its name.
 pub(super) const CATALOG_VALUE_W: f32 = 420.0;
 const EPISODE_COLS: usize = 4;
 pub(super) use plx_ui::cards::{GridBand, MAX_GRID_BANDS};

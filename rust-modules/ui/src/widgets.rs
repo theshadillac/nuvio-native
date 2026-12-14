@@ -1166,6 +1166,7 @@ pub fn card_fitted(p: Painter, frame: Rect, art: Art, fan_name: Option<&str>, ra
                 // would read as loading forever. It wears its mark and name instead, and no state
                 // mark — a collection has no watch state (`poster_mark`).
                 crate::collection_tile::draw(p, frame, r, rad, name);
+                card_focus_ring(p, r, rad, f);
                 return;
             }
             if t != 0 {
@@ -1310,6 +1311,18 @@ pub fn card_fitted(p: Painter, frame: Rect, art: Art, fan_name: Option<&str>, ra
             }
         }
     }
+    card_focus_ring(p, r, rad, f);
+}
+
+/// Plyńuvio: the focused card's white ring ([`theme::CARD_FOCUS_RING`]), standing
+/// [`theme::CARD_FOCUS_RING_GAP`] off the card `r` with the card's own corner, faded in with the
+/// pop factor `f` (0 at rest, so a resting card draws none).
+fn card_focus_ring(p: Painter, r: Rect, rad: f32, f: f32) {
+    if f <= 0.0 { return; }
+    let o = theme::CARD_FOCUS_RING_GAP + theme::CARD_FOCUS_RING_W * 0.5;
+    let ring = Rect::new(r.x - o, r.y - o, r.w + o * 2.0, r.h + o * 2.0);
+    let ink = theme::CARD_FOCUS_RING;
+    p.rring(ring, rad + o, theme::CARD_FOCUS_RING_W, [ink[0], ink[1], ink[2], ink[3] * f.min(1.0)]);
 }
 
 /// The ground of a person tile with no texture. A person the server has NO headshot of (empty

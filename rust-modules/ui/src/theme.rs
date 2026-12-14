@@ -1509,6 +1509,17 @@ pub const RATING_MUTED: [f32; 4] = COOL_400;
 /// Card corner radius (tiles/shelves — `CardRow`'s rounded rect + its baked focus glow follow it).
 pub const CARD_RING_RAD: f32 = 14.0;
 
+/// Plyńuvio: **the focused card's ring** — a white outline standing just off the focused poster,
+/// still or tile ([`crate::widgets::card_fitted`]), so the remote's place reads at a glance from
+/// across the room. The pop and its shadow alone were easy to lose on a busy row of posters (the
+/// owner, 2026-12-13). The control focus ring's colour ([`CONTROL_FOCUS_RING`]), a step heavier,
+/// faded in with the card's pop.
+pub const CARD_FOCUS_RING: [f32; 4] = WHITE;
+/// The card ring's stroke, in px.
+pub const CARD_FOCUS_RING_W: f32 = 4.0;
+/// The air between the card's edge and its ring, in px.
+pub const CARD_FOCUS_RING_GAP: f32 = 4.0;
+
 // ── Episode filmstrip focus treatment ───────────────────────────────────────────────────────────
 // The episode filmstrip's labels sit BELOW the tile, so a focus change has to read from the text as
 // well as the still: the still lifts and grows, and the label block gets a `ui::text_lift` plate.

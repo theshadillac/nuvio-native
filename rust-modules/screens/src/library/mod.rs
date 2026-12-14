@@ -1075,7 +1075,12 @@ impl LibraryScreen {
         if let Some((_, index)) = self.libraries.iter().find(|(key, _)| *key == elem) {
             let directory = H::directory(cx);
             let index = *index;
-            if Some(index) == self.pending.section().map(|section| section.index).or(directory.current()) { return Handled::Yes; }
+            // Plyńuvio: the row's one library control names the library on view; OK opens the
+            // Libraries menu, which lists every library of this kind (`names_header`).
+            if Some(index) == self.pending.section().map(|section| section.index).or(directory.current()) {
+                self.open_menu(crate::registry::LibraryMenuKind::Sources, elem, cx, fx);
+                return Handled::Yes;
+            }
             if Some(index) == directory.current() && self.pending.section().is_some() {
                 self.pending.cancel();
                 self.page_fade.cancel();

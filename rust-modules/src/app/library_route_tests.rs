@@ -358,8 +358,9 @@ fn many_libraries(w: &mut World) {
     w.open_library();
     w.climb_into_header();
     let (names, folded) = w.library().probe_names();
-    assert_eq!(names.iter().map(|(_, section)| *section).collect::<Vec<_>>(), [0, 4], "premise: the visible names");
-    assert_eq!(folded, [6, 8, 10, 12], "premise: the folded libraries");
+    // Plyńuvio: the row names the library on view; its Libraries menu lists every favourite.
+    assert_eq!(names.iter().map(|(_, section)| *section).collect::<Vec<_>>(), [0], "premise: the library on view");
+    assert_eq!(folded, [0, 4, 6, 8, 10, 12], "premise: the favourites the menu lists");
 }
 
 /// A non-favorite visit changes the store and preserves the favorite shortcuts. Fork Nuvio:
@@ -369,8 +370,9 @@ fn the_pick_kept_the_favorite_shortcuts(w: &mut World) -> Vec<String> {
     let (names, folded) = w.library().probe_names();
     let visible: Vec<_> = names.iter().map(|(_, index)| *index).collect();
     let mut fails = Vec::new();
-    if visible != [0, 4, 2] || folded != [6, 8, 10, 12] {
-        fails.push(format!("temporary selection moved the favorite prefix: {visible:?}, folded {folded:?}"));
+    // Plyńuvio: the library control names the visit; the menu's favourites are unchanged.
+    if visible != [2] || folded != [0, 4, 6, 8, 10, 12] {
+        fails.push(format!("temporary selection moved the favourites: {visible:?}, folded {folded:?}"));
     }
     if w.bridge.bridge().stores.browse.borrow().current_for_test() != 2 { fails.push("the selected non-favorite is not on view".into()); }
     if !w.library().probe_libraries().iter().any(|(_, section)| *section == FILM_CLUB) {
@@ -384,7 +386,7 @@ fn nothing_was_picked(w: &mut World) -> Vec<String> {
     let (names, folded) = w.library().probe_names();
     let visible: Vec<usize> = names.iter().map(|(_, section)| *section).collect();
     let mut fails = Vec::new();
-    if visible != [0, 4] || folded != [6, 8, 10, 12] { fails.push(format!("the fold changed: names {visible:?}, list {folded:?}")); }
+    if visible != [0] || folded != [0, 4, 6, 8, 10, 12] { fails.push(format!("the fold changed: names {visible:?}, list {folded:?}")); }
     let current = w.bridge.bridge().stores.browse.borrow().current_for_test();
     if current != 0 { fails.push(format!("the store left library 0 for {current}")); }
     fails

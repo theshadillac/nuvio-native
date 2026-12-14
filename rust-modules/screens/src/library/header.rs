@@ -21,7 +21,6 @@
 //! replaces the whole row, and the pill must travel across it.
 use super::*;
 use plx_machine::machine::Measure;
-use plx_ui::hstack::{self, Align, HStack};
 use plx_ui::page_header::{self, item, HeaderFocus, HeaderItem, HeaderRow, MoreOpener, NamesIn, PageHeader, PageHeaderSpec, Slot};
 use plx_ui::theme;
 
@@ -34,29 +33,6 @@ pub(super) fn fit_name(title: &str, owner: &str, room: f32, measure: &dyn Measur
         return full;
     }
     measure.fit_line(title, room, size, false).to_string_lossy().into_owned()
-}
-
-/// The width the names `picks` stand in, one [`page_header::GAP`] apart: the ui's own
-/// [`HStack::width`]. `PageHeader::layout` places the names with the same stack and the same gap, so
-/// what is packed here and where the names stand share the gap rule (not one construction: this
-/// takes measured widths, the layout takes spec items).
-fn names_w(widths: &[f32], picks: &[usize]) -> f32 {
-    let names: Vec<hstack::Item> = picks.iter().map(|&i| hstack::Item::new(widths[i])).collect();
-    HStack::new(&names, page_header::GAP, Align::Leading(0.0)).width()
-}
-
-/// Which of `n` names show when the row cannot hold them all (`budget` is text edge to text edge).
-/// Keep a stable prefix of favorites: choosing another library never reorders these shortcuts.
-/// Fork Nuvio: the library-options stop is gone, so nothing is reserved after the names.
-pub(super) fn pack_names(widths: &[f32], budget: f32, cap: usize) -> Vec<usize> {
-    let mut picks = Vec::new();
-    for i in 0..widths.len().min(cap) {
-        let mut next = picks.clone();
-        next.push(i);
-        if names_w(widths, &next) > budget { break; }
-        picks = next;
-    }
-    picks
 }
 
 /// What the read-out's filtered count was taken under: the library listing (the key `unfiltered`
@@ -423,53 +399,29 @@ impl LibraryScreen {
             else { page_header::cluster_width(&left_widest, measure) + page_header::GAP };
         let budget = (probe.left_budget - reserve).max(0.0);
 
+        // Plyńuvio: **one library control, not a row of pills.** The row names the library on view
+        // with a fold glyph; OK opens the Libraries menu (`LibraryMenuKind::Sources`), which lists
+        // every library of this kind, grouped by where it lives, the one on view checked. Pills
+        // folded whichever names did not fit beside a long catalog title, and this fork has no
+        // opener to reach a folded one (the owner lost Saturday Morning Cartoons that way).
         self.libraries.clear();
         self.folded.clear();
         let current = self.view_section(cx);
         let mut left = Vec::new();
         if let Some(current) = current {
             let directory = H::directory(cx);
-            let mut all: Vec<(u32, usize)> = Vec::new();
-            for (index, section) in directory.favorite_sections_for(current).filter(|(_, section)| section.row.pinned) {
-                let Some(sid) = section.sid else { continue };
-                let elem = self.keys.register(
-                    LibraryIdentity::Library(LibrarySectionIdentity { sid, key: section.key }),
-                    LIBRARY_GROUP, all.len());
-                all.push((elem, index));
-            }
-            // Reserve a current-library slot whenever the roster can require one. The same
-            // reservation applies while a favorite is selected, so a visit never shifts or
-            // displaces the favorite shortcuts. Shared measurement/elision bounds every label.
-            let visit_slot = all.len() > 2 || directory.sections().iter().any(|section|
-                section.kind == directory.sections()[current].kind && !section.row.pinned);
-            let slots = if visit_slot { 3.0 } else { 2.0 };
-            let name_budget = ((budget - slots * page_header::GAP) / slots).max(0.0);
-            let label = |section, room| {
-                let (title, owner) = self.library_name(section, cx);
-                fit_name(title, owner, room, measure)
-            };
-            let labels: Vec<String> = all.iter().map(|(_, section)| label(*section, name_budget)).collect();
-            let widths: Vec<f32> = labels.iter().map(|label|
-                page_header::cluster_width(&[item(label.as_str())], measure)).collect();
-            let reserved = if visit_slot { name_budget + page_header::GAP } else { 0.0 };
-            let picks = pack_names(&widths, (budget - reserved).max(0.0), layout::MAX_LIBRARY_PILLS);
-            let current_room = (budget - names_w(&widths, &picks) - page_header::GAP).max(0.0);
-            let current_label = label(current, current_room);
-            self.folded = all.iter().enumerate().filter(|(i, (_, section))|
-                !picks.contains(i) && *section != current)
-                .filter_map(|(_, (_, section))| u32::try_from(*section).ok()).collect();
-            for &pick in &picks {
-                left.push(HeaderItem { selected_plate: all[pick].1 == current, ..item(labels[pick].as_str()) });
-                self.libraries.push(all[pick]);
-            }
-            if !self.libraries.iter().any(|(_, index)| *index == current) {
-                if let Some(sid) = directory.sections()[current].sid {
-                    let elem = self.keys.register(LibraryIdentity::Library(LibrarySectionIdentity {
-                        sid, key: directory.sections()[current].key,
-                    }), LIBRARY_GROUP, self.libraries.len());
-                    left.push(HeaderItem { selected_plate: true, ..item(current_label) });
-                    self.libraries.push((elem, current));
-                }
+            let kind = directory.sections()[current].kind;
+            self.folded = directory.sections().iter().enumerate()
+                .filter(|(_, section)| section.kind == kind && section.row.pinned)
+                .filter_map(|(index, _)| u32::try_from(index).ok()).collect();
+            if let Some(sid) = directory.sections()[current].sid {
+                let elem = self.keys.register(LibraryIdentity::Library(LibrarySectionIdentity {
+                    sid, key: directory.sections()[current].key,
+                }), LIBRARY_GROUP, 0);
+                let (title, owner) = self.library_name(current, cx);
+                let label = fit_name(title, owner, budget, measure);
+                left.push(HeaderItem { fold_glyph: true, ..item(label) });
+                self.libraries.push((elem, current));
             }
         }
         // The controls stand after any names, so on the usual one-library page they sit at the

@@ -1,7 +1,6 @@
 // The library page header (redesign PR4): geometry, controls per kind, the focus table and the
 // "focus never switches the library" rule. Included from `navigation_tests` for its `Fixture`.
 use super::*;
-use super::header::pack_names;
 use crate::library::tests::{test_catalogs, TEST_CATALOGS};
 use plx_machine::machine::{InputEvent, InputKind, Measure, Source};
 
@@ -54,8 +53,11 @@ fn the_library_options_pill_is_never_on_the_row() {
     }
 }
 
+/// Plyńuvio: **the row names only the library on view, as a menu control** (a fold glyph after its
+/// name, no plate), favourite or not; the Libraries menu it opens lists every favourite of the kind
+/// (`folded`, the ones on view included) and the menu adds the non-favourites itself.
 #[test]
-fn a_non_favorite_gets_one_selected_temporary_pill_after_the_favorites() {
+fn the_row_names_only_the_library_on_view_as_a_menu_control() {
     let _guard = plx_base::testlock::serial();
     let mut fixture = Fixture::new(4, 36, 0);
     fixture.sections[2].row.pinned = false;
@@ -63,26 +65,34 @@ fn a_non_favorite_gets_one_selected_temporary_pill_after_the_favorites() {
     fixture.publish(0, 36);
     let mut page = fixture.screen();
     let engine = FocusEngine::new();
-    let favorite_rects: Vec<_> = page.libraries.iter()
-        .map(|(elem, index)| (*index, page.header_rect(*elem, At::Drawn).unwrap())).collect();
-    for current in [2, 3] {
+    for current in [0, 1, 2, 3] {
         fixture.publish(current, 36);
         page.sync(&fixture.cx(&engine));
         let names: Vec<_> = page.libraries.iter().map(|(_, index)| *index).collect();
-        assert_eq!(names, [0, 1, current], "one selected visit pill follows the fixed favorites");
-        for (index, before) in &favorite_rects {
-            let elem = page.libraries.iter().find(|(_, section)| section == index).unwrap().0;
-            assert_eq!(page.header_rect(elem, At::Drawn).unwrap(), *before);
-        }
+        assert_eq!(names, [current], "one control, naming the library on view");
+        assert_eq!(page.folded, [0, 1], "the menu lists every favourite of the kind");
         let items = &page.header.row().unwrap().page.spec().left;
-        assert_eq!(items.iter().filter(|item| item.selected_plate).count(), 1);
-        // Two favorites, then the temporary visit: no options stop after them any more.
-        assert!(items[2].selected_plate);
+        assert!(items[0].fold_glyph && !items[0].selected_plate, "a menu control, not a plated pill");
+        assert_eq!(items.iter().filter(|item| item.selected_plate).count(), 0);
         assert_eq!(page.layout.row_y(0, 0.0), layout::LIBRARY_GRID_TOP, "no extra identity row");
     }
-    fixture.publish(1, 36);
-    page.sync(&fixture.cx(&engine));
-    assert_eq!(page.libraries.len(), 2);
+}
+
+/// Plyńuvio: **OK on the library control opens the Libraries menu** (`LibraryMenuKind::Sources`),
+/// carrying every favourite of the kind; it switches nothing by itself.
+#[test]
+fn ok_on_the_library_control_opens_the_libraries_menu() {
+    let _guard = plx_base::testlock::serial();
+    let (fixture, mut page, mut engine) = grid_page(3);
+    let control = page.libraries[0].0;
+    engine.set(OWNER, page.key(control), Some(LIBRARY_GROUP), By::Dir);
+    let apps = fixture.step(&mut page, &mut engine, ScreenEvent::Activate(control));
+    let menu = apps.iter().find_map(|fx| match fx {
+        AppFx::Library(LibraryReq::Menu { kind, folded, .. }) => Some((*kind, folded.clone())),
+        _ => None,
+    });
+    assert_eq!(menu, Some((crate::registry::LibraryMenuKind::Sources, vec![0, 1, 2])));
+    assert!(page.pending.section().is_none() && !page.switched, "opening the menu switches nothing");
 }
 
 #[test]
@@ -122,8 +132,9 @@ fn long_favorite_names_leave_room_for_the_catalogs_control_in_every_language() {
             .filter(|rect| matches!(rect.slot, plx_ui::page_header::Slot::Left(i)
                 if i < page.libraries.len()))
             .map(|rect| rect.text.w).collect();
+        // Plyńuvio: the one library control is the left item that is not Catalogs or Recommended.
         let names: Vec<_> = row.page.spec().left.iter().filter(|item|
-            item.glyph.is_none() && !item.fold_glyph && !item.place).collect();
+            item.glyph.is_none() && item.a11y.is_none() && !item.place).collect();
         assert!(!names.is_empty(), "{}: a frequent library remains directly reachable", language.tag());
         assert_eq!(names.len(), name_rects.len(), "{}: every drawn name has a box", language.tag());
         assert!(names.iter().zip(&name_rects).all(|(item, width)|
@@ -133,8 +144,8 @@ fn long_favorite_names_leave_room_for_the_catalogs_control_in_every_language() {
         stops.sort_by(|a, b| a.x.total_cmp(&b.x));
         assert!(stops.windows(2).all(|pair| pair[0].x + pair[0].w <= pair[1].x), "{}: controls overlap", language.tag());
         assert!(page.toolbar_elems().contains(&CATALOGS), "{}: the catalogs control fits", language.tag());
-        assert_eq!(names.len(), 3, "{}: both favorites and the active visit fit", language.tag());
-        assert!(names[2].selected_plate);
+        assert_eq!(names.len(), 1, "{}: the library on view is named", language.tag());
+        assert!(names[0].fold_glyph);
     }
 }
 
@@ -205,8 +216,10 @@ fn the_temporary_library_pill_keeps_the_single_row_grid_geometry() {
     fixture.publish(2, 36);
     let page = fixture.screen();
     assert_eq!(page.layout.row_y(0, 0.0), layout::LIBRARY_GRID_TOP);
-    let selected = page.header.row().unwrap().page.spec().left.iter().filter(|item| item.selected_plate).count();
-    assert_eq!(selected, 1);
+    // Plyńuvio: a visit is named by the one library control, which wears no plate.
+    let left = &page.header.row().unwrap().page.spec().left;
+    assert_eq!(left.iter().filter(|item| item.selected_plate).count(), 0);
+    assert!(left[0].fold_glyph);
 }
 
 #[test]
@@ -359,37 +372,24 @@ fn a_criterion_in_every_language_takes_its_own_width_and_never_moves_the_names()
 fn favorite_names_are_shown_even_for_one_library() {
     let _guard = plx_base::testlock::serial();
     assert_eq!(grid_page(1).1.libraries.len(), 1, "one favorite");
-    assert_eq!(grid_page(2).1.libraries.len(), 2);
-}
-
-#[test]
-fn the_favorite_prefix_never_reorders_when_an_overflow_library_is_picked() {
-    let widths = [200.0, 180.0, 220.0, 160.0, 240.0];
-    assert_eq!(pack_names(&widths, 4000.0, 8), [0, 1, 2, 3, 4], "everything fits: all names, in order");
-    let gap = plx_ui::page_header::GAP;
-    let tight = 200.0 + gap + 180.0 + gap + 220.0 + 1.0;
-    let cut = pack_names(&widths, tight, 8);
-    assert_eq!(cut, [0, 1, 2], "a hidden pick never replaces a shortcut");
-    assert_eq!(cut.len(), 3);
-    assert!(pack_names(&widths, 10.0, 8).is_empty(), "a tiny budget fits no name");
-    assert!(pack_names(&[], 100.0, 8).is_empty());
+    // Plyńuvio: one control, whatever the count (the menu lists the rest).
+    assert_eq!(grid_page(2).1.libraries.len(), 1);
 }
 
 #[test]
 fn focus_on_a_library_name_never_switches_the_library() {
     let _guard = plx_base::testlock::serial();
     let (fixture, mut page, mut engine) = grid_page(3);
-    let other = page.libraries.iter().find(|(_, index)| Some(*index) != page.view_section(&fixture.cx(&engine))).unwrap().0;
+    // Plyńuvio: the row's one library control; landing on it requests nothing, and a pick from
+    // its menu (`LibrarySelect`) is what switches.
+    let control = page.libraries[0].0;
     let from = engine.current(OWNER);
-    engine.set(OWNER, page.key(other), Some(LIBRARY_GROUP), By::Dir);
-    let to = page.key(other);
+    engine.set(OWNER, page.key(control), Some(LIBRARY_GROUP), By::Dir);
+    let to = page.key(control);
     let apps = fixture.step(&mut page, &mut engine, ScreenEvent::FocusMoved { from, to, by: By::Dir });
-    assert!(page.pending.section().is_none(), "landing on a name requests nothing");
+    assert!(page.pending.section().is_none(), "landing on the control requests nothing");
     assert!(!page.switched);
     assert!(apps.iter().all(|fx| !matches!(fx, AppFx::Library(LibraryReq::Menu { .. }))));
-    fixture.step(&mut page, &mut engine, ScreenEvent::Activate(other));
-    assert!(page.pending.section().is_some(), "OK switches");
-    assert!(page.switched);
 }
 
 #[test]
@@ -400,8 +400,7 @@ fn up_lands_on_the_selected_library_then_on_the_last_control_used() {
     fixture.direction(&mut page, &mut engine, Dir::Up);
     assert_eq!(at(&engine), selected, "the first Up lands on the library on view");
     fixture.direction(&mut page, &mut engine, Dir::Right);
-    fixture.direction(&mut page, &mut engine, Dir::Right);
-    assert_eq!(at(&engine), CATALOGS, "Right walks the second name, then the left controls");
+    assert_eq!(at(&engine), CATALOGS, "Right walks from the library control to the left controls");
     fixture.direction(&mut page, &mut engine, Dir::Right);
     assert_eq!(at(&engine), RECOMMENDED);
     fixture.direction(&mut page, &mut engine, Dir::Right);
@@ -514,8 +513,8 @@ fn a_long_catalog_title_leaves_the_library_names_on_the_row() {
     let mut catalogs = test_catalogs();
     catalogs.push(plx_data::browse::CatalogEntry { key: long.into(), title: long.into(), active: false });
     let (_, page, _) = grid_page_with_catalogs(2, catalogs, Some(long));
-    assert!(page.folded.is_empty(), "no library is folded off the row: {:?}", page.folded);
-    assert_eq!(page.libraries.len(), 2, "both libraries keep their pill");
+    assert_eq!(page.libraries.len(), 1, "the library control is on the row");
+    assert_eq!(page.folded, [0, 1], "and its menu lists both libraries");
 }
 
 /// **The names are packed against a budget that does not depend on which catalog is in force**:
@@ -587,10 +586,9 @@ fn the_fold_holds_exactly_the_libraries_that_did_not_fit() {
     let (fixture, page, engine) = grid_page(12);
     let shown: Vec<u32> = page.libraries.iter().map(|(_, index)| *index as u32).collect();
     let current = page.view_section(&fixture.cx(&engine)).unwrap() as u32;
-    assert!(!page.folded.is_empty());
-    assert_eq!(page.folded.len() + shown.len(), 12, "every library is either a name or folded");
-    assert!(page.folded.iter().all(|index| !shown.contains(index)), "no visible name is repeated in the fold");
-    assert!(!page.folded.contains(&current), "nor the library on view");
+    // Plyńuvio: the row names the library on view; its menu lists all twelve, that one included.
+    assert_eq!(shown, [current]);
+    assert_eq!(page.folded, (0..12).collect::<Vec<u32>>(), "every library is in the menu");
 }
 
 /// **A control a menu has lifted wears no pill on the page** (the opener lift draws it, lit); every
