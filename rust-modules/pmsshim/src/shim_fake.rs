@@ -47,6 +47,7 @@ fn preview(f: &Film) -> MetaPreview {
         genres: vec![f.genre.into()],
         runtime: Some("1h 33m".into()),
         certification: Some("PG-13".into()),
+        plex_guid: None,
     }
 }
 
@@ -65,6 +66,7 @@ fn series_preview() -> MetaPreview {
         genres: vec!["Animation".into()],
         runtime: None,
         certification: None,
+        plex_guid: None,
     }
 }
 

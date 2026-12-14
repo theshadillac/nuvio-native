@@ -397,6 +397,8 @@ pub(crate) fn boot() {
         // still the only streaming path, so a build without libsbengine.so never lists picks it
         // cannot play. An absent `p2pEnabled` key deserializes ON, preserving today's behavior.
         p2p_enabled: settings.p2p_enabled && plx_stremio::sbengine::available(),
+        // Plyńuvio: the owner's Discover base, for the Plex Discover rows on Home.
+        owner_discover: Some(plx_plex::plex::account::owner_discover()),
         ..Default::default()
     };
     // the devtrig choice was latched before the session was read. Fake gets a

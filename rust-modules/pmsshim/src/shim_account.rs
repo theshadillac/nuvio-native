@@ -430,6 +430,12 @@ impl Account {
         crate::shim_plex::token(self.combo_dir.as_deref())
     }
 
+    /// Plyńuvio: the owner's real Plex servers (`shim_plex::servers`), none on a synthetic boot.
+    pub fn plex_servers(&self) -> Vec<Value> {
+        if self.synthetic { return Vec::new(); }
+        crate::shim_plex::servers(self.combo_dir.as_deref())
+    }
+
     /// A fresh account session for the fork-owned management routes. They run on shim workers,
     /// never in a screen's `step`.
     pub fn session(&self) -> Option<plx_stremio::nuvio::Session> {

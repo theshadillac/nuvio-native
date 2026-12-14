@@ -1120,6 +1120,8 @@ pub struct Shim {
     /// Live TV sessions opened through the addon-backed guide (`shim_livetv`): the stream's
     /// request headers and the segments its last playlist named.
     live: Mutex<crate::shim_livetv::LiveSessions>,
+    /// Plyńuvio: the owner's Plex Discover rows (`shim_discover`).
+    discover: crate::shim_discover::Discover,
     keys: Keys,
     /// The account-watch mirror state: watch rows, push throttle, durable
     /// outbox and the timeline queue (see `WatchSync`).
@@ -2493,6 +2495,7 @@ fn preview_from_meta(meta: &Meta, id: &str) -> MetaPreview {
         genres: meta.genres.clone(),
         runtime: meta.runtime.clone(),
         certification: meta.certification.clone(),
+        plex_guid: None,
     }
 }
 
@@ -3607,6 +3610,7 @@ mod tmdb_metadata_tests {
                     genres: vec![],
                     runtime: None,
                     certification: None,
+                    plex_guid: None,
                 }], 1, 1)
             } else {
                 crate::shim_backend::Fetch::ok(Vec::new(), 1, 1)
@@ -4411,6 +4415,7 @@ impl Shim {
         let cfg_ts = cfg.torrent_server.clone();
         let cfg_p2p = cfg.p2p_enabled;
         let cfg_token = cfg.token.clone();
+        let owner_discover = cfg.owner_discover.clone();
         // captured with the other Config fields before `cfg` moves into the Shim.
         let cfg_synthetic = cfg.synthetic;
         // the injected store every durable component below owns a clone of; `cfg` itself
@@ -4444,6 +4449,7 @@ impl Shim {
             workers,
             cfg,
             live: Mutex::new(crate::shim_livetv::LiveSessions::default()),
+            discover: crate::shim_discover::Discover::new(owner_discover),
             metas,
             enrich: EnrichCache::open_with_store(store.clone(), dir.as_deref()),
             role_fill_attempts: Mutex::new(HashMap::new()),
@@ -5767,8 +5773,8 @@ impl Shim {
         let profile = self.account.active_index();
         self.store_profile_catalogs(profile, &ProfileCatalogs {
             namespace,
-            home: self.backend.catalogs(),
-            browse: self.backend.all_catalogs(),
+            home: self.home_raw(),
+            browse: self.browse_raw(),
         });
     }
 
@@ -5893,9 +5899,63 @@ impl Shim {
                 hold.profile,
             );
         }
-        let v = self.home_catalogs_with_prefs(self.backend.catalogs(), self.account.active_index());
+        let v = self.home_catalogs_with_prefs(self.home_raw(), self.account.active_index());
         *g = Some((Instant::now(), v.clone()));
         v
+    }
+
+    /// Plyńuvio: the owner's Plex Discover rows as catalogues (`shim_discover`): none without the
+    /// owner's Plex token, and always none on a synthetic boot.
+    fn discover_catalogs(&self) -> Vec<CatalogInfo> {
+        self.discover.rows(self.account.plex_token().as_deref()).into_iter()
+            .map(|row| CatalogInfo { key: row.key(), title: row.title, type_: crate::shim_discover::TYPE.into(), genres: Vec::new() })
+            .collect()
+    }
+
+    /// The Home-eligible catalogues before any preference: the addons' own, then the Plex
+    /// Discover rows.
+    pub(crate) fn home_raw(&self) -> Vec<CatalogInfo> {
+        let mut raw = self.backend.catalogs();
+        raw.extend(self.discover_catalogs());
+        raw
+    }
+
+    /// Every browseable catalogue: the addons' own, then the Plex Discover rows (which no Library
+    /// section lists, their type being neither films nor series).
+    fn browse_raw(&self) -> Vec<CatalogInfo> {
+        let mut raw = self.backend.all_catalogs();
+        raw.extend(self.discover_catalogs());
+        raw
+    }
+
+    /// Plyńuvio: call `hook` whenever the Plex Discover rows offered change (on the shim thread
+    /// that read them).
+    pub fn on_discover_rows(&self, hook: std::sync::Arc<dyn Fn() + Send + Sync>) {
+        self.discover.on_change(hook);
+    }
+
+    /// Plyńuvio: Settings > Home catalogues' Discover rows, `(key, title, source)`, from the rows
+    /// held now (no read: Home's first `/hubs` reads them).
+    pub fn discover_view_rows(&self) -> Vec<(String, String, String)> {
+        self.discover.held_rows().into_iter()
+            .map(|row| (row.key(), row.title, crate::shim_discover::SOURCE.to_owned())).collect()
+    }
+
+    /// Plyńuvio: **a Discover row's titles that one of the owner's Plex servers holds become that
+    /// server's own items** (marked with its machine id, `shim_discover::COPY_SERVER`), so the app
+    /// opens and plays them from Plex. `rows` are `previews`' rows, in order.
+    fn discover_copies(&self, previews: &[MetaPreview], rows: &mut [Value]) {
+        let wanted: Vec<(String, String)> = previews.iter()
+            .filter_map(|p| Some((p.type_.clone(), p.plex_guid.clone()?))).collect();
+        if wanted.is_empty() { return; }
+        let copies = self.discover.copies(&wanted, &self.account.plex_servers());
+        for (preview, row) in previews.iter().zip(rows.iter_mut()) {
+            if let Some(copy) = preview.plex_guid.as_ref().and_then(|guid| copies.get(guid)) {
+                let section_title = row.get("librarySectionTitle").cloned();
+                *row = copy.clone();
+                if let Some(title) = section_title { row["librarySectionTitle"] = title; }
+            }
+        }
     }
 
     /// The active profile's Home catalogue preferences (which addon catalogues stand
@@ -5939,7 +5999,7 @@ impl Shim {
         // the put all name this profile, even if a switch seats another mid-write
         // (the worker that called us is off-frame; a switch can land between lines).
         let profile = self.account.active_index();
-        let present: Vec<String> = self.backend.catalogs().iter().map(|c| c.key.clone()).collect();
+        let present: Vec<String> = self.home_raw().iter().map(|c| c.key.clone()).collect();
         // An empty write is Reset and only Reset (the screen always sends its full
         // shown list otherwise): it stores the default record outright, orphans
         // included — the one write that drops them.
@@ -6040,7 +6100,7 @@ impl Shim {
                 return v.clone();
             }
         }
-        let v = self.backend.all_catalogs();
+        let v = self.browse_raw();
         *g = Some((Instant::now(), v.clone()));
         v
     }
@@ -6347,7 +6407,12 @@ impl Shim {
                 break;
             }
             pages += 1;
-            let fetch = self.backend.catalog_page(&k.0, skip, fetch_genre.as_deref());
+            // Plyńuvio: a Plex Discover row is read from Discover with the owner's token.
+            let fetch = if crate::shim_discover::is_key(&k.0) {
+                self.discover.page(&k.0, skip, self.account.plex_token().as_deref())
+            } else {
+                self.backend.catalog_page(&k.0, skip, fetch_genre.as_deref())
+            };
             match fetch.faulted {
                 false => {
                     let page = fetch.rows;
@@ -10706,9 +10771,9 @@ impl Shim {
         pageable: bool,
         wait: Duration,
     ) -> Value {
-        let (rows, total) = self.catalog_range(&c.key, None, None, None, 0, count, wait);
+        let (previews, total) = self.catalog_range(&c.key, None, None, None, 0, count, wait);
         let series = is_series(&c.type_);
-        let rows: Vec<Value> = rows
+        let mut rows: Vec<Value> = previews
             .iter()
             .map(|p| {
                 let mut r = self.preview_row(p);
@@ -10718,6 +10783,14 @@ impl Shim {
                 r
             })
             .collect();
+        // Plyńuvio: a Plex Discover row mixes films and series, and lists a title one of the
+        // owner's Plex servers holds as that server's own item.
+        if crate::shim_discover::is_key(&c.key) {
+            self.discover_copies(&previews, &mut rows);
+            return json!({"title": c.title, "type": "mixed",
+                   "hubIdentifier": format!("plex.discover.nuvio-{i}"), "key": format!("/hubs/nuvio/{i}"),
+                   "more": total > rows.len() as i64, "size": rows.len(), "totalSize": total, "Metadata": rows});
+        }
         let id = if pageable {
             format!(
                 "{}.recentlyadded.nuvio-{i}",
@@ -11516,7 +11589,8 @@ impl Shim {
                 let browse_list = self.all_catalogs();
                 let (rows, total) = self.catalog_hubs(
                     &browse_list,
-                    |c| (section == SECTION_SHOWS) == is_series(&c.type_),
+                    // Plyńuvio: the Plex Discover rows stand on Home only.
+                    |c| (section == SECTION_SHOWS) == is_series(&c.type_) && !crate::shim_discover::is_key(&c.key),
                     count,
                     false,
                     HUBS_BUDGET,
@@ -11920,9 +11994,12 @@ impl Shim {
                 self.cfg.catalog_wait,
             )
         };
-        let rows: Vec<Value> = rows.iter().map(|p| self.preview_row(p)).collect();
+        let mut out: Vec<Value> = rows.iter().map(|p| self.preview_row(p)).collect();
+        if crate::shim_discover::is_key(&cat.key) {
+            self.discover_copies(&rows, &mut out);
+        }
         Response::json(&container(
-            json!({"Metadata": rows, "totalSize": total, "offset": start}),
+            json!({"Metadata": out, "totalSize": total, "offset": start}),
         ))
     }
 

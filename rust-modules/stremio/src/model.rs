@@ -186,6 +186,10 @@ pub struct MetaPreview {
     /// TMDB-backed catalogs send `ageRating` instead, so both are read.
     #[serde(alias = "ageRating", deserialize_with = "crate::lenient::opt_string")]
     pub certification: Option<String>,
+    /// Plyńuvio: the Plex guid (`plex://movie/…`) of a Plex Discover row's title, which the shim
+    /// asks the owner's Plex servers about (`shim_discover`). No addon sends it.
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "crate::lenient::opt_string")]
+    pub plex_guid: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]

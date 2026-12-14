@@ -24,23 +24,41 @@ use crate::shim_backend::CatalogInfo;
 /// The one record: the catalogue keys in the order Home shows them (empty = the addon
 /// order), and the keys hidden from Home. Both name catalogues by their stable
 /// `CatalogInfo.key` (`addon-id/type/catalog-id`).
+///
+/// Plyńuvio: `shown` names the catalogues offered switched OFF (`shim_discover::default_off`,
+/// the seasonal Plex Discover rows) that the owner turned on; such a catalogue is hidden unless
+/// it is named there.
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct HomeCatalogPrefs {
     pub order: Vec<String>,
     pub hidden: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub shown: Vec<String>,
 }
 
 impl HomeCatalogPrefs {
-    /// Nothing recorded: every catalogue stands, in the addon order. A stored empty
-    /// record (what Reset writes) is this state.
+    /// The record a Settings write states: its order and its hidden keys, and every catalogue
+    /// offered switched off that the write shows ([`HomeCatalogPrefs::shown`]).
+    pub fn from_write(order: Vec<String>, hidden: Vec<String>) -> HomeCatalogPrefs {
+        let shown = order.iter().filter(|key| default_off(key) && !hidden.contains(key)).cloned().collect();
+        HomeCatalogPrefs { order, hidden, shown }
+    }
+
+    /// Nothing recorded: every catalogue stands, in the addon order, bar the ones offered
+    /// switched off. A stored empty record (what Reset writes) is this state.
     pub fn is_default(&self) -> bool {
-        self.order.is_empty() && self.hidden.is_empty()
+        self.order.is_empty() && self.hidden.is_empty() && self.shown.is_empty()
     }
 
     pub fn hides(&self, key: &str) -> bool {
-        self.hidden.iter().any(|k| k == key)
+        self.hidden.iter().any(|k| k == key) || (default_off(key) && !self.shown.iter().any(|k| k == key))
     }
+}
+
+/// Is `key` a catalogue offered switched off until the owner turns it on?
+pub fn default_off(key: &str) -> bool {
+    crate::shim_discover::default_off(key)
 }
 
 pub(crate) fn prefs_key(profile: u32) -> String {
@@ -75,7 +93,7 @@ pub fn effective_order(raw: &[String], prefs: &HomeCatalogPrefs) -> Vec<String> 
 
 /// The Home list under `prefs`: the raw catalogues in effective order, hidden removed.
 pub(crate) fn apply_home_catalogs(raw: Vec<CatalogInfo>, prefs: &HomeCatalogPrefs) -> Vec<CatalogInfo> {
-    if prefs.is_default() {
+    if prefs.is_default() && !raw.iter().any(|c| default_off(&c.key)) {
         return raw;
     }
     let keys: Vec<String> = raw.iter().map(|c| c.key.clone()).collect();
@@ -113,9 +131,9 @@ pub(crate) fn merged_prefs(
     // recorded key where it is recorded, so a returning catalogue revives last
     // among the recorded ones.
     let mut merged_hidden: Vec<String> = Vec::new();
-    for key in hidden {
-        if !merged_hidden.iter().any(|k| k == &key) {
-            merged_hidden.push(key);
+    for key in &hidden {
+        if !merged_hidden.iter().any(|k| k == key) {
+            merged_hidden.push(key.clone());
         }
     }
     for key in &stored.hidden {
@@ -125,7 +143,16 @@ pub(crate) fn merged_prefs(
             merged_hidden.push(key.clone());
         }
     }
-    HomeCatalogPrefs { order: merged_order, hidden: merged_hidden }
+    // A catalogue offered switched off is shown when the write lists it and does not hide it; an
+    // absent one's recorded state stands.
+    let mut merged_shown: Vec<String> = merged_order.iter()
+        .filter(|key| present(key) && default_off(key) && !hidden.contains(key)).cloned().collect();
+    for key in &stored.shown {
+        if !present(key) && !merged_shown.contains(key) {
+            merged_shown.push(key.clone());
+        }
+    }
+    HomeCatalogPrefs { order: merged_order, hidden: merged_hidden, shown: merged_shown }
 }
 
 /// Whether `prefs` says anything over the raw addon order of `present`: the canonical
@@ -147,8 +174,12 @@ pub fn says_nothing(prefs: &HomeCatalogPrefs, present: &[String]) -> bool {
         .cloned()
         .collect();
     let orphans = prefs.order.iter().any(|key| !present.iter().any(|k| k == key))
-        || prefs.hidden.iter().any(|key| !present.iter().any(|k| k == key));
-    !orphans && recorded == present && prefs.hidden.iter().all(|key| !present.iter().any(|k| k == key))
+        || prefs.hidden.iter().any(|key| !present.iter().any(|k| k == key))
+        || prefs.shown.iter().any(|key| !present.iter().any(|k| k == key));
+    // A catalogue offered switched off says nothing hidden and something shown.
+    let hides_beyond_default = prefs.hidden.iter().any(|key| present.iter().any(|k| k == key) && !default_off(key));
+    let shows_beyond_default = prefs.shown.iter().any(|key| present.iter().any(|k| k == key));
+    !orphans && recorded == present && !hides_beyond_default && !shows_beyond_default
 }
 
 #[cfg(test)]
@@ -166,8 +197,41 @@ mod tests {
         CatalogInfo { key: key.into(), title: key.into(), type_: "movie".into(), genres: Vec::new() }
     }
 
+    /// Plyńuvio: a catalogue offered switched off (a seasonal Plex Discover row) stays off Home
+    /// until a write shows it, a Reset switches it off again, and showing it says something while
+    /// hiding it says nothing.
+    #[test]
+    fn a_catalogue_offered_switched_off_stands_only_once_the_owner_turns_it_on() {
+        let off = "plex-discover/extra/home.festive-favorites";
+        let raw = vec![cat("a"), cat("plex-discover/row/home.trending-for-you"), cat(off)];
+        let present: Vec<String> = raw.iter().map(|c| c.key.clone()).collect();
+        let shown = |prefs: &HomeCatalogPrefs| apply_home_catalogs(raw.clone(), prefs).into_iter().map(|c| c.key).collect::<Vec<_>>();
+        assert_eq!(shown(&HomeCatalogPrefs::default()), ["a", "plex-discover/row/home.trending-for-you"]);
+        assert!(HomeCatalogPrefs::default().hides(off));
+
+        // The screen lists it switched off: a write that leaves it hidden says nothing.
+        let untouched = merged_prefs(&HomeCatalogPrefs::default(), &present, present.clone(), vec![off.to_owned()]);
+        assert!(untouched.hides(off) && says_nothing(&untouched, &present));
+        assert!(says_nothing(&HomeCatalogPrefs::from_write(present.clone(), vec![off.to_owned()]), &present));
+
+        // Turned on: it stands, and the record says so.
+        let on = merged_prefs(&untouched, &present, present.clone(), Vec::new());
+        assert_eq!(on.shown, [off]);
+        assert!(!on.hides(off) && !says_nothing(&on, &present));
+        assert_eq!(shown(&on), present);
+        assert_eq!(HomeCatalogPrefs::from_write(present.clone(), Vec::new()).shown, [off]);
+
+        // Turned off again, then a Reset: off both times.
+        assert!(merged_prefs(&on, &present, present.clone(), vec![off.to_owned()]).hides(off));
+        assert!(HomeCatalogPrefs::default().hides(off), "Reset stores the default record");
+
+        // The row going away keeps its recorded state for its return.
+        let gone = merged_prefs(&on, &present[..2], present[..2].to_vec(), Vec::new());
+        assert_eq!(gone.shown, [off]);
+    }
+
     fn prefs(order: &[&str], hidden: &[&str]) -> HomeCatalogPrefs {
-        HomeCatalogPrefs { order: keys(order), hidden: keys(hidden) }
+        HomeCatalogPrefs { order: keys(order), hidden: keys(hidden), shown: Vec::new() }
     }
 
     #[test]

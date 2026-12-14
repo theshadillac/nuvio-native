@@ -429,6 +429,11 @@ pub struct Metadata {
     /// Plex's own client matches these two, which is the behaviour "Also available" reproduces.
     #[serde(default, deserialize_with = "de_str")]
     pub guid: String,
+    /// Plyńuvio: on a Plex Discover row the in-process shim lists, the machine id of the Plex
+    /// server whose own item this is (the shim's `shim_discover::COPY_SERVER`): the Home data layer
+    /// files the card under that server, so it opens and plays from Plex. Empty everywhere else.
+    #[serde(rename = "plynuvioServer", default, deserialize_with = "de_str")]
+    pub plynuvio_server: String,
     #[serde(default)]
     pub title: String,
     /// PMS's edition label, kept separate from the title (e.g. Director's Cut).

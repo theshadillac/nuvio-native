@@ -50,6 +50,10 @@ pub struct Config {
     /// without it); set by the app's `nuviolive` boot path alone — never by `nuviofake`,
     /// never by a normal or shipping boot.
     pub seed_synthetic_continue_watching: bool,
+    /// Plyńuvio: the Discover base for reads made with the owner's Plex token (the app passes
+    /// `plx_plex::plex::account::owner_discover()`), for the Plex Discover rows on Home
+    /// (`shim_discover`). `None`: no Discover rows.
+    pub owner_discover: Option<String>,
 }
 
 impl std::fmt::Debug for Config {
@@ -65,6 +69,7 @@ impl std::fmt::Debug for Config {
             .field("catalog_wait", &self.catalog_wait)
             .field("synthetic", &self.synthetic)
             .field("seed_synthetic_continue_watching", &self.seed_synthetic_continue_watching)
+            .field("owner_discover", &self.owner_discover)
             .finish()
     }
 }
@@ -83,6 +88,7 @@ impl Default for Config {
             port: 0,
             synthetic: false,
             seed_synthetic_continue_watching: false,
+            owner_discover: None,
         }
     }
 }

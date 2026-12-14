@@ -63,6 +63,8 @@ pub mod shim_source_memory;
 // Combo fork (theshadillac): the owner's real Plex servers listed beside Nuvio. Fork-owned file;
 // the only edit elsewhere is the `resources` answer in shim_account.rs.
 pub mod shim_plex;
+// Plyńuvio: the owner's Plex Discover rows as Home catalogues (fork-owned file).
+pub mod shim_discover;
 // the Under posters details line words Length and Age rating from the row. A thin catalog entry
 // (Nuvio's TMDB catalogs send no runtime and no rating) borrows them from the title's own meta,
 // fetched once off the request path and cached in the same MetaCache a detail open reads.

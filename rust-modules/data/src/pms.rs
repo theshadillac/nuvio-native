@@ -129,6 +129,11 @@ pub struct PmsMovie {
     /// `false` is a Plex server's row. Drives the tile's source mark.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub nuvio: bool,
+    /// Plyńuvio: the machine id of the Plex server whose own item a Plex Discover row lists here
+    /// (`Metadata::plynuvio_server`); [`HubRequest::fetch`] files the card under that server.
+    /// Empty for every other row.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub copy_server: String,
     pub season_index: c_int, // season number (episode: parentIndex, or [`SEASON_UNKNOWN`]; season: index)
     pub show_title: String, // episode: grandparentTitle; season: parentTitle
     pub ep_index: c_int, // episode only: episode number within the season
@@ -631,6 +636,7 @@ pub fn parse_item(it: &plx_plex::plex::Metadata, sid: ServerId) -> PmsMovie {
     m.guid = it.guid_hex();
     m.show_guid = it.show_guid_hex();
     m.nuvio = it.guid.starts_with("nuvio://");
+    m.copy_server = clean(&it.plynuvio_server);
     m.kind = match it.kind.as_str() {
         "show" => KIND_SHOW,
         "season" => 2,
@@ -2325,6 +2331,71 @@ fn fetch_source(c: &plx_plex::plex::Client, sid: ServerId, held: &[(String, Stri
     Some(build)
 }
 
+/// Plyńuvio: **a Plex Discover row's card that is a Plex server's own item belongs to that server.**
+/// The in-process Nuvio server lists such a card with the server's machine id
+/// ([`PmsMovie::copy_server`]); it is filed under the slot `copies_at` names for that server, so it
+/// opens, plays and wears its mark as that server's. A card whose server the roster does not hold
+/// could open nowhere, and leaves its row.
+fn file_copies(build: &mut SourceBuild, copies_at: &[(String, ServerId)]) {
+    for shelf in &mut build.shelves {
+        if !shelf.items.iter().any(|item| !item.copy_server.is_empty()) { continue; }
+        let mut kept = Vec::with_capacity(shelf.items.len());
+        let mut positions = Vec::with_capacity(shelf.positions.len());
+        for (at, item) in shelf.items.drain(..).enumerate() {
+            let position = shelf.positions.get(at).copied();
+            let item = if item.copy_server.is_empty() { Some(item) } else {
+                copies_at.iter().find(|(machine, _)| *machine == item.copy_server).map(|(_, sid)| {
+                    let mut item = item;
+                    Arc::make_mut(&mut item).sid = *sid;
+                    item
+                })
+            };
+            if let Some(item) = item {
+                kept.push(item);
+                positions.extend(position);
+            }
+        }
+        shelf.items = kept;
+        if !shelf.positions.is_empty() { shelf.positions = positions; }
+    }
+}
+
+#[cfg(test)]
+mod copy_tests {
+    use super::*;
+
+    fn card(rk: &str, copy_server: &str) -> Arc<PmsMovie> {
+        Arc::new(PmsMovie { sid: ServerId::from_raw(1), rk: rk.into(), copy_server: copy_server.into(), ..Default::default() })
+    }
+
+    /// Plyńuvio: the shim's Discover row lists a title a Plex server holds as that server's item;
+    /// the card is filed under that server's slot, and a card whose server the roster does not hold
+    /// leaves the row with its position.
+    #[test]
+    fn a_discover_rows_plex_copy_is_filed_under_its_server() {
+        let mut build = SourceBuild::default();
+        build.shelves.push(Shelf { title: "Trending".into(), hub_id: "plex.discover.nuvio-3".into(), key: "/hubs/nuvio/3".into(),
+            items: vec![card("10", ""), card("20", "m1"), card("30", "gone")], positions: vec![0, 1, 2],
+            total: 0, offset: 0, end: 3, more: false, shown: 0, row: Default::default(), epoch: 0, library: ShelfLibrary::Unknown });
+        file_copies(&mut build, &[("m1".into(), ServerId::from_raw(5))]);
+        let shelf = &build.shelves[0];
+        let cards: Vec<(u16, &str)> = shelf.items.iter().map(|item| (item.sid.raw(), item.rk.as_str())).collect();
+        assert_eq!(cards, [(1, "10"), (5, "20")]);
+        assert_eq!(shelf.positions, [0, 1]);
+    }
+
+    /// The marker the shim writes is read off the item.
+    #[test]
+    fn the_copys_server_is_read_off_the_item() {
+        let it: plx_plex::plex::Metadata = serde_json::from_value(serde_json::json!({
+            "type": "movie", "ratingKey": "20", "title": "The Matrix", "thumb": "/library/metadata/20/thumb/1",
+            "plynuvioServer": "m1"})).unwrap();
+        assert_eq!(parse_item(&it, ServerId::from_raw(1)).copy_server, "m1");
+        let plain: plx_plex::plex::Metadata = serde_json::from_value(serde_json::json!({"type": "movie", "ratingKey": "21"})).unwrap();
+        assert!(parse_item(&plain, ServerId::from_raw(1)).copy_server.is_empty());
+    }
+}
+
 /// The first window is the merge of the servers' previews, which is the deck's order only if no
 /// server holds a newer card past its preview: one more page per server makes it so. A failed read
 /// leaves the preview, and the lane reads on when the user asks.
@@ -2983,6 +3054,7 @@ impl Src {
                 .filter(|shelf| pages(&shelf.key) && !shelf.released()
                     && (shelf.offset > 0 || shelf.end > HUB_FETCH_COUNT as usize))
                 .map(|shelf| (PageQuery { id: shelf.hub_id.clone(), key: shelf.key.clone(), start: shelf.offset, before: false, hidden: Vec::new(), reload: false }, shelf.end, shelf.clone())).collect()),
+            copies_at: Vec::new(),
         };
         self.key = Some(key);
         self.fetching = true;
@@ -3120,6 +3192,10 @@ pub struct HubRequest {
     /// The Continue Watching lane this source holds once the deck is placed on it, and the sections
     /// the user hid: a deck page reads from it, a refresh reloads it at its own offsets.
     lane: Option<(deck::Lane, Vec<i64>)>,
+    /// Plyńuvio: every server the roster holds, `(machineIdentifier, slot)`, captured at the step:
+    /// a Plex Discover row's card that is a Plex server's own item ([`PmsMovie::copy_server`]) is
+    /// filed under that server's slot ([`file_copies`]).
+    copies_at: Vec<(String, ServerId)>,
 }
 
 impl HubRequest {
@@ -3146,6 +3222,10 @@ impl HubRequest {
     /// The request's IO body: read the server through `client`, which is the registry's object for
     /// [`HubRequest::server`]'s key. `None` is a failed read, never "the server returned nothing".
     fn fetch(&self, client: &'static plx_plex::plex::Client) -> Option<SourceBuild> {
+        self.read(client).map(|mut build| { file_copies(&mut build, &self.copies_at); build })
+    }
+
+    fn read(&self, client: &'static plx_plex::plex::Client) -> Option<SourceBuild> {
         match &self.page {
             Some(page) if page.id == DECK_ID => {
                 let (mut lane, hidden) = self.lane.clone()?;
@@ -3749,6 +3829,8 @@ fn kick_with(gen: u32, adapter: &PmsAdapter, s: &mut Src, scope: &BrowseScope, l
         || adapter.next_request.fetch_add(1, Ordering::Relaxed)) else { return None };
     for (window, _, _) in &mut request.windows { window.hidden = hidden_sections(scope, request.sid); }
     if let Some((_, hidden)) = &mut request.lane { *hidden = hidden_sections(scope, request.sid); }
+    request.copies_at = scope.clients.slots()
+        .filter_map(|sid| Some((scope.clients.machine_of(sid)?.to_owned(), sid))).collect();
     plx_base::eventlog::log(&format!("hubs: source {} fetching (off-thread)", request.sid.raw()));
     launch(request);
     None

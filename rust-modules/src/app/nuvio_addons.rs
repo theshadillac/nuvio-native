@@ -51,13 +51,16 @@ struct CatalogShared {
 fn catalog_view_of(
     set: &plx_stremio::AddonSet,
     prefs: &plx_pmsshim::shim_catalog_prefs::HomeCatalogPrefs,
+    discover: Vec<(String, String, String)>,
 ) -> CatalogView {
     // (key, bare title, addon name) in addon order — the shim's own rows over the
     // GIVEN set (never a backend snapshot): a view rebuilt for an incoming set,
     // before it replaces the live one, must row the incoming catalogues, not the
     // outgoing set's. The title words exactly as the shim words it and the addon
-    // line is the manifest's display name, never re-derived here.
-    let infos = plx_pmsshim::shim_backend::home_view_rows_of(set);
+    // line is the manifest's display name, never re-derived here. Plyńuvio: the Plex
+    // Discover rows follow, under the source "Plex Discover" (`Shim::discover_view_rows`).
+    let mut infos = plx_pmsshim::shim_backend::home_view_rows_of(set);
+    infos.extend(discover);
     let raw_order: Vec<String> = infos.iter().map(|(key, _, _)| key.clone()).collect();
     let order = plx_pmsshim::shim_catalog_prefs::effective_order(&raw_order, prefs);
     let by_key: std::collections::HashMap<&str, &(String, String, String)> =
@@ -81,7 +84,7 @@ fn catalog_view_of(
 /// Lay `shared`'s view out again over `set` and the shim's current prefs record.
 /// Off-frame only (account sink, toggle/boot workers): the prefs read is IO.
 fn store_catalog_view(shared: &CatalogShared, set: &plx_stremio::AddonSet) {
-    let view = catalog_view_of(set, &shared.shim.home_catalog_prefs());
+    let view = catalog_view_of(set, &shared.shim.home_catalog_prefs(), shared.shim.discover_view_rows());
     if let Ok(mut held) = shared.view.lock() {
         *held = view;
     }
@@ -91,7 +94,7 @@ fn catalog_shared(
     backend: Arc<plx_pmsshim::AddonBackend>,
     shim: Arc<plx_pmsshim::shim_pms::Shim>,
 ) -> Arc<CatalogShared> {
-    let view = catalog_view_of(&backend.snapshot(), &shim.home_catalog_prefs());
+    let view = catalog_view_of(&backend.snapshot(), &shim.home_catalog_prefs(), shim.discover_view_rows());
     Arc::new(CatalogShared {
         view: Mutex::new(view),
         shim,
@@ -147,6 +150,14 @@ pub(crate) fn register(backend: Arc<plx_pmsshim::AddonBackend>, shim: Arc<plx_pm
     *VIEW.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::clone(&view));
     let catalogs = catalog_shared(Arc::clone(&backend), Arc::clone(&shim));
     *CATALOG_SHARED.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::clone(&catalogs));
+    // Plyńuvio: the Plex Discover rows arrive with Home's first read; the catalogues view is laid
+    // out again then (on the shim thread that read them, off-frame like `refresh`).
+    let weak = Arc::downgrade(&catalogs);
+    shim.on_discover_rows(Arc::new(move || {
+        if let Some(shared) = weak.upgrade() {
+            if !shared.shim.switching_profiles() { store_catalog_view(&shared, &shared.backend.snapshot()); }
+        }
+    }));
     plx_plex::plex::nuvio::register_addon_control(Arc::new(Ctl {
         backend,
         shim,
@@ -261,7 +272,7 @@ impl plx_plex::plex::nuvio::AddonControl for Ctl {
                 let raw = view.raw_order.clone();
                 view.rows.sort_by_key(|row| raw.iter().position(|k| k == &row.key).unwrap_or(usize::MAX));
                 for row in &mut view.rows {
-                    row.shown = true;
+                    row.shown = !plx_pmsshim::shim_catalog_prefs::default_off(&row.key);
                 }
                 view.custom = false;
             } else {
@@ -272,10 +283,7 @@ impl plx_plex::plex::nuvio::AddonControl for Ctl {
                 // The shim's one definition, over the write as sent (orphans it
                 // cannot name ride along in the stored record and are the worker's
                 // authoritative re-lay-out to judge, below).
-                let supplied = plx_pmsshim::shim_catalog_prefs::HomeCatalogPrefs {
-                    order: order.clone(),
-                    hidden: hidden.clone(),
-                };
+                let supplied = plx_pmsshim::shim_catalog_prefs::HomeCatalogPrefs::from_write(order.clone(), hidden.clone());
                 view.custom =
                     !plx_pmsshim::shim_catalog_prefs::says_nothing(&supplied, &view.raw_order);
             }
