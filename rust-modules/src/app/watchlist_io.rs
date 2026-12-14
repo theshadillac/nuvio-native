@@ -25,8 +25,8 @@
 //!
 //! **Plyńuvio: the owner's Plex Watchlist beside My List.** With the owner's Plex token in the
 //! shim's folder (`Account::plex_token`), the list is the Plex Watchlist's titles followed by My
-//! List's, read from the real Discover provider ([`PLEX_DISCOVER`]: this fork's `discover()` names
-//! the shim's stand-in). A Plex title is written to the Plex Watchlist and a Nuvio title to My
+//! List's, read from the real Discover provider (`account::owner_discover`: this fork's
+//! `discover()` names the shim's stand-in). A Plex title is written to the Plex Watchlist and a Nuvio title to My
 //! List, each by its own id. A Plex title opens the copy a Plex server holds; with none, it opens
 //! as a Nuvio title (`Shim::title_key_for`, from the title's IMDb/TMDB ids) and plays from Nuvio.
 use std::collections::HashMap;
@@ -107,8 +107,6 @@ fn error_of(e: plx_stremio::model::Error) -> WatchlistError {
     }
 }
 
-/// The real Discover provider, where the owner's Plex Watchlist lives.
-const PLEX_DISCOVER: &str = "https://discover.provider.plex.tv";
 /// Plex Watchlist entries read per request (the provider refuses a page over 100).
 const PLEX_PAGE: u32 = 100;
 /// The most Plex Watchlist pages read for one list (a 1,000-title list).
@@ -120,18 +118,19 @@ fn plex_client(auth: &WatchlistAuth) -> Option<AccountClient> {
     Some(AccountClient::new(&auth.client_id, Some(&token)))
 }
 
-/// Run `call` with `client`'s own transport aimed at the real provider: the request's base is
-/// rewritten from this fork's `discover()` (the shim's stand-in) to [`PLEX_DISCOVER`]. A
+/// Run `call` with `client`'s own transport aimed at the owner's provider: the request's base is
+/// rewritten from this fork's `discover()` (the shim's stand-in) to `account::owner_discover()`. A
 /// `devtriggers` build sends no write there unless the owner's live switch is on, as upstream's
 /// own transport refuses one (`watchlist::live_writes_armed`).
 fn plex_call<T>(client: &AccountClient, call: impl FnOnce(WatchTransport) -> Result<T, WatchlistError>)
     -> Result<T, WatchlistError> {
     let local = plx_plex::plex::account::discover();
+    let owner = plx_plex::plex::account::owner_discover();
     let mut inner = client.watchlist_transport();
     let mut transport = move |req: &WatchRequest| {
         let mut req = req.clone();
         if let Some(rest) = req.url.strip_prefix(local.as_str()) {
-            req.url = format!("{PLEX_DISCOVER}{rest}");
+            req.url = format!("{owner}{rest}");
         }
         if req.method == "PUT" && cfg!(feature = "devtriggers") && !plx_plex::plex::watchlist::live_writes_armed() {
             plx_base::eventlog::log("watchlist: PUT to the Plex Watchlist refused (dev build, live switch off)");

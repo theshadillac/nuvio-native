@@ -174,6 +174,14 @@ pub fn discover() -> String {
     local_discover().unwrap_or_else(|| discover_resolved().base)
 }
 
+/// Plyńuvio: the Discover base for the reads made with the OWNER's Plex token (their Plex
+/// Watchlist and Discover rows): the real provider, or a dev build's loopback stand-in exactly as
+/// [`discover_resolved`] settles it, and never the in-process shim [`discover`] names for Nuvio's
+/// own reads (the shim cannot answer for a Plex account).
+pub fn owner_discover() -> String {
+    discover_resolved().base
+}
+
 /// Fork Nuvio: the Discover base the installed local server names, if usable.
 fn local_discover() -> Option<String> {
     resolve_local_base(plx_base::local_server::get().map(|local| local.origin.as_str()))
