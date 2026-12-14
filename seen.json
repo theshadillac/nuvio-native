@@ -1,0 +1,33 @@
+{
+  "schema": 1,
+  "note": "Baseline set 2026-12-13: reviewed_sha is what Plyńuvio 1.1.0 already contains, so the first run reviews everything upstream that Plyńuvio does not have yet.",
+  "fork": {
+    "repo": "theshadillac/nuvio-native",
+    "branch": "plynuvio",
+    "sha": "6e967b5c9bbe081a76301e79c02f39f593b855e0",
+    "version": "1.1.0",
+    "checked": "2026-12-13"
+  },
+  "upstreams": {
+    "nuvio": {
+      "repo": "Rofocale11/nuvio-native",
+      "branch": "nuvio-native",
+      "reviewed_sha": "9fd0a3beb39bed37b4a5b10d973f7ecca775fd36",
+      "reviewed_on": "2026-12-13",
+      "latest_tag_seen": "v0.1.4"
+    },
+    "plyn": {
+      "repo": "plyn-tv/plyn",
+      "branch": "main",
+      "reviewed_sha": "1fb66a94864481c308c626634821bfae1037d341",
+      "reviewed_on": "2026-12-13",
+      "latest_tag_seen": "v0.10.1",
+      "release_lines": {
+        "release/v0.6": "ed2489e50d5e3a64e6ed665755fbd82091092a2f",
+        "release/v0.7": "863918a24ed0bd53d58a6f6761a36b34af90ca3b",
+        "release/v0.10": "3045083e0430423f05ad420fd455b355e8ce922d"
+      }
+    }
+  },
+  "reported": {}
+}
