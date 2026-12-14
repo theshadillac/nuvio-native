@@ -6,21 +6,21 @@
     "branch": "plynuvio",
     "sha": "6e967b5c9bbe081a76301e79c02f39f593b855e0",
     "version": "1.1.0",
-    "checked": "2026-12-13"
+    "checked": "2026-12-14"
   },
   "upstreams": {
     "nuvio": {
       "repo": "Rofocale11/nuvio-native",
       "branch": "nuvio-native",
-      "reviewed_sha": "9fd0a3beb39bed37b4a5b10d973f7ecca775fd36",
-      "reviewed_on": "2026-12-13",
-      "latest_tag_seen": "v0.1.4"
+      "reviewed_sha": "a6e70914289bbfd9fd5adf43fcc3bcd38b4e26cd",
+      "reviewed_on": "2026-12-14",
+      "latest_tag_seen": "v0.1.5"
     },
     "plyn": {
       "repo": "plyn-tv/plyn",
       "branch": "main",
-      "reviewed_sha": "1fb66a94864481c308c626634821bfae1037d341",
-      "reviewed_on": "2026-12-13",
+      "reviewed_sha": "e2528ac01d824e2618b8851df03e0c913159624b",
+      "reviewed_on": "2026-12-14",
       "latest_tag_seen": "v0.10.1",
       "release_lines": {
         "release/v0.6": "ed2489e50d5e3a64e6ed665755fbd82091092a2f",
@@ -29,5 +29,57 @@
       }
     }
   },
-  "reported": {}
+  "reported": {
+    "e2528ac01d824e2618b8851df03e0c913159624b": "U01",
+    "a06f6be1e87a1140977d2f64cd6b71dc3bdf2613": "U02",
+    "e6cf984f32d3ec098b2f661328b31eb91fa8e607": "U03",
+    "2cd34f2404c4430e976b41e956373c3e2ffe396c": "U04",
+    "b143e97fa8f116fa7e19c86de16a2ce0549c03d6": "U05",
+    "1b4dd9ebfcb2b2e9afefd9576e3f428762bb7e88": "U06",
+    "92fb84d8a5a4381bd2b30e457076a841fb20f4c0": "U06",
+    "1b00e806a77d60ca13e2f87659e9a013f95ed1e5": "U06",
+    "2adf4f6d5ea3cdc9c2e7f9e1010898f53fc4c4dc": "U06",
+    "1b05dc7666d29145008ecdb2fbb16c1640e87152": "U06",
+    "2541b48f6fd267d5b542ec5353e2f6d12efed4d2": "U07",
+    "ac9ed25effa633ccabd6e4565a49bfe2d2e616b7": "U07",
+    "b5c90e72250fc468e0119d071ea00f2e3d0aea1d": "U07",
+    "488e554349f9ba422c25eb7182ab19ce0737f27b": "U07",
+    "24ef5e81f32ba1e053d851fbf25ebfb0011edf3e": "U07",
+    "4ebc4b14bb5e5d4afe6e92b9ca5c3d46a05bc3c3": "U07",
+    "6356f7eb5f88ee927d3b64fd98a4a761990b7110": "U08",
+    "e62d1bd229551a422ce3d8240ef954bd599352ca": "U09",
+    "9d83cda018ed74d1f20f7f8c4771cedd75199217": "U10",
+    "43e466f97b41e90180ed845f92ac5424510112ba": "U11",
+    "c89abeb018d9a4a11ccf763c0856d4a3b24f402b": "U12",
+    "c53d41bf16c00ae6885c4765df3ce26ed1eabc2f": "U13",
+    "98fb661734ff9526112fc677b9ccda26485802dd": "U13",
+    "e83919b6f780bfbeec8cebc12039c91f950e606d": "U13",
+    "e3f7c76550e574f4291b5bd503e0e7acabf29aa3": "U14",
+    "60ec5bcdafa69692bc05704ee45503d998c42630": "U15",
+    "cc88552ec032504a9a9d771f463fbb782b241ff4": "U16",
+    "e5cbb4b3306b6a16478f95ec4b605139a1b25323": "U16",
+    "5e389d71b37aaf7e0648ff7e4604b311c4611742": "U16",
+    "f00a96a3967870b2be084a94da72d865a37ed148": "U16",
+    "e6768f827e4972b21e15eefcbb96560f125f0c96": "U17",
+    "29c469b95afab7e6a128285e670d8385f0c19da1": "U17",
+    "3a4c10b2a297b005614fc282fdc7688071686821": "U17",
+    "71ce5ea1ba3c83f87c7a4fd844a2c792bbc77090": "U17",
+    "a031fef76bae099c5801e8bf048d8caeb9f1e7a8": "U17",
+    "a8a847c679b9e0504f23aa9e2215c88aaad5c953": "U18",
+    "14970bad8a5d27d9d863aa390ca0fd35cb23e637": "U18",
+    "cd41566e9eb7a82136f060888974d15ca7c44d34": "U18",
+    "e550a3687f4d875dbe6e2cc3e4387964154ce883": "U19",
+    "16e0d889af9ae66cfd328a1885e4a59b979b4384": "routine",
+    "5672cb57ab71929cee952e87eac635a5b8f18625": "routine",
+    "56da60dc397434fac6043ba6de803fff4fb00fdb": "routine",
+    "4bd3b00b24075688b0f729e2fac84111f053c8c0": "routine",
+    "0d5ab0e297393551a71624f72432c238debb5cc9": "routine",
+    "e8cf1e6f2c96af6cc71e3c8d5446df3807e69549": "routine",
+    "c4786f49becccef43bf0e3b852fe9de1be7ecb6d": "routine",
+    "5d25181eb830cc9ff7a786e6ce6036fd90232a6c": "routine",
+    "0f826025e0b957efcc03bcf2bc97fd2d600397fb": "routine",
+    "ad8cbc2726b75831a7ec26bf6c963c716430a5b8": "routine",
+    "bc093357fa34552352cda2aba3e818f1c4ddcb73": "routine",
+    "a6e70914289bbfd9fd5adf43fcc3bcd38b4e26cd": "routine"
+  }
 }
