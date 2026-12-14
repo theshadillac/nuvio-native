@@ -98,6 +98,20 @@ mod one_shape_tests {
         }
     }
 
+    /// Plyńuvio: a film not out for home viewing is worded from its row's marker, the coming one
+    /// with the Watchlist's own phrase; an unknown marker says nothing.
+    #[test]
+    fn a_film_not_out_yet_is_worded_from_its_marker() {
+        let _g = language_on_this_thread_for_test(Preference::from_tag("en"));
+        assert_eq!(release_words("theaters", MonthWidth::Medium).as_deref(), Some("In theaters"));
+        assert_eq!(release_words("coming 2027-03-12", MonthWidth::Medium).as_deref(), Some("Coming 12 Mar"));
+        assert_eq!(release_words("coming 2027-03-12", MonthWidth::Long).as_deref(), Some("Coming 12 March"));
+        assert_eq!(release_words("coming", MonthWidth::Medium).as_deref(), Some("Coming soon"));
+        assert_eq!(release_words("coming someday", MonthWidth::Medium).as_deref(), Some("Coming soon"));
+        assert_eq!(release_words("", MonthWidth::Medium), None);
+        assert_eq!(release_words("gone", MonthWidth::Medium), None);
+    }
+
     #[test]
     fn the_release_phrase_is_one_word_at_either_width_and_none_for_a_bad_date() {
         let _g = language_on_this_thread_for_test(Preference::from_tag("en"));
@@ -397,6 +411,19 @@ pub fn coming_on(release: &str, width: MonthWidth) -> Option<String> {
     }
     let date = plx_os::i18n::current().month_day(month, day, width)?;
     Some(msg::watchlist_state_coming_on(&date))
+}
+
+/// Plyńuvio: **the words for a Nuvio film that is not out for home viewing yet**, from its row's
+/// release marker (`PmsMovie::release`, the shim's `shim_release::FIELD`): "In theaters", "Coming
+/// 12 Mar" (the Watchlist's own phrase, [`coming_on`]) or "Coming soon". `None` for an empty or
+/// unknown marker. The caption, the hero line and the stream picker all word it through here.
+pub fn release_words(marker: &str, width: MonthWidth) -> Option<String> {
+    match marker.split_once(' ') {
+        None if marker == "theaters" => Some(msg::browse_release_in_theaters().to_owned()),
+        None if marker == "coming" => Some(msg::watchlist_state_coming_soon().to_owned()),
+        Some(("coming", date)) => Some(coming_on(date, width).unwrap_or_else(|| msg::watchlist_state_coming_soon().to_owned())),
+        _ => None,
+    }
 }
 
 /// Playback clock — "1:23:45" past the hour, else "3:45" (scrubber clocks, chapter stamps).

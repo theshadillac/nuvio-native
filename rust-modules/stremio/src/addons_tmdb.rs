@@ -589,6 +589,13 @@ impl TmdbClient {
         Ok(tv_from_find(&found))
     }
 
+    /// Plyńuvio: `/movie/{id}/release_dates` — every country's release dates for a film, each
+    /// with its TMDB type (1 premiere, 2 limited theatrical, 3 theatrical, 4 digital, 5 physical,
+    /// 6 TV). The shim reads it to tell a film still in theaters from one out for home viewing.
+    pub fn movie_release_dates(&self, movie_id: u64) -> Result<Value> {
+        self.get(&format!("/movie/{movie_id}/release_dates"))
+    }
+
     /// the old fork's separate cast call, retained for callers that do not need a
     /// full details answer.
     pub fn credits(&self, movie_id: u64) -> Result<Vec<TmdbCast>> {

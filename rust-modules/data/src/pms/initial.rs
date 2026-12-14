@@ -209,7 +209,9 @@ fn movie(m: &PmsMovie, w: &mut impl Sink) {
         logo: _,
         // Plyńuvio: the source is derived from the guid at parse, and the copy's server is spent
         // once its card is filed under that server; neither adds anything to hash.
-        nuvio: _, copy_server: _ } = m;
+        nuvio: _, copy_server: _,
+        // Plyńuvio: a release state is a fact the shim refreshes on its own clock; it is not hashed.
+        release: _ } = m;
     w.u32(sid.raw().into()); w.u64(*sec as u64); w.text(title); w.u32(*year as u32);
     w.text(rating); w.u64(*dur_ns as u64);
     for text in [part, thumb, still, art, summary, rk, vcodec, acodec] { w.text(text); }

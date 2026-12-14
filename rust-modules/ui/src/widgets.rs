@@ -1210,7 +1210,11 @@ pub fn card_fitted(p: Painter, frame: Rect, art: Art, fan_name: Option<&str>, ra
             // a re-watch is what the viewer is actually doing (`detail::ep_state` resolves the same
             // three states for a still, and its table is the authority for all of them).
             if let Some(m) = m {
-                if poster_mark(&m) == PosterMark::Watched {
+                // Plyńuvio: a film not out for home viewing yet owns the corner with the clock,
+                // the Watchlist's mark for an upcoming title (one corner mark per tile).
+                if m.not_out {
+                    corner_mark(p, r, rad, crate::icons::Icon::Clock);
+                } else if poster_mark(&m) == PosterMark::Watched {
                     watched_mark(p, r, rad);
                 }
                 // Plyńuvio: where the title comes from, in the opposite corner (`source_mark`).

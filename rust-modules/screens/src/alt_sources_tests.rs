@@ -1759,3 +1759,21 @@ fn a_pop_reconciles_focus_to_the_opener_not_the_first_row() {
     let got = <AltSourcesScreen as Focusable<focus_and_hit::HostFixture>>::reconcile(&p, stale, &cx);
     assert_eq!(got.elem, 1, "focus returns to the addon row the viewer opened, not row 0");
 }
+
+/// Plyńuvio: a film not out for home viewing yet says why its stream list is empty, after its state
+/// ("In theaters. Nothing to stream until it's out…"); any other empty list keeps "No playable
+/// streams found."; a list still loading says it is loading either way.
+#[test]
+fn an_empty_stream_list_for_a_film_not_out_says_why() {
+    let _guard = plx_base::testlock::serial();
+    let notes = |not_out: Option<&str>, pending: bool| -> Vec<String> {
+        let page = stream_page(&[], false, pending, not_out, None).expect("the root page builds");
+        let mut table: FormTable<AltId, Action, usize> = FormTable::new(plx_ui::table_screen::BAND_BASE);
+        table.set(page.form, None);
+        table.table.sections.iter().flat_map(|section| section.rows.iter().map(|row| row.label.clone())).collect()
+    };
+    let not_out = notes(Some("In theaters"), false);
+    assert!(not_out.iter().any(|n| n.starts_with("In theaters. ") && n.contains(plx_os::i18n::msg::browse_streams_not_out())), "{not_out:?}");
+    assert!(notes(None, false).iter().any(|n| n == plx_os::i18n::msg::browse_streams_empty()));
+    assert!(notes(Some("In theaters"), true).iter().any(|n| n == plx_os::i18n::msg::browse_streams_loading()));
+}

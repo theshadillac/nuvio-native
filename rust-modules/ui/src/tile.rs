@@ -121,6 +121,10 @@ pub struct TileFacts<'a> {
     /// Plyńuvio: which side of the app the title comes from, for the tile's source mark
     /// (`widgets::source_mark`). `None` draws no mark.
     pub source: Option<Source>,
+    /// Plyńuvio: a Nuvio film that is not out for home viewing yet (`PmsMovie::release`): the
+    /// poster wears the "not out yet" clock in its corner, the Watchlist's own mark for an
+    /// upcoming title (`widgets::corner_mark`), in place of the watched tick.
+    pub not_out: bool,
 }
 
 /// Plyńuvio: where a catalog row comes from — a Plex server, or the in-process Nuvio backend.

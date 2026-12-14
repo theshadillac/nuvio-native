@@ -156,6 +156,10 @@ pub struct CaptionFacts {
     /// is told, so with the Title switch off the details line carries it ("Name · 7 films"): the
     /// band is still the policy's, one line, and the cut name is never lost.
     pub name_cut: bool,
+    /// Plyńuvio: a Nuvio film that is not out for home viewing yet, worded ("In theaters", "Coming
+    /// 12 Mar"; `fmt::release_words`): it stands in for the year and length, as a started film's
+    /// time left does, because it is what decides whether the film can be watched at all.
+    pub release: Option<String>,
 }
 
 /// The caption's lines for `facts` under `policy`: `[title, details]` with absent lines `None`.
@@ -266,6 +270,9 @@ fn episode_line(f: &CaptionFacts, cx: &LocaleContext) -> Option<String> {
 /// a started movie the time it has left. `None` for a tile with none of those, which the parts word.
 fn status_line(f: &CaptionFacts, cx: &LocaleContext) -> Option<String> {
     use plx_os::i18n::msg;
+    if let Some(release) = f.release.clone().filter(|words| !words.is_empty()) {
+        return Some(release);
+    }
     if f.season.is_some() {
         return identity_line(f, cx);
     }

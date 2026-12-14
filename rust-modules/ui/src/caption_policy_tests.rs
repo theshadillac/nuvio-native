@@ -450,3 +450,19 @@ fn a_season_whose_art_prints_its_number_names_its_show_or_nothing() {
     assert_eq!(lines(true, DetailParts::MOVIE_DEFAULT, &unmarked_orphan), [Some("Season 3".into()), None],
         "an orphan season under Title On is its title once, never 'Season 3' over 'Season 3'");
 }
+
+/// Plyńuvio: a Nuvio film not out for home viewing yet is captioned by that ("In theaters") in place
+/// of its year and length, as a started film is by its time left; a line of genre alone keeps its
+/// genre.
+#[test]
+fn a_film_not_out_yet_is_captioned_by_its_release_state() {
+    with_language(Language::En, |cx| {
+        let film = CaptionFacts { is_movie: true, year: Some(2026), duration_min: Some(112), genre: Some("Drama".into()),
+            release: Some("In theaters".into()), ..Default::default() };
+        assert_eq!(caption_lines(&CaptionPolicy::DEFAULT, &film, cx)[1].as_deref(), Some("In theaters"));
+        let genre_only = CaptionPolicy::same(false, DetailParts::of(&[DetailPart::Genre]));
+        assert_eq!(caption_lines(&genre_only, &film, cx)[1].as_deref(), Some("Drama"));
+        let out = CaptionFacts { release: None, ..film };
+        assert_ne!(caption_lines(&CaptionPolicy::DEFAULT, &out, cx)[1].as_deref(), Some("In theaters"));
+    });
+}

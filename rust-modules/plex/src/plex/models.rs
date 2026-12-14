@@ -434,6 +434,10 @@ pub struct Metadata {
     /// files the card under that server, so it opens and plays from Plex. Empty everywhere else.
     #[serde(rename = "plynuvioServer", default, deserialize_with = "de_str")]
     pub plynuvio_server: String,
+    /// Plyńuvio: a Nuvio film that is not out for home viewing yet (the shim's
+    /// `shim_release::FIELD`): `theaters`, `coming YYYY-MM-DD` or `coming`. Empty everywhere else.
+    #[serde(rename = "plynuvioRelease", default, deserialize_with = "de_str")]
+    pub plynuvio_release: String,
     #[serde(default)]
     pub title: String,
     /// PMS's edition label, kept separate from the title (e.g. Director's Cut).

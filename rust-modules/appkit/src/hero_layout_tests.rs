@@ -188,3 +188,16 @@ fn a_dense_translated_row_gives_up_focus_air_before_crossing_people() {
         assert!(next.x - (previous.x + previous.w) >= CGAP - 0.001);
     }
 }
+
+/// Plyńuvio: a Nuvio film not out for home viewing yet says so in place of its year; its length
+/// stays.
+#[test]
+fn a_film_not_out_yet_says_so_in_place_of_its_year() {
+    let _g = plx_os::i18n::language_on_this_thread_for_test(plx_os::i18n::Preference::from_tag("en"));
+    let film = Detail { kind: "movie".into(), year: 2026, dur_ms: 112 * 60_000, release: "theaters".into(), ..Default::default() };
+    let (date, length) = meta_facts(&film, None);
+    assert_eq!(date, "In theaters");
+    assert!(length.is_some());
+    let out = Detail { release: String::new(), ..film };
+    assert_eq!(meta_facts(&out, None).0, "2026");
+}

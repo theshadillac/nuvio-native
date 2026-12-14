@@ -1783,6 +1783,11 @@ pub struct Detail {
     pub season: i64,  // parentIndex — season number, when an episode
     pub index: i64,   // index — episode number, when an episode
     pub title: String,
+    /// Plyńuvio: a Nuvio film that is not out for home viewing yet (`Metadata::plynuvio_release`),
+    /// empty otherwise: the hero says so in place of its year, and the stream picker says why it
+    /// has nothing to play.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub release: String,
     /// Edition identity, presented in the hero's metadata rather than appended to its title.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub edition: String,
@@ -2582,6 +2587,7 @@ fn fetch_detail(client: &'static plx_plex::plex::Client, sid: plx_plex::plex::Se
         season: it.parent_index.unwrap_or(0),
         index: it.index,
         title: it.title.clone(),
+        release: it.plynuvio_release.clone(),
         edition: it.edition_title.clone(),
         logo: it.clear_logo().map(str::to_owned),
         year: it.year,

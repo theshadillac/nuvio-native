@@ -1145,6 +1145,8 @@ pub struct Shim {
     /// set. Owned per shim — there is no process-global worker — and under `cfg(test)` a
     /// disabled handle, so no test shim spawns a thread or calls a backend from the fill.
     facts: Arc<crate::shim_facts::FactsFill>,
+    /// Plyńuvio: whether each film is out for home viewing yet (`shim_release`).
+    release: Arc<crate::shim_release::ReleaseFill>,
     /// subtitle candidates, cached in the one store. Faults stay in memory so a
     /// provider outage is never persisted as "no subtitles for this title".
     subtitle_cache: Arc<crate::shim_subtitle_cache::SubtitleCache>,
@@ -2042,6 +2044,7 @@ impl Shim {
     pub fn shutdown_workers(&self) {
         self.stop_timeline();
         self.facts.close();
+        self.release.close();
         let deadline = Instant::now() + Duration::from_secs(5);
         let shim_drained = self.workers.wait_drained(deadline);
         let account_drained = self.account.workers().wait_drained(deadline);
@@ -4442,6 +4445,16 @@ impl Shim {
         );
         #[cfg(test)]
         let facts = crate::shim_facts::FactsFill::disabled();
+        // Plyńuvio: a film's release state, asked of TMDB by this shim's own worker (none on a
+        // synthetic boot, which never reaches the network, nor in a host test).
+        #[cfg(not(test))]
+        let release = if cfg.synthetic {
+            crate::shim_release::ReleaseFill::disabled(store.clone())
+        } else {
+            crate::shim_release::ReleaseFill::spawn(store.clone(), Arc::clone(&content_gen), Some(Arc::clone(&workers)))
+        };
+        #[cfg(test)]
+        let release = crate::shim_release::ReleaseFill::disabled(store.clone());
         let shim = Shim {
             backend,
             keys: Keys::open_with_store(store.clone(), dir.as_deref()),
@@ -4454,6 +4467,7 @@ impl Shim {
             enrich: EnrichCache::open_with_store(store.clone(), dir.as_deref()),
             role_fill_attempts: Mutex::new(HashMap::new()),
             facts,
+            release,
             subtitle_cache: crate::shim_subtitle_cache::SubtitleCache::open(store.clone()),
             addons_fp: Mutex::new(Some(initial_fp)),
             meta_flight: Arc::new(crate::shim_flight::Flight::default()),
@@ -7453,6 +7467,13 @@ impl Shim {
         }
         if let Some(y) = year_of(p.release_info.as_deref()) {
             row["year"] = json!(y);
+        }
+        // Plyńuvio: a film that is not out for home viewing yet says so (`shim_release`): Nuvio
+        // has nothing to stream for it until then.
+        if !series {
+            if let Some(marker) = self.release.marker(&p.id) {
+                row[crate::shim_release::FIELD] = json!(marker);
+            }
         }
         // The Under posters details line reads these as `duration` / `contentRating`, and a
         // catalog row is the only place it can get them: without the addon's own runtime a poster
@@ -15409,6 +15430,24 @@ mod rating_tests {
     /// `preview_row` puts critic, popcorn and IMDb in one `Rating[]` (the converter prefers
     /// the array wholesale, so none may replace it), keeps the critic flat pair, and an
     /// audience-only meta still gets the array with IMDb and no critic flat pair.
+    /// Plyńuvio: a film not out for home viewing yet carries its release state on its card; a film
+    /// that is out, or not known yet, and a series carry none.
+    #[test]
+    fn a_film_not_out_yet_carries_its_release_state_and_a_series_never_does() {
+        use crate::shim_release::{Release, FIELD};
+        let shim = Shim::new(Arc::new(crate::shim_fake::FakeBackend), Config::default());
+        shim.release.hold_for_test("tt0000101", Release::Theaters);
+        shim.release.hold_for_test("tt0000102", Release::Coming(Some("2027-02-11".into())));
+        shim.release.hold_for_test("tt0000103", Release::Home);
+        shim.release.hold_for_test("tt0000104", Release::Theaters);
+        let row = |id: &str, type_: &str| shim.preview_row(&MetaPreview { id: id.into(), type_: type_.into(), name: "A film".into(), ..Default::default() });
+        assert_eq!(row("tt0000101", "movie")[FIELD], json!("theaters"));
+        assert_eq!(row("tt0000102", "movie")[FIELD], json!("coming 2027-02-11"));
+        assert!(row("tt0000103", "movie").get(FIELD).is_none());
+        assert!(row("tt0000999", "movie").get(FIELD).is_none(), "not known yet");
+        assert!(row("tt0000104", "series").get(FIELD).is_none(), "a series is never asked or marked");
+    }
+
     #[test]
     fn preview_row_emits_critic_popcorn_and_imdb_together() {
         let shim = Shim::new(Arc::new(crate::shim_fake::FakeBackend), Config::default());

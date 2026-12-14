@@ -228,6 +228,10 @@ pub fn meta_facts(d: &Detail, episode: Option<&Episode>) -> (String, Option<Stri
         return time_facts(0, &ep.aired, true, ep.dur_ms, ep.resume_ms);
     }
     let facts = time_facts(d.year, &d.aired, d.kind == "episode", d.dur_ms, d.resume_ms);
+    // Plyńuvio: a Nuvio film not out for home viewing yet says so in place of its date.
+    if let Some(words) = plx_ui::fmt::release_words(&d.release, plx_os::i18n::MonthWidth::Long) {
+        return (words, facts.1);
+    }
     if !d.is_show || d.seasons.is_empty() { return facts; }
     let episodes: i64 = d.seasons.iter().map(|season| season.leaf_count).sum();
     let seasons = plx_os::i18n::msg::browse_detail_seasons(d.seasons.len() as i64);

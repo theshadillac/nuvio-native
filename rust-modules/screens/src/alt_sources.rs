@@ -357,21 +357,33 @@ pub struct AltSourcesScreen {
     stream_attempts: u32,
     // Fork Nuvio: only a pick ALREADY committing refuses a second one.
     stream_selecting: bool,
+    // Plyńuvio: the page's film is not out for home viewing yet, worded ("In theaters"): an empty
+    // stream list then says why instead of "No playable streams found." (`not_out_of`).
+    not_out: Option<String>,
+}
+
+/// Plyńuvio: the words for the page's film when it is not out for home viewing yet, read off the
+/// Detail it opened over (`Detail::release`).
+fn not_out_of(meta: plx_data::metadata::MetadataView<'_>, arg: &AltSourcesArg) -> Option<String> {
+    meta.current().filter(|d| plx_plex::plex::same_item((d.sid, &d.rk), (arg.sid, &arg.rk)))
+        .and_then(|d| plx_ui::fmt::release_words(&d.release, plx_os::i18n::MonthWidth::Long))
 }
 
 /// Fork Nuvio: the page builder every `menu.step` takes, pure over the captured list. `None` asks
 /// for the root; `Some(lead)` for one addon's page; `None` when that page can no longer be built.
+#[allow(clippy::too_many_arguments)]
 fn build_page(
     stream_mode: bool,
     stream_choices: &[plx_plex::plex::nuvio::StreamChoice],
     stream_error: bool,
     stream_pending: bool,
+    not_out: Option<&str>,
     rows: &[AltRow],
     arg: &AltSourcesArg,
     page: Option<usize>,
 ) -> Option<Page<AltId, Action, usize>> {
     if stream_mode {
-        Some(stream_page(stream_choices, stream_error, stream_pending, page)?)
+        Some(stream_page(stream_choices, stream_error, stream_pending, not_out, page)?)
     } else {
         let form = form_for(rows, arg.sid, &arg.rk);
         if page.is_some() {
@@ -388,6 +400,7 @@ fn stream_page(
     choices: &[plx_plex::plex::nuvio::StreamChoice],
     stream_error: bool,
     stream_pending: bool,
+    not_out: Option<&str>,
     page: Option<usize>,
 ) -> Option<Page<AltId, Action, usize>> {
     // Fork Nuvio: placeholder-exempt: this declares rows; draw() counts the visible waiting caption.
@@ -417,9 +430,13 @@ fn stream_page(
                 Row::new(plx_os::i18n::msg::settings_audio_retry()));
     } else if choices.is_empty() {
         section = section.note(if stream_pending {
-            plx_os::i18n::msg::browse_streams_loading()
+            plx_os::i18n::msg::browse_streams_loading().to_owned()
+        } else if let Some(state) = not_out {
+            // Plyńuvio: nothing streams until a home release exists (the account's stream filters
+            // drop camera copies and early leaks), so say that rather than "nothing found".
+            format!("{state}. {}", plx_os::i18n::msg::browse_streams_not_out())
         } else {
-            plx_os::i18n::msg::browse_streams_empty()
+            plx_os::i18n::msg::browse_streams_empty().to_owned()
         });
     }
     Some(Page::root(Form::new().section(section)))
@@ -479,7 +496,9 @@ impl AltSourcesScreen {
             stream_error: false,
             stream_attempts: 0,
             stream_selecting: false,
+            not_out: None,
         };
+        screen.not_out = not_out_of(meta, &screen.arg);
         screen.rebuild(Sel::OnTheCopyYouAreOn, meta);
         screen
     }
@@ -518,7 +537,7 @@ impl AltSourcesScreen {
     /// **The Streams picker, as the page that is showing.** Pure over the panel's own captured list.
     pub fn stream_form(&self) -> Form<AltId, Action, usize> {
         // placeholder-exempt: this declares rows; draw() counts the visible waiting caption.
-        match stream_page(&self.stream_choices, self.stream_error, self.stream_pending, self.menu.top()) {
+        match stream_page(&self.stream_choices, self.stream_error, self.stream_pending, self.not_out.as_deref(), self.menu.top()) {
             Some(page) => page.form,
             None => Form::new().section(FormSection::new("")),
         }
@@ -560,11 +579,12 @@ impl AltSourcesScreen {
         let stream_error = self.stream_error;
         let stream_pending = self.stream_pending;
         let stream_mode = self.stream_mode;
+        let not_out = self.not_out.as_deref();
         let rows = &self.rows;
         let arg = &self.arg;
         let menu = &mut self.menu;
         let mut build = move |page: Option<usize>| {
-            build_page(stream_mode, stream_choices, stream_error, stream_pending, rows, arg, page)
+            build_page(stream_mode, stream_choices, stream_error, stream_pending, not_out, rows, arg, page)
         };
         menu.step(ev, &mut build)
     }
@@ -580,7 +600,14 @@ impl AltSourcesScreen {
 
     /// Materialise the store into the table, when and only when the drawn content would differ.
     fn refresh(&mut self, meta: plx_data::metadata::MetadataView<'_>) -> bool {
-        if self.stream_mode { return false; }
+        let not_out = not_out_of(meta, &self.arg);
+        if self.stream_mode {
+            if not_out == self.not_out { return false; }
+            self.not_out = not_out;
+            self.rebuild(Sel::Keep, meta);
+            return true;
+        }
+        self.not_out = not_out;
         let next = self.live_rows(meta);
         if next == self.rows {
             return false;
@@ -748,7 +775,7 @@ impl<H: AppLike<Memory = PageMemory> + crate::registry::MetadataLike> Machine<H>
                 // Fork Nuvio: re-delivered LEFT/RIGHT at the root are inert but answered, never a
                 // dead press and never a dismiss. `menu` already swallows them; keep `Handled::Yes`.
                 match self.menu.on_screen(ev, cx, self.entry, fx, &mut |page: Option<usize>| {
-                    build_page(self.stream_mode, &self.stream_choices, self.stream_error, self.stream_pending, &self.rows, &self.arg, page)
+                    build_page(self.stream_mode, &self.stream_choices, self.stream_error, self.stream_pending, self.not_out.as_deref(), &self.rows, &self.arg, page)
                 }) {
                     Some(glued) => {
                         self.perform(glued.out, fx);

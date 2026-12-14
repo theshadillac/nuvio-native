@@ -134,6 +134,11 @@ pub struct PmsMovie {
     /// Empty for every other row.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub copy_server: String,
+    /// Plyńuvio: a Nuvio film that is not out for home viewing yet (`Metadata::plynuvio_release`):
+    /// `theaters`, `coming YYYY-MM-DD` or `coming`; empty for every other row. Its poster wears
+    /// the "not out yet" mark and its caption says so (`plx_ui::fmt::release_words`).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub release: String,
     pub season_index: c_int, // season number (episode: parentIndex, or [`SEASON_UNKNOWN`]; season: index)
     pub show_title: String, // episode: grandparentTitle; season: parentTitle
     pub ep_index: c_int, // episode only: episode number within the season
@@ -637,6 +642,7 @@ pub fn parse_item(it: &plx_plex::plex::Metadata, sid: ServerId) -> PmsMovie {
     m.show_guid = it.show_guid_hex();
     m.nuvio = it.guid.starts_with("nuvio://");
     m.copy_server = clean(&it.plynuvio_server);
+    m.release = clean(&it.plynuvio_release);
     m.kind = match it.kind.as_str() {
         "show" => KIND_SHOW,
         "season" => 2,

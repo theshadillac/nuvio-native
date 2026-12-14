@@ -59,6 +59,7 @@ pub fn caption_facts(item: &PmsMovie) -> CaptionFacts {
         )),
         show: (item.kind == 3 || season).then(|| item.show_title.clone()).filter(|show| !show.is_empty()),
         name_cut: item.kind == KIND_COLLECTION && face_cuts_name(item),
+        release: plx_ui::fmt::release_words(&item.release, plx_os::i18n::MonthWidth::Medium),
         ..Default::default()
     }
 }
@@ -120,6 +121,7 @@ pub fn of(m: &PmsMovie) -> TileFacts<'_> {
         // No surface opts in here: a deck builds its own keys and sets this itself.
         deck: None,
         source: Some(if m.nuvio { Source::Nuvio } else { Source::Plex }),
+        not_out: !m.release.is_empty(),
     }
 }
 

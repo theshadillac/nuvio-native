@@ -295,6 +295,22 @@
     }
   },
   "add": {
+    "browse.release.in_theaters": {
+      "description": "Plyńuvio: the state of a Nuvio film released in theaters with no home release yet: its poster caption, its page's facts line and the stream picker's note.",
+      "en": "In theaters", "es": "En cines", "be": "In theaters",
+      "ca": "In theaters", "fr": "Au cinéma", "it": "Al cinema",
+      "pt": "Nos cinemas", "de": "Im Kino", "hu": "In theaters",
+      "ru": "In theaters", "pl": "In theaters", "nl": "In theaters",
+      "hr": "In theaters", "sq": "In theaters"
+    },
+    "browse.streams.not_out": {
+      "description": "Plyńuvio: stream picker note after the film's state (\"In theaters. ...\") when a film not out for home viewing has no streams: nothing streams until it is out. The same English copy in every language for now.",
+      "en": "Nothing to stream until it's out for home viewing. Add it to your Watchlist to find it then.", "es": "Nothing to stream until it's out for home viewing. Add it to your Watchlist to find it then.", "be": "Nothing to stream until it's out for home viewing. Add it to your Watchlist to find it then.",
+      "ca": "Nothing to stream until it's out for home viewing. Add it to your Watchlist to find it then.", "fr": "Nothing to stream until it's out for home viewing. Add it to your Watchlist to find it then.", "it": "Nothing to stream until it's out for home viewing. Add it to your Watchlist to find it then.",
+      "pt": "Nothing to stream until it's out for home viewing. Add it to your Watchlist to find it then.", "de": "Nothing to stream until it's out for home viewing. Add it to your Watchlist to find it then.", "hu": "Nothing to stream until it's out for home viewing. Add it to your Watchlist to find it then.",
+      "ru": "Nothing to stream until it's out for home viewing. Add it to your Watchlist to find it then.", "pl": "Nothing to stream until it's out for home viewing. Add it to your Watchlist to find it then.", "nl": "Nothing to stream until it's out for home viewing. Add it to your Watchlist to find it then.",
+      "hr": "Nothing to stream until it's out for home viewing. Add it to your Watchlist to find it then.", "sq": "Nothing to stream until it's out for home viewing. Add it to your Watchlist to find it then."
+    },
     "widgets.skip.recap": {
       "description": "Player action that skips the offered 'previously on' recap segment at the front of an episode. Deliberately the same English copy in every language.",
       "en": "Skip Recap", "es": "Skip Recap", "be": "Skip Recap",
