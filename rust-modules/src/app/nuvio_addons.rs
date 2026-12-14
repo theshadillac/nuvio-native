@@ -58,9 +58,10 @@ fn catalog_view_of(
     // before it replaces the live one, must row the incoming catalogues, not the
     // outgoing set's. The title words exactly as the shim words it and the addon
     // line is the manifest's display name, never re-derived here. Plyńuvio: the Plex
-    // Discover rows follow, under the source "Plex Discover" (`Shim::discover_view_rows`).
-    let mut infos = plx_pmsshim::shim_backend::home_view_rows_of(set);
-    infos.extend(discover);
+    // Discover rows lead, under the source "Plex Discover" (`Shim::discover_view_rows`), in the
+    // shim's own raw order (`Shim::home_raw`).
+    let mut infos = discover;
+    infos.extend(plx_pmsshim::shim_backend::home_view_rows_of(set));
     let raw_order: Vec<String> = infos.iter().map(|(key, _, _)| key.clone()).collect();
     let order = plx_pmsshim::shim_catalog_prefs::effective_order(&raw_order, prefs);
     let by_key: std::collections::HashMap<&str, &(String, String, String)> =

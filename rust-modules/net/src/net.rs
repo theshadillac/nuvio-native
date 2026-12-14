@@ -686,6 +686,9 @@ struct BodySink {
     overflowed: bool,
     /// The `ETag` of the response being read (see [`header_cb`]); the last hop's, never a redirect's.
     etag: Option<String>,
+    /// The `Location` of the response being read: the target of a redirect the request did not
+    /// follow (the last hop's, like `etag`).
+    location: Option<String>,
     /// A public transfer's protocol floor survives response/status resets across redirect hops.
     redirect: Option<RedirectFloor>,
 }
@@ -730,6 +733,7 @@ impl BodySink {
             max,
             overflowed: false,
             etag: None,
+            location: None,
             redirect: None,
         }
     }
@@ -804,16 +808,18 @@ impl BodySink {
         }
         if line.starts_with(b"HTTP/") {
             self.etag = None;
+            self.location = None;
             return true;
         }
         let Some(colon) = line.iter().position(|&b| b == b':') else { return true };
-        if !line[..colon].eq_ignore_ascii_case(b"etag") {
-            return true;
-        }
+        let name = &line[..colon];
+        let slot = if name.eq_ignore_ascii_case(b"etag") { &mut self.etag }
+            else if name.eq_ignore_ascii_case(b"location") { &mut self.location }
+            else { return true };
         if let Ok(value) = std::str::from_utf8(&line[colon + 1..]) {
             let value = value.trim();
             if !value.is_empty() {
-                self.etag = Some(value.to_owned());
+                *slot = Some(value.to_owned());
             }
         }
         true
@@ -855,6 +861,10 @@ pub struct Resp {
     /// prefix and quotes), or `None` when it sent none. A 304 normally repeats the validator.
     /// Present on every buffered request; the caller's own `If-None-Match` goes in `headers`.
     pub etag: Option<String>,
+    /// The final response's `Location` header, trimmed, when it sent one: the target of a redirect
+    /// a request that does not follow redirects answered with. A caller that follows one itself
+    /// decides where its credential may go (Plyńuvio's Discover reads follow only to the same host).
+    pub location: Option<String>,
 }
 impl Resp {
     pub fn ok(&self) -> bool {
@@ -949,7 +959,7 @@ fn finish_response(
             verify,
         });
     }
-    Ok(Resp { status: status.unwrap(), body: sink.body, peer_pin: None, etag: sink.etag })
+    Ok(Resp { status: status.unwrap(), body: sink.body, peer_pin: None, etag: sink.etag, location: sink.location })
 }
 
 /// **How long one call may take.** The values are a PER-CALL argument rather than constants

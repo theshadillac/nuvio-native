@@ -5912,11 +5912,13 @@ impl Shim {
             .collect()
     }
 
-    /// The Home-eligible catalogues before any preference: the addons' own, then the Plex
-    /// Discover rows.
+    /// The Home-eligible catalogues before any preference: the Plex Discover rows, then the
+    /// addons' own, so the Discover rows stand at the top of Home until the owner moves them (a
+    /// recorded order keeps them where it puts them; an order recorded before they existed places
+    /// them first, `shim_catalog_prefs::effective_order`).
     pub(crate) fn home_raw(&self) -> Vec<CatalogInfo> {
-        let mut raw = self.backend.catalogs();
-        raw.extend(self.discover_catalogs());
+        let mut raw = self.discover_catalogs();
+        raw.extend(self.backend.catalogs());
         raw
     }
 

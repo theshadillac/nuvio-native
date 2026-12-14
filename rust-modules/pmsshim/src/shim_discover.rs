@@ -48,6 +48,10 @@ const COPIES_FRESH: Duration = Duration::from_secs(10 * 60);
 const GUIDS_PER_ASK: usize = 20;
 /// Discover records read at once while a row's titles are matched to their ids.
 const LOOKUPS_AT_ONCE: usize = 6;
+/// Redirects one Discover read follows (Discover redirects a row to add the account's services).
+const REDIRECT_HOPS: usize = 3;
+/// The most one Discover answer may weigh.
+const BODY_CEILING: usize = 8 << 20;
 
 /// Is `key` a Discover catalogue's?
 pub fn is_key(key: &str) -> bool {
@@ -164,6 +168,14 @@ pub fn preview_of(item: &Value, ids: &(Option<String>, Option<u64>)) -> Option<M
     })
 }
 
+/// Where a Discover redirect to `location` goes, when it stays on `base`'s host: a path on it, or
+/// an absolute URL under it. `None` for anywhere else, or no location.
+fn same_host_target(base: &str, location: Option<&str>) -> Option<String> {
+    let location = location?.trim();
+    if location.starts_with('/') && !location.starts_with("//") { return Some(format!("{base}{location}")); }
+    location.strip_prefix(base).filter(|rest| rest.starts_with('/')).map(|_| location.to_owned())
+}
+
 /// The request headers for a read made with the owner's token.
 fn headers(token: &str) -> Vec<String> {
     vec![
@@ -222,10 +234,25 @@ impl Discover {
         *self.on_change.lock().unwrap_or_else(|e| e.into_inner()) = Some(hook);
     }
 
+    /// GET `path` on the Discover base. **Discover redirects a row** to add the services the
+    /// account chose (`HTTP 302`), so a redirect is followed, [`REDIRECT_HOPS`] at most, and only on
+    /// the same host: the token never goes anywhere else (Lume's Spotlight follows them the same way).
     fn get(&self, token: &str, path: &str) -> Result<Value, String> {
         let base = self.base.as_deref().ok_or_else(|| "no Discover base".to_owned())?;
-        plx_stremio::addon_http::request_json(&format!("{base}{path}"), "GET", &headers(token), None, plx_stremio::addon_http::CONTROL)
-            .map_err(|error| failure(&error))
+        plx_net::net::global_init();
+        let mut url = format!("{base}{path}");
+        for _ in 0..=REDIRECT_HOPS {
+            let resp = plx_net::net::request_result(&url, &headers(token), "GET", None, plx_stremio::addon_http::CONTROL,
+                false, Some(BODY_CEILING), None).map_err(|_| "network failure".to_owned())?;
+            if (300..400).contains(&resp.status) {
+                url = same_host_target(base, resp.location.as_deref())
+                    .ok_or_else(|| format!("HTTP {} to another host", resp.status))?;
+                continue;
+            }
+            if !resp.ok() { return Err(format!("HTTP {}", resp.status)); }
+            return serde_json::from_slice(&resp.body).map_err(|_| "parse failure".to_owned());
+        }
+        Err("too many redirects".to_owned())
     }
 
     /// The rows offered, read again once [`LIST_FRESH`] has passed; the last list (or none) when
@@ -440,6 +467,18 @@ mod tests {
         assert_eq!(external_ids(&json!({"Guid": [{"id": "imdb://nope"}]})), (None, None));
     }
 
+    /// A Discover redirect is followed only on the same host.
+    #[test]
+    fn a_redirect_is_followed_only_on_the_same_host() {
+        let base = "https://discover.example";
+        assert_eq!(same_host_target(base, Some("/hubs/sections/home/x?providers=a")).as_deref(), Some("https://discover.example/hubs/sections/home/x?providers=a"));
+        assert_eq!(same_host_target(base, Some("https://discover.example/y")).as_deref(), Some("https://discover.example/y"));
+        assert_eq!(same_host_target(base, Some("https://discover.example.evil/y")), None);
+        assert_eq!(same_host_target(base, Some("https://elsewhere.example/y")), None);
+        assert_eq!(same_host_target(base, Some("//elsewhere.example/y")), None);
+        assert_eq!(same_host_target(base, None), None);
+    }
+
     /// A server is tried at its local addresses over plain http first, then at its own https
     /// addresses, never through a relay.
     #[test]
@@ -467,7 +506,12 @@ mod tests {
                 let target = head.split_whitespace().nth(1).unwrap_or("").to_owned();
                 let (status, body) = routes.iter().find(|(path, _)| *path == target)
                     .map_or((404, "{}".to_owned()), |(_, body)| (200, body.to_string()));
-                let resp = format!("HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+                // A route whose body is `{"redirect": "<location>"}` answers with a 302 there.
+                let (status, extra, body) = match serde_json::from_str::<Value>(&body).ok().and_then(|v| v["redirect"].as_str().map(str::to_owned)) {
+                    Some(location) => (302, format!("Location: {location}\r\n"), String::new()),
+                    None => (status, String::new(), body),
+                };
+                let resp = format!("HTTP/1.1 {status} X\r\n{extra}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
                 let _ = stream.write_all(resp.as_bytes());
             }
         });
@@ -483,7 +527,8 @@ mod tests {
         let discover = serve(vec![
             ("/hubs/sections/home", json!({"MediaContainer": {"Hub": [
                 {"hubIdentifier": "home.trending-for-you", "key": "/hubs/sections/home/trending-for-you", "title": "Trending on Your Services"}]}})),
-            ("/hubs/sections/home/trending-for-you?includeGuids=1", json!({"MediaContainer": {"Metadata": [
+            ("/hubs/sections/home/trending-for-you?includeGuids=1", json!({"redirect": "/hubs/sections/home/trending-for-you?includeGuids=1&providers=netflix"})),
+            ("/hubs/sections/home/trending-for-you?includeGuids=1&providers=netflix", json!({"MediaContainer": {"Metadata": [
                 {"type": "movie", "ratingKey": "aaa", "guid": "plex://movie/aaa", "title": "Film A", "year": 2024,
                  "Guid": [{"id": "imdb://tt0000001"}]},
                 {"type": "show", "ratingKey": "bbb", "guid": "plex://show/bbb", "title": "Show B"},

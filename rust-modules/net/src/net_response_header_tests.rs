@@ -53,6 +53,16 @@ fn a_new_status_line_forgets_the_validator_of_the_hop_before() {
     assert_eq!(sink.etag.as_deref(), Some("\"final\""));
 }
 
+/// Plyńuvio: a redirect's `Location` is kept for a caller that follows it itself (its Discover
+/// reads), trimmed, and forgotten by the next hop's status line like the validator.
+#[test]
+fn a_redirects_location_is_kept_and_the_next_hop_forgets_it() {
+    let sink = fed(&["HTTP/1.1 302 Found\r\n", "location:  /hubs/x?providers=a \r\n", "\r\n"]);
+    assert_eq!(sink.location.as_deref(), Some("/hubs/x?providers=a"));
+    assert_eq!(fed(&["HTTP/1.1 302 Found\r\n", "Location: /a\r\n", "\r\n", "HTTP/1.1 200 OK\r\n", "\r\n"]).location, None);
+    assert_eq!(fed(&["HTTP/1.1 200 OK\r\n", "X-Location: /no\r\n"]).location, None);
+}
+
 #[test]
 fn a_null_sink_or_a_non_utf8_line_is_taken_without_a_panic() {
     let line = b"ETag: \xff\xfe\r\n";
