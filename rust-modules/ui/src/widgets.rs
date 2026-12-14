@@ -1314,15 +1314,17 @@ pub fn card_fitted(p: Painter, frame: Rect, art: Art, fan_name: Option<&str>, ra
     card_focus_ring(p, r, rad, f);
 }
 
-/// Plyńuvio: the focused card's white ring ([`theme::CARD_FOCUS_RING`]), standing
-/// [`theme::CARD_FOCUS_RING_GAP`] off the card `r` with the card's own corner, faded in with the
-/// pop factor `f` (0 at rest, so a resting card draws none).
+/// Plyńuvio: the focused card's white ring ([`theme::CARD_FOCUS_RING`]), stroked just inside the
+/// card `r` with the card's own corner, faded in with the pop factor `f` (0 at rest, so a resting
+/// card draws none). **Inside, never outside:** a ring off the edge would widen the card's footprint
+/// into the top bar's glass region, whose blur source then re-renders on every frame of a held key
+/// (`home::tests`, the held-RIGHT census).
 fn card_focus_ring(p: Painter, r: Rect, rad: f32, f: f32) {
     if f <= 0.0 { return; }
-    let o = theme::CARD_FOCUS_RING_GAP + theme::CARD_FOCUS_RING_W * 0.5;
-    let ring = Rect::new(r.x - o, r.y - o, r.w + o * 2.0, r.h + o * 2.0);
+    let o = theme::CARD_FOCUS_RING_W * 0.5;
+    let ring = Rect::new(r.x + o, r.y + o, (r.w - o * 2.0).max(0.0), (r.h - o * 2.0).max(0.0));
     let ink = theme::CARD_FOCUS_RING;
-    p.rring(ring, rad + o, theme::CARD_FOCUS_RING_W, [ink[0], ink[1], ink[2], ink[3] * f.min(1.0)]);
+    p.rring(ring, (rad - o).max(0.0), theme::CARD_FOCUS_RING_W, [ink[0], ink[1], ink[2], ink[3] * f.min(1.0)]);
 }
 
 /// The ground of a person tile with no texture. A person the server has NO headshot of (empty

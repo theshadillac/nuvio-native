@@ -782,6 +782,30 @@ impl World {
         panic!("the top page wears no header row");
     }
 
+    /// Plyńuvio: **switch to the library at `index` of the directory as the owner does**: OK on the
+    /// header's library control opens the Libraries menu, the arrows reach the library's row, and OK
+    /// picks it (the menu hands the pick to the page as it closes).
+    pub(super) fn pick_library(&mut self, index: usize) {
+        let control = self.library().probe_libraries().first().expect("premise: the header names the library on view").0;
+        self.walk_header_to(control);
+        self.press(Key::Ok);
+        self.frames(30);
+        let row = {
+            let view = self.bridge.retained().directory.view();
+            let section = &view.sections()[index];
+            format!("section:{}:{}", section.sid.expect("premise: the library lives on a server").raw(), section.key)
+        };
+        let on_row = |w: &Self| w.focused_screen().and_then(|screen| screen.as_any())
+            .and_then(|any| any.downcast_ref::<plx_screens::library::menu::LibraryMenu>())
+            .and_then(|menu| menu.probe_row(w.focus())) == Some(row.as_str());
+        for key in [Key::Down; 12].into_iter().chain([Key::Up; 24]) {
+            if on_row(self) { break; }
+            self.press(key);
+        }
+        assert!(on_row(self), "premise: the Libraries menu lists the library ({row})");
+        self.press(Key::Ok);
+    }
+
     /// Walk along the Library header (Right, or Left when the stop lies behind focus) to the stop
     /// `elem` (an element id) and stop there. The page arrives in its first poster, so a walk that
     /// starts below the header climbs into it with Up first.

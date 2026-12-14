@@ -6,7 +6,8 @@
 //! `Dispatcher<AppHost>` with the real text measure and the app's own keys.
 //!
 //! The Library is also switched to its second library, which IS an input: the row is rebuilt for
-//! it, and the frames after the switch settles build none.
+//! it, and the frames after the switch settles build none. (Plyńuvio: the switch is picked from the
+//! Libraries menu the header's one library control opens.)
 
 use super::*;
 use super::test_support::{World, FILM_CLUB};
@@ -38,11 +39,10 @@ fn idle_frames_and_a_key_walk_build_no_header_row_on_any_page_that_wears_one() {
 fn a_library_switch_builds_the_row_and_the_frames_after_it_settle_build_none() {
     let mut r = World::movies_library("header-cache-switch", true);
     let before = r.header_builds();
-    let film_club = r.library().probe_libraries().iter().find(|(_, section)| *section == FILM_CLUB).map(|(elem, _)| *elem)
-        .expect("premise: Film Club names a stop");
-    r.walk_header_to(film_club);
-    assert_eq!(r.header_builds(), before, "focus alone on the second name builds no row");
-    r.press(Key::Ok);
+    let control = r.library().probe_libraries().first().map(|(elem, _)| *elem).expect("premise: the header names the library on view");
+    r.walk_header_to(control);
+    assert_eq!(r.header_builds(), before, "focus alone on the library control builds no row");
+    r.pick_library(FILM_CLUB);
     r.frames(90);
     let settled = r.header_builds();
     assert!(settled > before, "the switch is an input of the row: it was rebuilt for the new library");

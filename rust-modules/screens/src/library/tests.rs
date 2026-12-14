@@ -1254,7 +1254,8 @@ fn sort_chosen_during_section_fade_commits_to_the_incoming_library() {
     let mut output = Vec::new();
     let mut present = plx_machine::present::Present::new();
     let mut fx = Effects::new(&mut output, MachineId::Instance(InstanceId(19)), &mut present);
-    page.activate(page.libraries[1].0, false, &fixture.cx(None), &mut fx);
+    // Plyńuvio: the pick arrives from the Libraries menu as an addressed selection.
+    page.step(&ScreenEvent::App(AppMsg::LibrarySelect(SectionAddress { epoch: 1, sid, section: 2 })), &fixture.cx(None), &mut fx);
     page.activate(SORTFILTER, false, &fixture.cx(None), &mut fx);
     drop(fx);
     let incoming = SectionAddress { epoch: 1, sid, section: 2 };
@@ -1317,8 +1318,10 @@ fn favorite_library_row_uses_shared_strip_geometry_and_incoming_type() {
     page.pending.request_section(SectionTarget { epoch: 1, index: 3,
         identity: LibrarySectionIdentity { sid, key: 4 }, kind: SecKind::Show });
     page.sync(&cx);
-    assert_eq!(page.libraries.iter().map(|(_, section)| *section).collect::<Vec<_>>(), vec![2, 3],
-        "the favorite row must not keep movie libraries beneath the incoming Shows type");
+    // Plyńuvio: the control names the incoming library; the menu lists that kind's favourites.
+    assert_eq!(page.libraries.iter().map(|(_, section)| *section).collect::<Vec<_>>(), vec![3],
+        "the row must not keep a movie library beneath the incoming Shows type");
+    assert_eq!(page.folded, [2, 3], "the Libraries menu lists the Shows favourites");
 }
 
 /// **The page glyph and the Library's own live tab strip never overlap.** They used to (measured

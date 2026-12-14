@@ -306,16 +306,12 @@ fn an_external_library_selection_reseats_the_library_row_once_not_on_metadata_re
         &mut engine,
         ScreenEvent::StoreChanged(StoreId::Browse.ord(), 1),
     );
-    let selected = page
-        .libraries
-        .iter()
-        .position(|(_, index)| *index == 2)
-        .unwrap();
-    assert!(
-        selected > 0,
-        "a first-slot fallback must not accidentally satisfy this test"
-    );
-    let wanted = page.key(page.libraries[selected].0);
+    // Plyńuvio: the row's one control names the selected library (`names_header`); a library the
+    // control already named before the switch cannot satisfy this test.
+    assert_eq!(page.libraries.iter().map(|(_, index)| *index).collect::<Vec<_>>(), [2],
+        "the control names the library selected in Sources");
+    assert_ne!(page.libraries[0].0, last, "premise: another library was on view before");
+    let wanted = page.key(page.libraries[0].0);
     fixture.step(
         &mut page,
         &mut engine,
@@ -329,7 +325,8 @@ fn an_external_library_selection_reseats_the_library_row_once_not_on_metadata_re
         Some(wanted),
         "the row must seat the library selected in Sources"
     );
-    engine.set(OWNER, page.key(last), Some(LIBRARY_GROUP), By::Dir);
+    let elsewhere = *page.right_controls().first().expect("premise: the header has a control to stand on");
+    engine.set(OWNER, page.key(elsewhere), Some(LIBRARY_GROUP), By::Dir);
     fixture.publish(2, 24);
     fixture.step(
         &mut page,
@@ -346,22 +343,22 @@ fn an_external_library_selection_reseats_the_library_row_once_not_on_metadata_re
     );
     assert_eq!(
         engine.current(OWNER),
-        Some(page.key(last)),
+        Some(page.key(elsewhere)),
         "same-selection refresh must not leash the cursor"
     );
 }
 
 #[test]
-fn choosing_a_non_favorite_seats_its_temporary_pill_without_changing_shortcuts() {
+fn choosing_a_non_favorite_names_it_on_the_control_without_changing_favourites() {
     let _guard = plx_base::testlock::serial();
     let mut fixture = Fixture::new(3, 12, 0);
     fixture.sections[2].row.pinned = false;
     fixture.publish(0, 12);
     let mut page = fixture.screen();
     page.initial = false;
-    let before = page.libraries.clone();
+    let before = page.folded.clone();
     let mut engine = FocusEngine::new();
-    let fixed = before[0].0;
+    let fixed = page.libraries[0].0;
     engine.set(OWNER, page.key(fixed), Some(LIBRARY_GROUP), By::Restore);
     engine.remember_projected(ENTRY, LIBRARY_GROUP, fixed);
     fixture.step(&mut page, &mut engine, ScreenEvent::App(AppMsg::LibrarySelect(SectionAddress {
@@ -373,9 +370,10 @@ fn choosing_a_non_favorite_seats_its_temporary_pill_without_changing_shortcuts()
     fixture.publish(2, 12);
     fixture.step(&mut page, &mut engine, ScreenEvent::StoreChanged(StoreId::Browse.ord(), 1));
     fixture.step(&mut page, &mut engine, ScreenEvent::Tick(Tick { ms: 96, dt_us: 16_000 }));
-    assert_eq!(page.libraries[..2], before[..2]);
+    // Plyńuvio: the control names the visit; the favourites the Libraries menu lists are untouched.
+    assert_eq!(page.libraries.iter().map(|(_, index)| *index).collect::<Vec<_>>(), [2]);
+    assert_eq!(page.folded, before);
     assert_eq!(engine.current(OWNER), Some(page.key(selected)));
-    assert_eq!(page.header.row().unwrap().selected_stop(), Some(selected));
     fixture.publish(2, 24);
     fixture.step(&mut page, &mut engine, ScreenEvent::StoreChanged(StoreId::Browse.ord(), 2));
     fixture.step(&mut page, &mut engine, ScreenEvent::Tick(Tick { ms: 112, dt_us: 16_000 }));

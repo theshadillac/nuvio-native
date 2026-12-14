@@ -410,9 +410,8 @@ impl LibraryScreen {
         let mut left = Vec::new();
         if let Some(current) = current {
             let directory = H::directory(cx);
-            let kind = directory.sections()[current].kind;
-            self.folded = directory.sections().iter().enumerate()
-                .filter(|(_, section)| section.kind == kind && section.row.pinned)
+            // The favourites of this kind, in the profile's Library order: the menu lists them so.
+            self.folded = directory.favorite_sections_for(current).filter(|(_, section)| section.row.pinned)
                 .filter_map(|(index, _)| u32::try_from(index).ok()).collect();
             if let Some(sid) = directory.sections()[current].sid {
                 let elem = self.keys.register(LibraryIdentity::Library(LibrarySectionIdentity {
