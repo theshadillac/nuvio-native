@@ -38,13 +38,16 @@ pub fn servers_from(answer: Value, shim_id: &str) -> Vec<Value> {
         .collect()
 }
 
+/// The owner's Plex account token from `<dir>/plex-token`, or nothing. Never logged.
+pub fn token(dir: Option<&Path>) -> Option<String> {
+    dir.and_then(|d| std::fs::read_to_string(d.join(TOKEN_FILE)).ok())
+        .and_then(|text| token_from(&text))
+}
+
 /// The owner's real Plex servers, or none (no token file, or plex.tv unreachable with nothing
 /// cached). `dir` is the shim's data directory.
 pub fn servers(dir: Option<&Path>) -> Vec<Value> {
-    let Some(token) = dir
-        .and_then(|d| std::fs::read_to_string(d.join(TOKEN_FILE)).ok())
-        .and_then(|text| token_from(&text))
-    else {
+    let Some(token) = token(dir) else {
         return Vec::new();
     };
     {

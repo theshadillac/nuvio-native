@@ -20,8 +20,15 @@
 //!
 //! This adapts the old fork's `MyListIo` to this tree's Sans-IO job design: the store captures a
 //! [`Snapshot`] of roster/reachability facts and hands it to the worker, and the profile identity
-//! arrives as a `WatchlistInput` instead of being captured by the IO. Nothing here reaches
-//! plex.tv. A signed-out account has no list, exactly as the page's "unavailable" read-out says.
+//! arrives as a `WatchlistInput` instead of being captured by the IO. A signed-out account has no
+//! list, exactly as the page's "unavailable" read-out says.
+//!
+//! **Plyńuvio: the owner's Plex Watchlist beside My List.** With the owner's Plex token in the
+//! shim's folder (`Account::plex_token`), the list is the Plex Watchlist's titles followed by My
+//! List's, read from the real Discover provider ([`PLEX_DISCOVER`]: this fork's `discover()` names
+//! the shim's stand-in). A Plex title is written to the Plex Watchlist and a Nuvio title to My
+//! List, each by its own id. A Plex title opens the copy a Plex server holds; with none, it opens
+//! as a Nuvio title (`Shim::title_key_for`, from the title's IMDb/TMDB ids) and plays from Nuvio.
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -29,7 +36,8 @@ use plx_data::stores::watchlist_job::Snapshot;
 use plx_data::watchlist::ledger::Intent;
 use plx_data::watchlist::model::Reach;
 use plx_data::watchlist::{WatchlistAuth, WatchlistIo};
-use plx_plex::plex::watchlist::{WatchItem, WatchKind, WatchPage, WatchlistError};
+use plx_plex::plex::account::AccountClient;
+use plx_plex::plex::watchlist::{WatchItem, WatchKind, WatchPage, WatchRequest, WatchTransport, WatchlistError};
 use plx_plex::plex::{GuidKind, GuidLookupError, GuidMatch, ServerId};
 
 use super::nuvio;
@@ -99,8 +107,72 @@ fn error_of(e: plx_stremio::model::Error) -> WatchlistError {
     }
 }
 
-/// The production seam for this fork: `WatchlistIo`'s storage and `find` are the shim's, not a
-/// plex.tv account's. The captured snapshot still answers the reachability/generation questions.
+/// The real Discover provider, where the owner's Plex Watchlist lives.
+const PLEX_DISCOVER: &str = "https://discover.provider.plex.tv";
+/// Plex Watchlist entries read per request (the provider refuses a page over 100).
+const PLEX_PAGE: u32 = 100;
+/// The most Plex Watchlist pages read for one list (a 1,000-title list).
+const PLEX_PAGES: u32 = 10;
+
+/// Plyńuvio: the owner's Plex account client, when the token is in the shim's folder.
+fn plex_client(auth: &WatchlistAuth) -> Option<AccountClient> {
+    let token = shim()?.account.plex_token()?;
+    Some(AccountClient::new(&auth.client_id, Some(&token)))
+}
+
+/// Run `call` with `client`'s own transport aimed at the real provider: the request's base is
+/// rewritten from this fork's `discover()` (the shim's stand-in) to [`PLEX_DISCOVER`]. A
+/// `devtriggers` build sends no write there unless the owner's live switch is on, as upstream's
+/// own transport refuses one (`watchlist::live_writes_armed`).
+fn plex_call<T>(client: &AccountClient, call: impl FnOnce(WatchTransport) -> Result<T, WatchlistError>)
+    -> Result<T, WatchlistError> {
+    let local = plx_plex::plex::account::discover();
+    let mut inner = client.watchlist_transport();
+    let mut transport = move |req: &WatchRequest| {
+        let mut req = req.clone();
+        if let Some(rest) = req.url.strip_prefix(local.as_str()) {
+            req.url = format!("{PLEX_DISCOVER}{rest}");
+        }
+        if req.method == "PUT" && cfg!(feature = "devtriggers") && !plx_plex::plex::watchlist::live_writes_armed() {
+            plx_base::eventlog::log("watchlist: PUT to the Plex Watchlist refused (dev build, live switch off)");
+            return Err(WatchlistError::Refused);
+        }
+        inner(&req)
+    };
+    call(&mut transport)
+}
+
+/// Every title on the owner's Plex Watchlist, page by page ([`PLEX_PAGES`] at most).
+fn plex_items(client: &AccountClient) -> Result<Vec<WatchItem>, WatchlistError> {
+    let mut items = Vec::new();
+    let mut start = 0u32;
+    for _ in 0..PLEX_PAGES {
+        let page = plex_call(client, |t| client.watchlist_page(start, PLEX_PAGE, None, t))?;
+        let raw = page.raw;
+        items.extend(page.items);
+        start = start.saturating_add(raw);
+        if raw == 0 || page.total.is_some_and(|total| start >= total) {
+            break;
+        }
+    }
+    Ok(items)
+}
+
+/// Is `hex` one of My List's ids (the shim's key, `NVIO`-prefixed), rather than a Plex one?
+fn is_my_list_hex(hex: &str) -> bool {
+    plx_data::watchlist::decode_hex(hex).and_then(|bytes| plx_plex::plex::rating_key_of_hex(&bytes)).is_some()
+}
+
+/// The IMDb and TMDB ids Discover knows a Plex title by (`Guid[]`: `imdb://tt…`, `tmdb://…`).
+pub(crate) fn external_ids(body: &serde_json::Value) -> (Option<String>, Option<u64>) {
+    let guids = body["MediaContainer"]["Metadata"][0]["Guid"].as_array().cloned().unwrap_or_default();
+    let id = |prefix: &str| guids.iter().filter_map(|g| g["id"].as_str()).find_map(|g| g.strip_prefix(prefix).map(str::to_owned));
+    (id("imdb://"), id("tmdb://").and_then(|t| t.parse().ok()))
+}
+
+/// The production seam for this fork: My List's storage and `find` are the shim's; the Plex
+/// Watchlist's are the real provider's and the owner's Plex servers'. The captured snapshot still
+/// answers the reachability/generation questions.
 pub(crate) struct MyListIo {
     input: Snapshot,
 }
@@ -109,45 +181,89 @@ impl MyListIo {
     pub(crate) fn new(input: Snapshot) -> Self {
         Self { input }
     }
+
+    /// Plyńuvio: **a Plex title as a Nuvio one**, for each Plex Watchlist guid in `guids`: the
+    /// title's IMDb/TMDB ids from Discover, then the shim's key for them (`Shim::title_key_for`),
+    /// so a title no Plex server holds still opens, and plays from Nuvio. A title Discover does not
+    /// answer for, or knows by neither id, is not matched here.
+    fn nuvio_copies(&self, guids: &[String]) -> Vec<GuidMatch> {
+        let Some(shim) = shim() else { return Vec::new() };
+        let plex: Vec<(bool, &str, &String)> = guids.iter().filter_map(|guid| {
+            let (show, hex) = guid.strip_prefix("plex://movie/").map(|hex| (false, hex))
+                .or_else(|| guid.strip_prefix("plex://show/").map(|hex| (true, hex)))?;
+            (hex.len() == 24 && hex.bytes().all(|b| b.is_ascii_hexdigit()) && !is_my_list_hex(hex)).then_some((show, hex, guid))
+        }).collect();
+        if plex.is_empty() { return Vec::new(); }
+        let Some(token) = shim.account.plex_token() else { return Vec::new() };
+        let client = AccountClient::new(&format!("{}-combo", plx_pmsshim::MACHINE_ID), Some(&token));
+        let base = plx_plex::plex::account::discover();
+        let mut out = Vec::new();
+        for (show, hex, guid) in plex {
+            let req = WatchRequest { method: "GET", url: format!("{base}/library/metadata/{hex}"), if_none_match: None };
+            let Ok(response) = plex_call(&client, |t| t(&req)) else { continue };
+            if !(200..300).contains(&response.status) { continue; }
+            let Ok(body) = serde_json::from_slice::<serde_json::Value>(&response.body) else { continue };
+            let (imdb, tmdb) = external_ids(&body);
+            if let Some(key) = shim.title_key_for(show, imdb.as_deref(), tmdb) {
+                out.push(GuidMatch {
+                    guid: guid.clone(), rating_key: key.to_string(), library_section_id: None,
+                    blur: None, facts: Default::default(),
+                });
+            }
+        }
+        out
+    }
 }
 
 impl Reach for MyListIo {
     fn reachable(&self, server: ServerId) -> bool {
-        shim_server() == Some(server) && shim().is_some()
+        if shim_server() == Some(server) { shim().is_some() } else { self.input.reachable(server) }
     }
+    /// The owner's Plex servers, then the shim: a Plex title is looked for on a Plex server first.
     fn roster(&self) -> Vec<ServerId> {
-        shim_server().into_iter().collect()
+        let shim = shim_server();
+        let mut roster: Vec<ServerId> = self.input.roster().into_iter().filter(|sid| Some(*sid) != shim).collect();
+        roster.extend(shim);
+        roster
     }
+    /// Plyńuvio: a copy on a Plex server is preferred to the Nuvio title (the owner: "play from Plex
+    /// if it's on my server, otherwise from Nuvio").
     fn copy_rank(&self, server: ServerId) -> u8 {
-        if shim_server() == Some(server) {
-            0
-        } else {
-            2
-        }
+        if shim_server() == Some(server) { 2 } else { self.input.copy_rank(server).min(1) }
     }
 }
 
 impl WatchlistIo for MyListIo {
     fn page(
         &self,
-        _: &WatchlistAuth,
+        auth: &WatchlistAuth,
         start: u32,
         size: u32,
         _: Option<&str>,
     ) -> Result<WatchPage, WatchlistError> {
         let shim = shim().ok_or(WatchlistError::Unauthorized)?;
-        if !shim.account.signed_in() {
-            return Err(WatchlistError::Unauthorized);
-        }
-        // The account cache is refreshed on page 0 only, as a real provider's first page is.
-        let entries = shim.my_list_entries(start == 0).map_err(error_of)?;
-        let total = u32::try_from(entries.len()).unwrap_or(u32::MAX);
-        let items: Vec<WatchItem> = entries
-            .iter()
-            .skip(start as usize)
-            .take(size as usize)
-            .map(item_of)
-            .collect();
+        // Plyńuvio: the Plex Watchlist's titles first, then My List's. Either half failing leaves
+        // the other; both failing is the list's answer.
+        let plex = plex_client(auth).map(|client| plex_items(&client));
+        let mine: Result<Vec<WatchItem>, WatchlistError> = if shim.account.signed_in() {
+            // The account cache is refreshed on page 0 only, as a real provider's first page is.
+            shim.my_list_entries(start == 0).map(|entries| entries.iter().map(item_of).collect()).map_err(error_of)
+        } else {
+            Err(WatchlistError::Unauthorized)
+        };
+        let all: Vec<WatchItem> = match (plex, mine) {
+            (Some(Ok(plex)), Ok(mine)) => plex.into_iter().chain(mine).collect(),
+            (Some(Ok(plex)), Err(_)) => plex,
+            (Some(Err(e)), Ok(mine)) => {
+                plx_base::eventlog::log(&format!("watchlist: the Plex Watchlist did not answer ({e:?}); My List only"));
+                mine
+            }
+            (None, Ok(mine)) => mine,
+            (Some(Err(e)), Err(_)) => return Err(e),
+            (None, Err(e)) => return Err(e),
+        };
+        let total = u32::try_from(all.len()).unwrap_or(u32::MAX);
+        let items: Vec<WatchItem> = all.into_iter().skip(start as usize).take(size as usize).collect();
         Ok(WatchPage {
             start,
             total: Some(total),
@@ -157,14 +273,17 @@ impl WatchlistIo for MyListIo {
         })
     }
 
-    fn released(&self, _: &WatchlistAuth) -> Result<Vec<WatchItem>, WatchlistError> {
+    fn released(&self, auth: &WatchlistAuth) -> Result<Vec<WatchItem>, WatchlistError> {
         let shim = shim().ok_or(WatchlistError::Unauthorized)?;
+        // Plyńuvio: the Plex Watchlist's released titles, then My List's.
+        let plex = plex_client(auth).map(|client| plex_call(&client, |t| client.watchlist_released(t)));
         if !shim.account.signed_in() {
-            return Err(WatchlistError::Unauthorized);
+            return match plex { Some(result) => result, None => Err(WatchlistError::Unauthorized) };
         }
+        let mut out = match plex { Some(Ok(items)) => items, _ => Vec::new() };
         let entries = shim.my_list_entries(false).map_err(error_of)?;
         let today = self.today();
-        Ok(entries
+        out.extend(entries
             .iter()
             .filter(|e| match (&e.release, &today) {
                 (None, _) => true,
@@ -180,11 +299,19 @@ impl WatchlistIo for MyListIo {
                     kind: Some(kind),
                     ..WatchItem::default()
                 }
-            })
-            .collect())
+            }));
+        Ok(out)
     }
 
-    fn write(&self, _: &WatchlistAuth, hex: &str, intent: Intent) -> Result<(), WatchlistError> {
+    fn write(&self, auth: &WatchlistAuth, hex: &str, intent: Intent) -> Result<(), WatchlistError> {
+        // Plyńuvio: a Plex title's id goes to the Plex Watchlist; a Nuvio title's to My List.
+        if !is_my_list_hex(hex) {
+            let client = plex_client(auth).ok_or(WatchlistError::Unauthorized)?;
+            return plex_call(&client, |t| match intent {
+                Intent::Add => client.watchlist_add(hex, t),
+                Intent::Remove => client.watchlist_remove(hex, t),
+            });
+        }
         let shim = shim().ok_or(WatchlistError::Unauthorized)?;
         let bytes = plx_data::watchlist::decode_hex(hex).ok_or(WatchlistError::BadRequest)?;
         let key = plx_plex::plex::rating_key_of_hex(&bytes).ok_or(WatchlistError::BadRequest)?;
@@ -195,11 +322,16 @@ impl WatchlistIo for MyListIo {
     fn find(
         &self,
         server: ServerId,
-        _: GuidKind,
+        kind: GuidKind,
         guids: &[String],
     ) -> Result<Vec<GuidMatch>, GuidLookupError> {
+        let is_mine = |guid: &&String| guid.rsplit('/').next().is_some_and(is_my_list_hex);
         if shim_server() != Some(server) {
-            return Ok(Vec::new());
+            // Plyńuvio: a Plex server holds Plex titles; My List's ids are the shim's alone.
+            let plex: Vec<String> = guids.iter().filter(|g| !is_mine(g)).cloned().collect();
+            if plex.is_empty() { return Ok(Vec::new()); }
+            return plx_plex::plex::KeyedClients::new(&self.input.keys, plx_plex::plex::client_for).client(server)
+                .ok_or(GuidLookupError::Unanswered)?.find_by_guids(kind, &plex);
         }
         // The held copy's ground colours (see `entry_blur`): read from the account cache the
         // way `page` reads it, so a title the list does not currently hold lends no colours
@@ -208,7 +340,7 @@ impl WatchlistIo for MyListIo {
             .and_then(|s| s.my_list_entries(false).ok())
             .map(|entries| entry_blur(&entries))
             .unwrap_or_default();
-        let mut found = Vec::new();
+        let mut found = self.nuvio_copies(guids);
         for guid in guids {
             let tail = guid
                 .strip_prefix("plex://movie/")
@@ -233,6 +365,7 @@ impl WatchlistIo for MyListIo {
     fn roster_gen(&self) -> u32 {
         self.input.roster_gen
     }
+
     fn facts_gen(&self) -> u32 {
         self.input.facts_gen
     }
@@ -244,6 +377,27 @@ impl WatchlistIo for MyListIo {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Plyńuvio: Discover names a Plex title's IMDb and TMDB ids in `Guid[]`; either may be absent.
+    #[test]
+    fn a_plex_titles_external_ids_come_from_its_guid_list() {
+        let body = serde_json::json!({"MediaContainer": {"Metadata": [{"Guid": [
+            {"id": "imdb://tt0133093"}, {"id": "tmdb://603"}, {"id": "tvdb://1"}]}]}});
+        assert_eq!(external_ids(&body), (Some("tt0133093".into()), Some(603)));
+        let none = serde_json::json!({"MediaContainer": {"Metadata": [{"title": "x"}]}});
+        assert_eq!(external_ids(&none), (None, None));
+        assert_eq!(external_ids(&serde_json::json!({})), (None, None));
+    }
+
+    /// Plyńuvio: My List's ids are the shim's keys (`NVIO`-prefixed); a Plex Watchlist id is not, so
+    /// a write by it goes to the Plex Watchlist.
+    #[test]
+    fn my_lists_ids_are_told_from_plex_ones() {
+        let mine = plx_data::watchlist::encode_hex(&plx_plex::plex::hex_of_rating_key(10_069));
+        assert!(is_my_list_hex(&mine));
+        assert!(!is_my_list_hex("5d776b9ad2ad9800204a5c8b"));
+        assert!(!is_my_list_hex("not-hex"));
+    }
 
     #[test]
     fn a_shim_key_is_the_watchlist_identity() {

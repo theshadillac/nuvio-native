@@ -10465,6 +10465,18 @@ impl Shim {
         }
     }
 
+    /// Plyńuvio: **the shim's key for a title known by its IMDb or TMDB id** — what a Plex Watchlist
+    /// or Discover title opens as when no Plex server holds it, so it plays from Nuvio. The id is
+    /// the one the addons know a title by (`tt…`, else `tmdb:…`); the key serves the title's page
+    /// like any catalog title's. `None` with neither id.
+    pub fn title_key_for(&self, show: bool, imdb: Option<&str>, tmdb: Option<u64>) -> Option<i64> {
+        let id = imdb.filter(|id| id.starts_with("tt") && id.len() > 2 && id[2..].bytes().all(|b| b.is_ascii_digit()))
+            .map(str::to_owned)
+            .or_else(|| tmdb.map(|id| format!("tmdb:{id}")))?;
+        let type_ = if show { "series" } else { "movie" }.to_owned();
+        Some(self.keys.key_of(&Ident::Title { type_, id }).0)
+    }
+
     pub fn my_list_entries(&self, refresh: bool) -> plx_stremio::model::Result<Vec<MyListEntry>> {
         // the account's saved library is profile-scoped and its in-memory cache was
         // cleared at the switch boundary. Returning the outgoing profile's keys here made the

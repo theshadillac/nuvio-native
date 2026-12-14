@@ -154,6 +154,13 @@ fn live_armed() -> bool {
     false
 }
 
+/// Plyńuvio: is the owner's live switch on? A caller that sends a write to the real service by a
+/// route of its own (the fork's Watchlist, whose base is not [`discover`]) refuses a `devtriggers`
+/// build's write without it, as [`permit_write`] does.
+pub fn live_writes_armed() -> bool {
+    live_armed()
+}
+
 /// BOOT: log once that the live switch is on, so an event log always says whether a debug build
 /// could write to the real Watchlist. Silent without the trigger, and in a release build.
 /// The body is gated on its own so the trigger's name never ships in a release binary

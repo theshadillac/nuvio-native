@@ -422,6 +422,14 @@ impl Account {
         self.session.lock().unwrap_or_else(|e| e.into_inner()).is_some()
     }
 
+    /// Plyńuvio: the owner's real Plex account token (`shim_plex::token`), for the app's reads of
+    /// the owner's Plex Watchlist and Discover. `None` without the token file, and always on a
+    /// synthetic boot, which never reaches the owner's account. Never logged.
+    pub fn plex_token(&self) -> Option<String> {
+        if self.synthetic { return None; }
+        crate::shim_plex::token(self.combo_dir.as_deref())
+    }
+
     /// A fresh account session for the fork-owned management routes. They run on shim workers,
     /// never in a screen's `step`.
     pub fn session(&self) -> Option<plx_stremio::nuvio::Session> {

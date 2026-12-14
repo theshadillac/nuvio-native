@@ -126,7 +126,8 @@ fn watchlist_io(input: plx_data::stores::watchlist_job::Snapshot) -> std::sync::
     // Fork Nuvio: upstream's LiveWatchlistIo asks plex.tv for a Watchlist with a credential
     // this fork does not have (HTTP 401 -> "Can't reach your Watchlist"). The Watchlist's list is
     // the Nuvio account's My List, which the in-process shim already reads and writes; keep the
-    // captured snapshot for reachability facts and swap only the transport.
+    // captured snapshot for reachability facts and swap only the transport. Plyńuvio: with the
+    // owner's Plex token in the shim's folder, the owner's Plex Watchlist joins it (`watchlist_io`).
     std::sync::Arc::new(crate::app::watchlist_io::MyListIo::new(input))
 }
 fn launch_watchlist_stream_with(job: StoreJob, scripted: Option<std::sync::Arc<dyn plx_data::watchlist::WatchlistIo>>,
