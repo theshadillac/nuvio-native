@@ -4,23 +4,23 @@
   "fork": {
     "repo": "theshadillac/nuvio-native",
     "branch": "plynuvio",
-    "sha": "6e967b5c9bbe081a76301e79c02f39f593b855e0",
+    "sha": "d30f33828d448e92898ae8b890b0e6ed1073a40b",
     "version": "1.1.0",
-    "checked": "2026-12-14"
+    "checked": "2026-12-15"
   },
   "upstreams": {
     "nuvio": {
       "repo": "Rofocale11/nuvio-native",
       "branch": "nuvio-native",
-      "reviewed_sha": "a6e70914289bbfd9fd5adf43fcc3bcd38b4e26cd",
-      "reviewed_on": "2026-12-14",
+      "reviewed_sha": "c68c8322a1502be84256aa3849da872aa6e3367f",
+      "reviewed_on": "2026-12-15",
       "latest_tag_seen": "v0.1.5"
     },
     "plyn": {
       "repo": "plyn-tv/plyn",
       "branch": "main",
-      "reviewed_sha": "e2528ac01d824e2618b8851df03e0c913159624b",
-      "reviewed_on": "2026-12-14",
+      "reviewed_sha": "2e30bc15e2cd70d641e90a301406665e323e65c4",
+      "reviewed_on": "2026-12-15",
       "latest_tag_seen": "v0.10.1",
       "release_lines": {
         "release/v0.6": "ed2489e50d5e3a64e6ed665755fbd82091092a2f",
@@ -80,6 +80,24 @@
     "0f826025e0b957efcc03bcf2bc97fd2d600397fb": "routine",
     "ad8cbc2726b75831a7ec26bf6c963c716430a5b8": "routine",
     "bc093357fa34552352cda2aba3e818f1c4ddcb73": "routine",
-    "a6e70914289bbfd9fd5adf43fcc3bcd38b4e26cd": "routine"
+    "a6e70914289bbfd9fd5adf43fcc3bcd38b4e26cd": "routine",
+    "c6a2f0b0dc8c12cb575a7a9171ba90f1711f6017": "U20",
+    "ca2ef29c6847450f1ba35e7ea7b60b6c54d9d4ad": "U20",
+    "95dcb44799ce99b9f55a4ed79a7adf4c66a308a8": "U20",
+    "344a970bd73b119305cad7b33fb5d0f3f0cb5349": "U20",
+    "9441648d33820de2d8d9e9a502bd1cd80ef090d7": "U20",
+    "a33a0eecd48475295e5658885ba78ef834d1ca3d": "U20",
+    "c68c8322a1502be84256aa3849da872aa6e3367f": "U20",
+    "38cbc9b8dfb6759a67bd9219260641cf91515a64": "U21",
+    "ae2b1309c867ac8a5173419c1af92c5bbe18f394": "U22",
+    "2e30bc15e2cd70d641e90a301406665e323e65c4": "U23",
+    "9e0b8a09c0dbfc5a8ebd952d2e5e99605aad383f": "U24",
+    "8b25b38545f26618d7f1a46494b9d65602d575fe": "U25",
+    "45774db56f05c23100f6f9a9a2ca4ea573007a0d": "U25",
+    "b9559d56dc6393498d9f187b18aa6a8769bcfac3": "U26",
+    "90f0c93df28b4737ca45c42dd7a94d13d76c0f49": "routine",
+    "b82e15a67e6414ef3626caa0f33b69468834bd16": "routine",
+    "2e9db387ba248634629cbec7253da0a2624a630e": "routine",
+    "867f468223d6e05c78e92a3b8c776cd2c59b30be": "routine"
   }
 }
