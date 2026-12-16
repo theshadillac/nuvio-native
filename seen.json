@@ -4,23 +4,23 @@
   "fork": {
     "repo": "theshadillac/nuvio-native",
     "branch": "plynuvio",
-    "sha": "d30f33828d448e92898ae8b890b0e6ed1073a40b",
-    "version": "1.1.0",
-    "checked": "2026-12-15"
+    "sha": "921b507b0d84d6f48606ef9fd7ac516a5c4ca1f5",
+    "version": "1.1.1",
+    "checked": "2026-12-16"
   },
   "upstreams": {
     "nuvio": {
       "repo": "Rofocale11/nuvio-native",
       "branch": "nuvio-native",
-      "reviewed_sha": "c68c8322a1502be84256aa3849da872aa6e3367f",
-      "reviewed_on": "2026-12-15",
-      "latest_tag_seen": "v0.1.5"
+      "reviewed_sha": "7f1c69134228b4861d8e94e7ce84850318f3450e",
+      "reviewed_on": "2026-12-16",
+      "latest_tag_seen": "v0.1.6"
     },
     "plyn": {
       "repo": "plyn-tv/plyn",
       "branch": "main",
-      "reviewed_sha": "2e30bc15e2cd70d641e90a301406665e323e65c4",
-      "reviewed_on": "2026-12-15",
+      "reviewed_sha": "c381e12332d8d8674c9ad9c1dede89526b79e08e",
+      "reviewed_on": "2026-12-16",
       "latest_tag_seen": "v0.10.1",
       "release_lines": {
         "release/v0.6": "ed2489e50d5e3a64e6ed665755fbd82091092a2f",
@@ -98,6 +98,22 @@
     "90f0c93df28b4737ca45c42dd7a94d13d76c0f49": "routine",
     "b82e15a67e6414ef3626caa0f33b69468834bd16": "routine",
     "2e9db387ba248634629cbec7253da0a2624a630e": "routine",
-    "867f468223d6e05c78e92a3b8c776cd2c59b30be": "routine"
+    "867f468223d6e05c78e92a3b8c776cd2c59b30be": "routine",
+    "5b7d54e674b31ea647222dfd5232b9c269655088": "U01",
+    "a1ba40b5eb2deb33fb41f56d3db59829d48d31fe": "U23",
+    "44ce0b7e9a0e6b23c7481349cc2272f7d49902fc": "U09",
+    "c0351bcefffcb2f3b9dc11d618558f37c1fc38e2": "U06",
+    "bd71b79d73d23bf57dc2b5f814b7a8f682c920e2": "U24",
+    "4545b2b5cf79688d6b5d1ef008e0fcff68e444d2": "U13",
+    "13b85b654e9d856ca7bb6ccef88cc5ad35acb8bd": "U13",
+    "c54a00825985fd2576db1ee934084e7681fb5f03": "U13",
+    "f8a73580e9b94dae4c19ccaa566ef142c3839560": "U17",
+    "c381e12332d8d8674c9ad9c1dede89526b79e08e": "U27",
+    "9d99ac3b5f66126ddd317127035d829351eff3d5": "U28",
+    "c85494e9100c14895c91b5b13fcdd2cb3a027c55": "U29",
+    "0f551fd69f0e37a6ea09349578fe6ba6c7c53d5f": "routine",
+    "7f1c69134228b4861d8e94e7ce84850318f3450e": "routine",
+    "30c7f68b4da18abd3d7c63bcd12e19bc9ae7fb59": "routine",
+    "f6a6b4f4fa3553c9c252bfab99c3c8c9cbf39c3b": "routine"
   }
 }
