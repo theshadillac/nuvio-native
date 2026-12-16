@@ -160,9 +160,11 @@ impl Mode {
     }
 
     /// The grid: a collection's snaps a scrolled row to the content edge (C2); the tab's rests its
-    /// rows where the first one does, under the strip, as every tab-bar page's grid does.
+    /// rows where the first one does, under the strip, as every tab-bar page's grid does, and wears
+    /// the grid's one-line mode, every card's playlist name under it ([`playlist_name_line`]).
     fn grid_spec(self) -> GridSpec {
-        if self == Self::Tab { GridSpec::resting(TAB_GRID_TOP) } else { GridSpec::new(GRID_TOP, CONTENT_TOP) }
+        if self == Self::Tab { GridSpec { value_line: true, ..GridSpec::resting(TAB_GRID_TOP) } }
+        else { GridSpec::new(GRID_TOP, CONTENT_TOP) }
     }
 }
 
@@ -197,6 +199,15 @@ fn summary_view<'a>(summary: &'a str, measure: &'a dyn plx_machine::machine::Mea
         .leading(SUMMARY_LEAD)
         .max_lines(lines)
         .fade_for_more(MORE_GAP)
+}
+
+/// **A card's line on the Playlists tab: its playlist's name.** A playlist's face is the mosaic PMS
+/// draws of its items, which names nothing, so every card carries the name under it (the grid's
+/// one-line mode, the Library's sort value line: regular at rest, bold under the focused card, cut
+/// to the tile's width); the item count is on the playlist's own page.
+fn playlist_name_line(item: &PmsMovie) -> TileLabel {
+    let value = plx_ui::cards::SortValue { text: item.title.clone(), plus: false, mark: &[], missing: false };
+    TileLabel { value: Some(value), ..TileLabel::default() }
 }
 
 /// A playlist's Play and Shuffle: their labels, icons and drawn frames in document space, one CD
@@ -329,6 +340,8 @@ impl Projection {
 /// itself is borrowed mutably.
 struct Members<'a> {
     policy: plx_ui::caption_policy::CaptionPolicy,
+    /// Plyńuvio: the Playlists tab names every card under it: a playlist's mosaic shows no name.
+    names: bool,
     collection: &'a Collection,
     cards: &'a CardKeys,
     /// [`Page::proj`], projected by `project` for the cells the page paints or steps to.
@@ -382,7 +395,9 @@ impl<H: Host<Elem = u32>> CardSource<H> for Members<'_> {
     fn index_of(&self, e: &u32) -> Option<usize> { self.index(*e) }
     fn art(&self, i: usize) -> Art<'_> { Art::Poster(self.collection.item(i).map(tile_facts::of)) }
     fn label(&self, i: usize) -> TileLabel {
-        self.collection.item(i).map(|item| member_caption(item, &self.policy)).unwrap_or_default()
+        let Some(item) = self.collection.item(i) else { return TileLabel::default() };
+        if self.names { return playlist_name_line(item); }
+        member_caption(item, &self.policy)
     }
     fn progress(&self, i: usize) -> Option<f32> { self.collection.item(i)?.resume_frac() }
     /// The member's ratingKey: what a by-id press names to stay on the title it read (the id's
@@ -646,7 +661,7 @@ impl Page {
 
     /// The grid's content: `collection` read through this page's projection.
     fn members<'a>(&'a self, collection: &'a Collection) -> Members<'a> {
-        Members { collection, cards: &self.cards, proj: &self.proj, policy: self.policy }
+        Members { collection, cards: &self.cards, proj: &self.proj, policy: self.policy, names: self.mode == Mode::Tab }
     }
 
     /// Where member element `elem` sits: its slot in the listing, else the last slot a pinned key

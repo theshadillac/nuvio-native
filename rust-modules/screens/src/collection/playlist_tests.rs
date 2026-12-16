@@ -222,3 +222,20 @@ fn a_playlists_long_summary_is_a_stop_above_play_that_opens_it_whole() {
     let out = step(&mut screen, ScreenEvent::Activate(HEADER_ELEM), &cx(store.view(), None));
     assert!(out.iter().any(|e| matches!(&e.fx, Fx::App(AppFx::Content(ContentReq::Panel(ContentPanel::CollectionAbout))))));
 }
+
+/// Every card on the Playlists tab carries its playlist's name under it (the grid's one-line mode);
+/// a collection's and a playlist's own items keep their usual captions.
+#[test]
+fn every_card_on_the_playlists_tab_is_named_under_it() {
+    let (store, screen) = opened(tab(), vec![playlist_card("77", "Rainy day"), playlist_card("78", "Heists")]);
+    assert!(Mode::Tab.grid_spec().value_line && !Mode::Playlist.grid_spec().value_line);
+    let cx = cx(store.view(), None);
+    let members = StackPage::<CollectionHost>::cards(&screen.page, &cx, Sec::Items).expect("the tab has cards");
+    let names: Vec<Option<String>> = (0..2).map(|i| CardSource::<CollectionHost>::label(&members, i).value.map(|v| v.text)).collect();
+    assert_eq!(names, vec![Some("Rainy day".to_owned()), Some("Heists".to_owned())]);
+
+    let (store, screen) = opened(rainy_day(), vec![film("a")]);
+    let cx = super::tests::cx(store.view(), None);
+    let members = StackPage::<CollectionHost>::cards(&screen.page, &cx, Sec::Items).unwrap();
+    assert!(CardSource::<CollectionHost>::label(&members, 0).value.is_none());
+}
