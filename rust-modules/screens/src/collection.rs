@@ -903,6 +903,14 @@ impl<H: ContentLike + CollectionLike> StackPage<H> for Page {
         }
     }
 
+    /// A playlist's Play and Shuffle act on the playlist: they name it, its ratingKey the subject a
+    /// press by id must give (`tools/a11y.py`'s `SUBJECT_BEARING`). The summary stop only reads.
+    fn plain_a11y<'a>(&'a self, _cx: &Cx<'_, H>, k: Sec, n: usize, a11y: plx_ui::a11y::A11y<'a>) -> plx_ui::a11y::A11y<'a> {
+        let acts = k == Sec::Head && self.mode == Mode::Playlist
+            && matches!(self.playlist_stops().get(n), Some(&PLAY_ELEM | &SHUFFLE_ELEM));
+        if acts { a11y.with_subject(self.id.rk.as_str()) } else { a11y }
+    }
+
     /// A playlist's head: Left and Right walk Play and Shuffle and stop at their ends; Up from
     /// either reaches the summary, Down from the summary returns to Play.
     fn plain_step(&self, k: Sec, at: usize, dir: Dir) -> Option<usize> {

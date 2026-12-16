@@ -155,6 +155,9 @@ def valid_subject(text):
 #   menu.off             /library/metadata/{rk}/subtitles`), each naming the item playing
 #   menu.forced          (`TrackRow::writes_title`, an exhaustive match: a new row cannot compile without the decision)
 #   menu.hit.*
+#   collection.head.play     screens/src/collection.rs `plain_a11y` (Plyńuvio): a playlist's Play and Shuffle start
+#   collection.head.shuffle  the playlist, named by the playlist's ratingKey. Its summary stop (`head.summary`) only
+#                            reads; a playlist's items are cards (`*.card.*`), whose OK plays the playlist from them
 #
 # fnmatch globs, which are spelled exactly like the `case` patterns of `a11y_subject_bearing` in
 # tools/tv-session.sh (tests/test_a11y_tool.py reads both and holds them equal). Not subject-bearing, so never
@@ -180,7 +183,8 @@ SUBJECT_BEARING = ("*.card.*", "detail.episodes.*", "detail.season.*", "filmogra
                    "player.control.from_beginning", "player.control.skip", "player.control.[0-9]*",
                    "player.section.*", "player.failure.try_again", "player.failure.play_automatically",
                    "more.fold.previous", "more.fold.next", "more.fold.from_beginning", "more.rung.*",
-                   "menu.audio.*", "menu.sub.*", "menu.off", "menu.forced", "menu.hit.*")
+                   "menu.audio.*", "menu.sub.*", "menu.off", "menu.forced", "menu.hit.*",
+                   "collection.head.play", "collection.head.shuffle")
 
 
 def subject_bearing(id_):

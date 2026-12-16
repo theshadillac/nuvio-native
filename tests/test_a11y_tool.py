@@ -472,7 +472,7 @@ class SubjectBearing(unittest.TestCase):
                    "player.section.0", "player.section.1", "player.failure.try_again",
                    "player.failure.play_automatically", "more.fold.previous", "more.fold.next",
                    "more.fold.from_beginning", "more.rung.auto", "more.rung.p720", "menu.audio.0", "menu.sub.1", "menu.off",
-                   "menu.forced", "menu.hit.2"]
+                   "menu.forced", "menu.hit.2", "collection.head.play", "collection.head.shuffle"]
     # `detail.hero.go_to_show|alt|version|more` only navigate or open a menu or a panel: no title is acted on; the
     # player's panel openers, seeks, pause and the Up Next / Skip cancels start none (tests/player_shots.sh presses
     # `player.control.subtitles|audio|more` and `player.tab.*` bare)
@@ -488,7 +488,8 @@ class SubjectBearing(unittest.TestCase):
                  "player.repair.cancel", "more.quality", "more.speed", "more.stats",
                  "more.rate.1500", "more.fold.go_to_detail", "more.fold.play_pause", "menu.boost", "menu.loudness",
                  "menu.timing", "menu.style", "menu.search", "menu.field.size", "menu.retry", "menu.lang.0",
-                 "home.hero.action"]  # the failure read-out's retry: no title, so pressed bare
+                 "home.hero.action",  # the failure read-out's retry: no title, so pressed bare
+                 "collection.head.summary", "collection.head.0"]  # a playlist's or a collection's summary: it only reads
 
     def test_the_subject_bearing_shapes_are_matched_and_nothing_else(self):
         for id_ in self.SUBJECT_IDS:
@@ -544,6 +545,8 @@ class SubjectBearing(unittest.TestCase):
             "screens/src/player/overlay.rs": (2, "more.fold.previous|next|from_beginning (the More menu's folded rows), "
                                                  "more.rung.<name> (the quality rungs re-resolve the title); "
                                                  "menu.audio|sub|off|forced|hit (the Tracks menu's writes)"),
+            "screens/src/collection.rs": (1, "collection.head.play|shuffle: a playlist's Play and Shuffle (Plyńuvio; "
+                                             "OK plays the playlist, the subject its ratingKey)"),
         }
         not_a_production_site = {
             "ui/src/a11y.rs": (1, "the builder itself and its tests"),
@@ -563,9 +566,9 @@ class SubjectBearing(unittest.TestCase):
                      "player.control.from_beginning", "player.control.skip", "player.control.[0-9]*",
                      "player.section.*", "player.failure.try_again", "player.failure.play_automatically",
                      "more.fold.previous", "more.fold.next", "more.fold.from_beginning", "more.rung.*", "menu.audio.*", "menu.sub.*", "menu.off",
-                     "menu.forced", "menu.hit.*"):
+                     "menu.forced", "menu.hit.*", "collection.head.play", "collection.head.shuffle"):
             self.assertIn(glob, a11y.SUBJECT_BEARING)
-        self.assertEqual(len(a11y.SUBJECT_BEARING), 35)
+        self.assertEqual(len(a11y.SUBJECT_BEARING), 37)
         self.assertNotIn("menu.*", a11y.SUBJECT_BEARING)
         self.assertNotIn("home.hero.*", a11y.SUBJECT_BEARING)
         self.assertNotIn("detail.hero.*", a11y.SUBJECT_BEARING)
@@ -608,6 +611,8 @@ class SubjectBearing(unittest.TestCase):
     # and an entry) or say why they are not pressable by id.
     TITLE_ACTING_FILES = {
         "screens/src/catalog.rs": ("catalog.primary",),
+        # Plyńuvio: OK on a playlist's item plays the playlist from it (a card), Play and Shuffle play it.
+        "screens/src/collection.rs": ("*.card.*", "collection.head.play", "collection.head.shuffle"),
         "screens/src/detail/extras.rs": ("*.card.*",),   # an extra is a card: its subject is the clip's key
         "screens/src/detail/hero.rs": ("detail.hero.watchlist",),
         "screens/src/detail/mod.rs": ("detail.hero.play", "detail.hero.restart", "detail.hero.trailer",

@@ -138,6 +138,10 @@ fn a_playlists_head_names_play_and_shuffle() {
     let all = plx_ui::a11y::listing::<CollectionHost, _>(&h.screen, &h.cx());
     let paths: Vec<String> = all.iter().map(|a| a.path.to_string()).collect();
     assert!(paths.iter().any(|p| p == "head.play") && paths.iter().any(|p| p == "head.shuffle"), "{paths:?}");
+    // they act on the playlist, so a press by id names it (`tools/a11y.py`'s SUBJECT_BEARING)
+    for a in all.iter().filter(|a| matches!(a.path.to_string().as_str(), "head.play" | "head.shuffle")) {
+        assert_eq!(a.subject.as_deref(), Some("77"), "{}", a.path);
+    }
 }
 
 /// The Playlists tab answers its own namespace.
