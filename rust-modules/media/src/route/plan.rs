@@ -1322,6 +1322,17 @@ pub(super) fn new_sess(rk: &str) -> String {
 }
 
 
+/// Plyńuvio: the playlist a play starts in. The play queue is built from it
+/// ([`plx_plex::plex::Client::create_playlist_play_queue`]) with the played item as its start,
+/// so the next item of the playlist follows with Up Next, a film as well as an episode.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlaylistQueue {
+    /// The playlist's ratingKey on the played item's server.
+    pub rk: String,
+    /// Shuffle the rest of the playlist behind the played item.
+    pub shuffle: bool,
+}
+
 /// The episode queued after the one now playing — everything the Up Next control draws AND
 /// everything [`request_play`] needs to start it, so playing it costs no PMS round trip either.
 ///
@@ -1340,6 +1351,16 @@ pub struct UpNext {
     pub thumb: String,
     pub dur_ms: i64,
     pub resume_ms: i64,
+    /// The row's `type` (`episode`, or `movie` in a playlist's queue): what the Up Next button
+    /// calls the step, Next Episode or Play Next.
+    pub kind: String,
+}
+
+impl UpNext {
+    /// Is the queued item an episode? (Only a playlist's queue offers anything else.)
+    pub fn is_episode(&self) -> bool {
+        self.kind.is_empty() || self.kind == "episode"
+    }
 }
 
 
@@ -1347,10 +1368,16 @@ pub struct UpNext {
 /// returns just the movie itself (verified live — total count 1), and "up next" is a show idea.
 /// The gate belongs HERE, on the one-item control — the retained row list is deliberately not
 /// episode-gated, because a queue list has to be able to show whatever the queue holds.
+///
+/// Plyńuvio: a playlist's queue is the viewer's own order of films and episodes, so its rows
+/// offer a film too ([`plx_plex::plex::QueueRow::playlist`]). A film's still is its landscape
+/// `art`: its `thumb` is a portrait poster.
 pub(super) fn up_next_of(r: &plx_plex::plex::QueueRow) -> Option<UpNext> {
-    if r.kind != "episode" || r.rk.is_empty() {
+    let film = r.playlist && r.kind == "movie";
+    if (r.kind != "episode" && !film) || r.rk.is_empty() {
         return None;
     }
+    let thumb = if film && !r.art.is_empty() { r.art.clone() } else { r.thumb.clone() };
     Some(UpNext {
         rk: r.rk.clone(),
         part: r.part.clone(),
@@ -1360,9 +1387,10 @@ pub(super) fn up_next_of(r: &plx_plex::plex::QueueRow) -> Option<UpNext> {
         ep_title: r.title.clone(),
         season: r.season,
         index: r.index,
-        thumb: r.thumb.clone(),
+        thumb,
         dur_ms: r.dur_ms,
         resume_ms: r.resume_ms,
+        kind: r.kind.clone(),
     })
 }
 
@@ -1501,6 +1529,9 @@ pub struct ResolveEnv {
     /// Existing server PlayQueue ID from an external controller (`playMedia` `containerKey`) to adopt
     /// via `GET /playQueues/{id}` before falling back to creating a new PlayQueue.
     pub adopted_play_queue: Option<i64>,
+    /// Plyńuvio: the playlist this play starts in; its queue is built from the playlist before the
+    /// item's own is tried.
+    pub playlist: Option<PlaylistQueue>,
     /// Hero preview. Skip the PlayQueue entirely, and refuse anything that is not a direct play.
     pub preview: bool,
     /// The viewer's Plex Pass audio-DSP preference (`player::audio_enhancements`), captured at the
@@ -2081,6 +2112,11 @@ pub(super) fn build_stream(off: &plx_base::task::OffFrame, rk: &str, part: &str,
                     .or_else(|| {
                         env.adopted_play_queue.and_then(|pq_id| {
                             super::decision::adopt_playqueue(client, pq_id, rk, &env.machine_id)
+                        })
+                    })
+                    .or_else(|| {
+                        env.playlist.as_ref().and_then(|playlist| {
+                            super::decision::playlist_playqueue(client, playlist, rk, &session)
                         })
                     })
                     .unwrap_or_else(|| {
@@ -5341,3 +5377,28 @@ mod av1_tests;
 #[cfg(test)]
 #[path = "plan_codec_agreement_tests.rs"]
 mod codec_agreement_tests;
+
+#[cfg(test)]
+mod playlist_up_next_tests {
+    use super::up_next_of;
+    use plx_plex::plex::QueueRow;
+
+    fn row(kind: &str, playlist: bool) -> QueueRow {
+        QueueRow { rk: "9".into(), kind: kind.into(), thumb: "/poster".into(), art: "/art".into(), playlist, ..Default::default() }
+    }
+
+    /// Plyńuvio: an episode is offered from any queue; a film only from a playlist's, with its
+    /// landscape art as the still; anything else (a clip) never.
+    #[test]
+    fn a_playlists_film_is_offered_up_next_with_its_art_and_a_plain_film_is_not() {
+        let episode = up_next_of(&row("episode", false)).expect("an episode");
+        assert!(episode.is_episode() && episode.thumb == "/poster");
+        assert!(up_next_of(&row("movie", false)).is_none(), "a film's own queue");
+        let film = up_next_of(&row("movie", true)).expect("a playlist's film");
+        assert!(!film.is_episode());
+        assert_eq!((film.kind.as_str(), film.thumb.as_str()), ("movie", "/art"));
+        let no_art = up_next_of(&QueueRow { art: String::new(), ..row("movie", true) }).unwrap();
+        assert_eq!(no_art.thumb, "/poster", "a film with no art keeps its poster");
+        assert!(up_next_of(&row("clip", true)).is_none());
+    }
+}

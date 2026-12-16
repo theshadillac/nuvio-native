@@ -82,6 +82,9 @@ struct PlaybackRequest {
     /// Existing server PlayQueue ID from an external controller (`playMedia` `containerKey`) to
     /// adopt instead of creating a new queue.
     adopted_play_queue: Option<i64>,
+    /// Plyńuvio: the playlist the play starts in ([`request_play_in_playlist`]). Kept on the
+    /// request, so a retry or a quality change of this playback builds the same queue.
+    playlist: Option<PlaylistQueue>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -770,7 +773,7 @@ mod uri_failure_recovery_tests {
         session.request = Some(PlaybackRequest { sid: ServerId::UNSET, rk: "42".into(),
             part: "/library/parts/7".into(), vcodec: "h264".into(), acodec: "aac".into(),
             title: "Film".into(), ctx: String::new(), preview: false, live: None, version: None,
-            show_rk: String::new(), adopted_play_queue: None });
+            show_rk: String::new(), adopted_play_queue: None, playlist: None });
         let mut policy = BackendPolicy::for_request(false);
         policy.qualify(BackendKind::Uri, OfferId::URI_ORIGINAL, Qualification::Qualified);
         assert!(policy.admitted(BackendKind::Uri, OfferId::URI_ORIGINAL));
@@ -1081,7 +1084,7 @@ mod backend_offer_session_tests {
             sid: session.cur_sid, rk: "42".into(), part: "/library/parts/7".into(),
             vcodec: "h264".into(), acodec: "ac3".into(), title: "Film".into(),
             ctx: String::new(), preview: false, live: None, version: None, show_rk: String::new(),
-            adopted_play_queue: None,
+            adopted_play_queue: None, playlist: None,
         });
         assert_eq!(menu_enhancement_availability(&session),
             EnhancementAvailability::Offered(EnhancementRoute::Remux),
@@ -1097,7 +1100,7 @@ mod backend_offer_session_tests {
             sid: ServerId::UNSET, rk: "42".into(), part: "/library/parts/7".into(),
             vcodec: "h264".into(), acodec: "ac3".into(), title: "Film".into(),
             ctx: String::new(), preview: false, live: None, version: None, show_rk: String::new(),
-            adopted_play_queue: None,
+            adopted_play_queue: None, playlist: None,
         });
         let mut meta = plx_data::stores::metadata::MetadataStore::default();
         let change = ViewerReconfigure::Speed(1500);
@@ -1152,7 +1155,7 @@ mod backend_offer_session_tests {
             sid: ServerId::UNSET, rk: "42".into(), part: "/library/parts/7".into(),
             vcodec: "h264".into(), acodec: "ac3".into(), title: "Film".into(),
             ctx: String::new(), preview: false, live: None, version: None, show_rk: String::new(),
-            adopted_play_queue: None,
+            adopted_play_queue: None, playlist: None,
         };
         // The session the bug needs: a playing URI attempt, a held request, a bound source selection and a playing
         // item that lists the picked streams, so that without the gate every pick below re-plans (retiring the
@@ -1200,7 +1203,7 @@ mod backend_offer_session_tests {
             sid: ServerId::UNSET, rk: "42".into(), part: "/library/parts/7".into(),
             vcodec: "h264".into(), acodec: "ac3".into(), title: "Film".into(),
             ctx: String::new(), preview: false, live: None, version: None, show_rk: String::new(),
-            adopted_play_queue: None,
+            adopted_play_queue: None, playlist: None,
         };
         let stream = |id: i64| plx_data::metadata::Stream { id, ..Default::default() };
         let mut meta = plx_data::stores::metadata::MetadataStore::default();
@@ -1336,7 +1339,7 @@ mod backend_offer_session_tests {
         session.request = Some(PlaybackRequest { sid: ServerId::UNSET, rk: "42".into(),
             part: "/library/parts/7".into(), vcodec: "h264".into(), acodec: "aac".into(),
             title: "Film".into(), ctx: String::new(), preview: false, live: None, version: None,
-            show_rk: String::new(), adopted_play_queue: None });
+            show_rk: String::new(), adopted_play_queue: None, playlist: None });
         let mut policy = super::super::backend_policy::BackendPolicy::for_request(false);
         policy.qualify(BackendKind::Uri, OfferId::URI_ORIGINAL, Qualification::Qualified);
         assert!(policy.admitted(BackendKind::Uri, OfferId::URI_ORIGINAL));
@@ -7973,7 +7976,7 @@ pub fn seed_request_for_test(ps: &mut PlaybackSession, rk: &str) {
         live: None,
         version: None,
         show_rk: String::new(),
-        adopted_play_queue: None,
+        adopted_play_queue: None, playlist: None,
     });
 }
 /// The `Client` for the currently-playing item's server, `None` before the first play (or after a
@@ -11490,6 +11493,22 @@ pub(super) fn adopt_playqueue(
     Some(queue_info_from_result(mid, q))
 }
 
+/// Plyńuvio: the queue built from the playlist a play starts in, with the played item first.
+/// `None` when the server refused it or did not start it on that item: the caller then builds the
+/// item's own queue. The machine id cache is left alone (`""`): this POST names no server uri.
+pub(super) fn playlist_playqueue(
+    c: &plx_plex::plex::Client,
+    playlist: &PlaylistQueue,
+    rk: &str,
+    session: &str,
+) -> Option<QueueInfo> {
+    let q = c.create_playlist_play_queue(&playlist.rk, rk, playlist.shuffle, session);
+    if q.is_none() {
+        crate::player::log("playqueue: playlist POST failed or did not start on the item");
+    }
+    q.map(|q| queue_info_from_result(String::new(), q))
+}
+
 pub(super) fn resolve_playqueue(
     c: &plx_plex::plex::Client,
     rk: &str,
@@ -11579,7 +11598,7 @@ impl ResolveEnv {
             omit_queue_continuous: false,
             queue_show_rk: String::new(),
             queue_continuation: None,
-            adopted_play_queue: None,
+            adopted_play_queue: None, playlist: None,
             preview: false,
             audio_enhancements: crate::player::audio_enhancements(),
             pass: plx_plex::plex::serverinfo::subscription_of(sid),
@@ -11961,6 +11980,26 @@ pub fn request_play(
     version: Option<plx_plex::plex::MediaId>,
     show_rk: &str,
 ) -> bool {
+    request_play_listed(ps, meta, caps, sid, rk, part, vcodec, acodec, title, ctx, version, show_rk, None)
+}
+
+/// [`request_play`], starting in `playlist` when it names one (Plyńuvio's Playlists tab).
+#[allow(clippy::too_many_arguments)]
+fn request_play_listed(
+    ps: &mut PlaybackSession,
+    meta: &mut plx_data::stores::metadata::MetadataStore,
+    caps: std::sync::Arc<plx_os::devcaps::Caps>,
+    sid: ServerId,
+    rk: &str,
+    part: &str,
+    vcodec: &str,
+    acodec: &str,
+    title: &str,
+    ctx: &str,
+    version: Option<plx_plex::plex::MediaId>,
+    show_rk: &str,
+    playlist: Option<PlaylistQueue>,
+) -> bool {
     // The one place a viewer's version is read and written (the `version_choices` memory): a play
     // that names a version remembers it, one that names none takes the remembered one. (A preview
     // and a trailer start through their own requests and never reach this.)
@@ -11984,7 +12023,7 @@ pub fn request_play(
             live: None,
             version,
             show_rk: show_rk.to_owned(),
-            adopted_play_queue: None,
+            adopted_play_queue: None, playlist,
         },
         None,
         None,
@@ -12012,7 +12051,7 @@ pub fn request_play_queue_item(
     request_play_with_queue(ps, meta, caps, PlaybackRequest {
         sid: row.sid, rk: row.rk.clone(), part: row.part.clone(), vcodec: row.vcodec.clone(),
         acodec: row.acodec.clone(), title: title.clone(), ctx: ctx.into(), preview: false, live: None, version: None,
-        show_rk: row.show_rk.clone(), adopted_play_queue: None,
+        show_rk: row.show_rk.clone(), adopted_play_queue: None, playlist: None,
     }, None, None, false, crate::player::report::AttemptOrigin::Fresh, queue, false, None)
 }
 
@@ -12048,7 +12087,7 @@ pub fn request_play_adopted_queue(
             live: None,
             version: None,
             show_rk: show_rk.to_owned(),
-            adopted_play_queue: (play_queue_id > 0).then_some(play_queue_id),
+            adopted_play_queue: (play_queue_id > 0).then_some(play_queue_id), playlist: None,
         },
         None,
         None,
@@ -12086,7 +12125,7 @@ pub fn request_preview(
             live: None,
             version: None,
             show_rk: String::new(),
-            adopted_play_queue: None,
+            adopted_play_queue: None, playlist: None,
         },
         None,
         None,
@@ -12126,7 +12165,7 @@ pub fn request_live(
             live: Some(LiveTune { dvr: dvr.to_owned(), channel: channel.to_owned() }),
             version: None,
             show_rk: String::new(),
-            adopted_play_queue: None,
+            adopted_play_queue: None, playlist: None,
         },
         None,
         None,
@@ -12151,7 +12190,7 @@ pub fn mark_live_channel_for_test(ps: &mut PlaybackSession, channel: plx_data::l
         sid: channel.sid, rk: String::new(), part: String::new(), vcodec: String::new(), acodec: String::new(),
         title: channel.name.clone(), ctx: String::new(), preview: false,
         live: Some(LiveTune { dvr: channel.dvr.clone(), channel: channel.channel.clone() }),
-        version: None, show_rk: String::new(), adopted_play_queue: None,
+        version: None, show_rk: String::new(), adopted_play_queue: None, playlist: None,
     });
     set_live_info(ps, Some(LiveInfo { channel }));
 }
@@ -12210,6 +12249,7 @@ fn request_env(
     env.omit_queue_continuous = plx_data::metadata::context_omits_queue_continuous(&request.ctx);
     env.queue_show_rk = request.show_rk.clone();
     env.adopted_play_queue = request.adopted_play_queue;
+    env.playlist = request.playlist.clone();
     env.set_preview(request.preview);
     env.live = request.live.clone();
     env.fresh_play = retry.is_none() && !request.preview;
@@ -13048,6 +13088,23 @@ pub fn request_play_movie(
         version,
         episode_show_rk(m),
     )
+}
+
+/// Plyńuvio: [`request_play_movie`] for a row of a playlist page: the play queue is built from
+/// `playlist`, with this row first, so the rest of the playlist follows with Up Next.
+pub fn request_play_in_playlist(
+    ps: &mut PlaybackSession,
+    meta: &mut plx_data::stores::metadata::MetadataStore,
+    caps: std::sync::Arc<plx_os::devcaps::Caps>,
+    m: &PmsMovie,
+    ctx: &str,
+    playlist: PlaylistQueue,
+) -> bool {
+    if m.part.is_empty() {
+        return false;
+    }
+    request_play_listed(ps, meta, caps, item_sid(m.sid), &m.rk, &m.part, &m.vcodec, &m.acodec, &m.title,
+        ctx, None, episode_show_rk(m), Some(playlist))
 }
 
 /// The show a played row belongs to, for the queue built from it: only an EPISODE has one
@@ -16410,7 +16467,7 @@ pub(crate) fn resolve_refused_preview_for_test(ps: &mut PlaybackSession) {
         live: None,
         version: None,
         show_rk: String::new(),
-        adopted_play_queue: None,
+        adopted_play_queue: None, playlist: None,
     });
     test_support::apply_plan(ps, plan, "trailer");
     crate::route::resolve_as_preview_for_test(ps);

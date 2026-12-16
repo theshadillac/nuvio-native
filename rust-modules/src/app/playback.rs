@@ -1643,8 +1643,11 @@ pub(crate) fn play_up_next(
         return queue_transport::play(ps, pa, row, hud_ms, pages, bridge);
     }
     let sid = plx_media::route::item_sid(plx_media::route::cur_sid(ps));
+    // Plyńuvio: a playlist's next item can be a film, and the row says so (`UpNext::kind`); a
+    // descriptor that names no kind is an episode's, as it always was.
+    let kind = if u.is_episode() { "episode".to_owned() } else { u.kind };
     queue_transport::play(ps, pa, plx_plex::plex::QueueRow {
-        sid, rk: u.rk, kind: "episode".into(), title: u.ep_title, show_title: u.show_title,
+        sid, rk: u.rk, kind, title: u.ep_title, show_title: u.show_title,
         season: u.season, index: u.index, part: u.part, vcodec: u.vcodec, acodec: u.acodec,
         resume_ms: u.resume_ms, dur_ms: u.dur_ms, ..Default::default()
     }, hud_ms, pages, bridge)
@@ -2994,6 +2997,8 @@ mod request_loaded_hero_with_tests {
                 part: String::new(),
                 vcodec: String::new(),
                 acodec: String::new(),
+                art: String::new(),
+                playlist: false,
             };
             let mut pages = plx_ui::dispatch::Dispatcher::<crate::app::bridge::AppHost>::new();
             let mut owner = crate::app::runtime_owners::Harness::new(|| 0);

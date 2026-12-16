@@ -61,13 +61,15 @@ struct Row {
     mount: fn() -> World,
 }
 
-const ROWS: [Row; 6] = [
+const ROWS: [Row; 7] = [
     Row { name: "library, two libraries", mount: || World::movies_library("arrival-multi", true) },
     Row { name: "library, one library", mount: || World::movies_library("arrival-one", false) },
     Row { name: "collections", mount: || World::collections("arrival-collections", false) },
     Row { name: "recommended", mount: || World::recommended("arrival-recommended") },
     Row { name: "watchlist", mount: || World::watchlist("arrival-watchlist") },
     Row { name: "collection screen", mount: || collection_screen("arrival-collection") },
+    // Plyńuvio: the Playlists tab; OK on its first card opens that playlist, which is the seat doing its job.
+    Row { name: "playlists", mount: || World::playlists("arrival-playlists", 8) },
 ];
 
 /// **OK on the arrival seat never leaves the page**: the reflex press, straight after the page

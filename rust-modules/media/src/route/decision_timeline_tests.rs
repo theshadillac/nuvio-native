@@ -458,7 +458,7 @@ fn a_session_resolved_for_a_preview_never_reports_a_timeline() {
         live: None,
         version: None,
         show_rk: String::new(),
-        adopted_play_queue: None,
+        adopted_play_queue: None, playlist: None,
     });
     apply_plan(
         &mut ps,
@@ -2385,7 +2385,7 @@ fn external_player_readout_maps_idle_preview_resolving_playing_paused_and_stoppe
         live: None,
         version: None,
         show_rk: String::new(),
-        adopted_play_queue: Some(555),
+        adopted_play_queue: Some(555), playlist: None,
     });
     ps.step_readout(crate::player::readout::ReadoutEvent::ReleaseQueue { queued: true });
     let resolving = external_player_readout(&ps);
@@ -2479,7 +2479,7 @@ fn external_player_readout_uses_recovery_flight_offset_and_guards_early_uri_posi
         live: None,
         version: None,
         show_rk: String::new(),
-        adopted_play_queue: None,
+        adopted_play_queue: None, playlist: None,
     });
 
     // Cold-resume transcode rebuild flight: requested_resume_ns is 0, play_pending() is false,

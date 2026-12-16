@@ -344,6 +344,20 @@ impl World {
         w
     }
 
+    /// Plyńuvio: the Playlists tab, opened by its strip pill, its listing landed with `n` playlists.
+    pub(super) fn playlists(name: &str, n: usize) -> World {
+        let mut w = Self::movies_library(name, false);
+        super::nav_tab(&mut w.d, &mut w.bridge.bridge(), HomeTab::Playlists, None, None);
+        w.frames(60);
+        assert!(w.on(&AppArg::Playlists), "premise: the Playlists tab is on top");
+        let own = w.own;
+        let cards = (0..n).map(|i| plx_data::pms::PmsMovie { sid: own, rk: format!("p{i}"), title: format!("Playlist {i}"),
+            kind: plx_data::pms::KIND_COLLECTION, playlist: true, child_count: 3, ..Default::default() }).collect();
+        w.bridge.bridge().stores.collection.install_for_test(cards, plx_data::collection::CollectionStatus::Ready);
+        w.frames(60);
+        w
+    }
+
     /// The Recommended page opened from a section nothing has published shelves for yet: its FIRST
     /// publication is still to come (`land_shelves`), so the page has no tile to seat.
     pub(super) fn recommended_pending(name: &str) -> World {

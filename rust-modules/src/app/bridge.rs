@@ -1862,6 +1862,7 @@ impl Bridge<'_> {
             d.nav.tabs.strip_fallback = Some(match route {
                 AppArg::Search => plx_ui::widgets::TAB_KEY_SEARCH,
                 AppArg::Watchlist => plx_ui::widgets::TAB_KEY_WATCHLIST,
+                AppArg::Playlists => plx_ui::widgets::TAB_KEY_PLAYLISTS,
                 AppArg::LiveTv if live_tv => plx_ui::widgets::TAB_KEY_LIVETV,
                 _ => plx_screens::home::STRIP_HOME_ELEM,
             });
@@ -5669,6 +5670,7 @@ fn pill_of_arg(arg: &AppArg, directory: plx_data::stores::browse::DirectoryView<
         AppArg::Home => pill_of(directory, live_tv, Pill::Home),
         AppArg::Search => pill_of(directory, live_tv, Pill::Search),
         AppArg::Watchlist => pill_of(directory, live_tv, Pill::Watchlist),
+        AppArg::Playlists => pill_of(directory, live_tv, Pill::Playlists),
         AppArg::LiveTv => pill_of(directory, live_tv, Pill::LiveTv),
         // The grid and the two pages its header pushes (Collections, Recommended) are all the
         // library's: they select its type's pill, the pill they were opened from.
@@ -5723,6 +5725,7 @@ pub(crate) fn nav_tab(
                     Pill::Home => HomeTab::Home,
                     Pill::Search => HomeTab::Search,
                     Pill::Watchlist => HomeTab::Watchlist,
+                    Pill::Playlists => HomeTab::Playlists,
                     Pill::LiveTv => HomeTab::LiveTv,
                     Pill::Section(plx_data::browse::SecKind::Movie) => HomeTab::Movies,
                     Pill::Section(plx_data::browse::SecKind::Show) => HomeTab::Shows,
@@ -5768,6 +5771,7 @@ pub(crate) fn nav_tab(
         HomeTab::Search => AppArg::Search,
         HomeTab::Watchlist => AppArg::Watchlist,
         HomeTab::LiveTv => AppArg::LiveTv,
+        HomeTab::Playlists => AppArg::Playlists,
     };
     nav_peer(d, arg, ret);
 }
@@ -6591,6 +6595,10 @@ mod page_regions_tests;
 #[cfg(test)]
 #[path = "arrival_seat_tests.rs"]
 mod arrival_seat_tests;
+
+#[cfg(test)]
+#[path = "playlists_tab_tests.rs"]
+mod playlists_tab_tests;
 
 #[cfg(test)]
 #[path = "collection_crumb_route_tests.rs"]

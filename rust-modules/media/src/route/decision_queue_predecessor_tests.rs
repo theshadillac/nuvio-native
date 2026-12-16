@@ -54,6 +54,24 @@ fn queue_answer(from: usize, selected: &str) -> Vec<u8> {
 }
 
 /// How the loopback server treats the SHOW-based request.
+/// Plyńuvio: a playlist's queue answer (`playQueuePlaylistID` 77): films 201 and 202, then
+/// episode 103, selected on `selected`.
+fn playlist_answer(selected: &str) -> Vec<u8> {
+    let film = |rk: &str, item_id: i64| format!(
+        r#"{{"ratingKey":"{rk}","playQueueItemID":{item_id},"type":"movie","title":"Film {rk}",
+        "thumb":"/poster/{rk}","art":"/art/{rk}","duration":6000000,"Media":[{{"videoCodec":"h264",
+        "audioCodec":"aac","Part":[{{"key":"/library/parts/{rk}/file.mkv"}}]}}]}}"#);
+    let rows = [film("201", 9001), film("202", 9002), episode_row("103", 9003, 3)];
+    let ids = [("201", 9001), ("202", 9002), ("103", 9003)];
+    let (at, id) = ids.iter().enumerate().find(|(_, (rk, _))| *rk == selected).map_or((0, 9001), |(n, (_, id))| (n, *id));
+    format!(
+        r#"{{"MediaContainer":{{"size":3,"playQueueID":66,"playQueueVersion":1,"playQueuePlaylistID":77,
+        "playQueueSelectedItemID":{id},"playQueueSelectedItemOffset":{at},"playQueueTotalCount":3,"Metadata":[{}]}}}}"#,
+        rows.join(","),
+    )
+    .into_bytes()
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum ShowQueue {
     /// Honours `key`: the whole season, the keyed episode selected.
@@ -72,6 +90,13 @@ fn answer(line: &str, show_queue: ShowQueue) -> Vec<u8> {
     }
     if !line.starts_with("POST /playQueues") {
         return EMPTY_MC.to_vec();
+    }
+    // Plyńuvio: playlist 77 holds films 201 and 202 then episode 103, and honours its `key`;
+    // playlist 78 always opens on its first film, whatever was asked.
+    if let Some(playlist) = query_param(line, "playlistID") {
+        let key = query_param(line, "key").map(|k| k.replace("%2F", "/")).unwrap_or_default();
+        let wanted = key.rsplit('/').next().unwrap_or_default().to_owned();
+        return playlist_answer(if playlist == "77" { &wanted } else { "201" });
     }
     let uri = query_param(line, "uri").map(|u| u.replace("%2F", "/").replace("%3A", ":")).unwrap_or_default();
     let ask = uri.rsplit('/').next().unwrap_or_default().to_owned();
@@ -368,4 +393,35 @@ fn an_adopted_play_queue_reuses_the_queue_without_posting_and_falls_back_on_mism
     );
     assert_eq!(fx.pms.queue_posts().len(), 1, "mismatched adopt falls back to POST /playQueues");
     assert_eq!(fallback.pq_id, "88");
+}
+
+/// Plyńuvio: a play that starts in a playlist builds its queue from the playlist with the played
+/// film first, and that queue's Up Next is the playlist's next FILM (its landscape art as the
+/// still). A playlist whose queue does not start on the film falls back to the film's own queue.
+#[test]
+#[cfg(feature = "devtriggers")]
+fn a_play_in_a_playlist_queues_the_playlist_and_offers_its_next_film() {
+    let fx = Fx::new(ShowQueue::Honoured);
+    assert!(plx_net::net::global_init());
+    let sid = plx_plex::plex::register_for_test("playlist-queue", "127.0.0.1", fx.pms.port, "token", "playlist-client");
+    let mut env = ResolveEnv::snapshot(&fx.ps, plx_data::stores::metadata::MetadataStore::default().view(), sid, "201");
+    env.cached_item = Some(fourk_item(sid, vec![eac3_track()]));
+    env.playlist = Some(PlaylistQueue { rk: "77".into(), shuffle: true });
+
+    let listed = build_stream(&plx_base::task::OffFrame::for_test(), "201", "/library/parts/201/file.mkv", "hevc", "eac3", &env);
+    let posts = fx.pms.queue_posts();
+    assert_eq!(posts.len(), 1, "{posts:?}");
+    assert!(posts[0].contains("playlistID=77") && posts[0].contains("shuffle=1"), "{}", posts[0]);
+    assert_eq!((listed.pq_id.as_str(), listed.pq_item_id.as_str()), ("66", "9001"));
+    assert_eq!(shape(&listed, "201").0, ["201", "202", "103"]);
+    let next = listed.up_next.as_ref().expect("the playlist's next film is offered");
+    assert_eq!((next.rk.as_str(), next.kind.as_str(), next.thumb.as_str()), ("202", "movie", "/art/202"));
+    assert!(!next.is_episode());
+
+    env.playlist = Some(PlaylistQueue { rk: "78".into(), shuffle: false });
+    let fallback = build_stream(&plx_base::task::OffFrame::for_test(), "202", "/library/parts/202/file.mkv", "hevc", "eac3", &env);
+    let posts = fx.pms.queue_posts();
+    assert_eq!(posts.len(), 3, "the playlist's POST, then the film's own: {posts:?}");
+    assert!(posts[2].contains("uri=") && !posts[2].contains("playlistID"), "{}", posts[2]);
+    assert_eq!(fallback.pq_id, "88", "the film's own queue landed instead");
 }

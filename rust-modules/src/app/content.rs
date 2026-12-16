@@ -292,6 +292,20 @@ pub(super) fn request_play_intent(
             }
             ok
         }
+        // Plyńuvio: an item of a playlist's page, in the playlist's PlayQueue.
+        plx_screens::registry::PlayIntent::Playlist { item, playlist, shuffle } => {
+            let queue = plx_media::route::PlaylistQueue { rk: playlist.clone(), shuffle: *shuffle };
+            let ok = plx_media::route::request_play_in_playlist(session, meta, super::playback::start_caps(), item,
+                &super::playback::movie_ctx(item), queue);
+            if ok {
+                super::playback::retire_overwritten_request_ephemeral(
+                    prior_req,
+                    plx_media::route::item_sid(item.sid),
+                    prior_cur,
+                );
+            }
+            ok
+        }
         plx_screens::registry::PlayIntent::Live { sid, dvr, channel, title } => {
             let ok = plx_media::route::request_live(session, meta, super::playback::start_caps(), *sid, dvr, channel, title);
             if ok {
@@ -926,8 +940,12 @@ fn home_command(app: &mut ScreenCommandApp<'_, '_>, source: MachineId, request: 
     let MachineId::Instance(instance) = source else { return AppCommandOutcome::Refused };
     let Some(entry) = app.pages.nav.entry_of_instance(instance) else { return AppCommandOutcome::RetiredSender };
     let from_live = app.route() == AppArg::LiveTv;
+    // Plyńuvio: the Playlists tab is a strip page that routes its strip through Home's requests,
+    // as Live TV does.
+    let from_playlists = app.route() == AppArg::Playlists;
+    let from_strip_page = from_live || from_playlists;
     if !holds_input(app.pages, entry) || (app.route() != AppArg::Home
-        && !(from_live && matches!(request, HomeReq::Tab(_) | HomeReq::Account))) {
+        && !(from_strip_page && matches!(request, HomeReq::Tab(_) | HomeReq::Account))) {
         return AppCommandOutcome::Refused;
     }
     match request {
@@ -941,9 +959,10 @@ fn home_command(app: &mut ScreenCommandApp<'_, '_>, source: MachineId, request: 
             match tab {
                 HomeTab::Home => {
                     bridge::nav_cancel(app.pages);
-                    bridge::nav_home_pill(app.pages, app.bridge, from_live.then_some(ret));
+                    bridge::nav_home_pill(app.pages, app.bridge, from_strip_page.then_some(ret));
                 }
                 HomeTab::LiveTv if from_live => {}
+                HomeTab::Playlists if from_playlists => {}
                 other => bridge::nav_tab(app.pages, app.bridge, other, None, Some(ret)),
             }
         }
@@ -1147,7 +1166,7 @@ mod search_action_tests {
             tag: 7 });
         let req = |sid, rk: &str, tag| SearchReq::Collection { sid, rk: rk.into(), tag };
         assert!(search_target(&hit, &req(a, "50007", 7)) == Some(AppArg::Content(ContentArg::Collection(
-            plx_plex::plex::collections::CollectionRef { sid: a, rk: "50007".into(), sec: 1, tag: 7, name: "Shorts".into() }))));
+            plx_plex::plex::collections::CollectionRef { sid: a, rk: "50007".into(), sec: 1, tag: 7, name: "Shorts".into(), listing: Default::default() }))));
         assert!(search_target(&hit, &req(b, "50007", 7)).is_none(), "another server's key");
         assert!(search_target(&hit, &req(a, "50008", 7)).is_none(), "a stale selection");
         assert!(search_target(&hit, &SearchReq::Detail { sid: a, rk: "50007".into() }).is_none(),

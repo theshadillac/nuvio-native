@@ -9,7 +9,7 @@
 
 use plx_machine::job::{Job, Port};
 use plx_machine::machine::{Addr, MachineId, RequestId};
-use plx_plex::plex::collections::{resolve_tag, CollectionOutcome, CollectionRef};
+use plx_plex::plex::collections::{resolve_tag, CollectionOutcome, CollectionRef, Listing};
 use plx_plex::plex::{ClientKey, ClientKeys, ServerId};
 use crate::pms::{parse_item, PmsMovie};
 use crate::stores::page_cache::{Keep, PageCache, PAGE};
@@ -98,10 +98,13 @@ impl Collection {
     /// A collection opened (or reopened) with nothing landed yet, under the store's request epoch
     /// `generation`: its title is the link's name until the header replaces it.
     fn loading(id: CollectionRef, want: usize, client_key: Option<ClientKey>, generation: u32) -> Self {
+        // Plyńuvio: the Playlists tab is a listing with no row of its own to read a header from;
+        // its title is the tab's name, so its header is ready from the start.
+        let header_ready = id.listing == Listing::Playlists;
         Self { title: id.name.clone(), id, summary: String::new(), thumb: String::new(),
             child_count: 0, subtype: None, order: None, pages: PageCache::default(), read: 0, total: 0,
             status: CollectionStatus::Loading, more: true, wanted: 0..want, focus: None, restore: None,
-            budget: FRONTIER_ASK, header_ready: false, client_key, generation }
+            budget: FRONTIER_ASK, header_ready, client_key, generation }
     }
 
     /// Whether the header (title, art, summary) has landed — before it, an empty `thumb` is not
@@ -276,8 +279,11 @@ impl CollectionState {
                     return current.wanted.end != old || retry;
                 }
                 self.supersede(adapter);
-                let client_key = keys.key(target.id.sid);
-                self.current = Some(Collection::loading(target.id, target.want.max(PAGE_SIZE), client_key, self.generation));
+                let mut id = target.id;
+                // Plyńuvio: the Playlists tab reads the account's own server, whichever slot holds it.
+                if id.listing == Listing::Playlists { id.sid = keys.own_server().unwrap_or(ServerId::UNSET); }
+                let client_key = keys.key(id.sid);
+                self.current = Some(Collection::loading(id, target.want.max(PAGE_SIZE), client_key, self.generation));
                 true
             }
             CollectionCmd::Window { wanted, focus, restore } => {
@@ -336,9 +342,13 @@ impl CollectionState {
 
     fn refresh_if_client_changed(&mut self, adapter: &CollectionAdapter, keys: &ClientKeys) -> bool {
         let Some(c) = self.current.as_ref() else { return false };
-        let now = keys.key(c.id.sid);
-        if now == c.client_key { return false; }
-        let (id, want) = (c.id.clone(), c.wanted.end);
+        // Plyńuvio: the Playlists tab follows the account's own server — one that comes online
+        // after the tab opened, or a different slot holding it — and reads the listing again.
+        let sid = if c.id.listing == Listing::Playlists { keys.own_server().unwrap_or(ServerId::UNSET) } else { c.id.sid };
+        let now = keys.key(sid);
+        if sid == c.id.sid && now == c.client_key { return false; }
+        let (mut id, want) = (c.id.clone(), c.wanted.end);
+        id.sid = sid;
         let (window, focus, restore) = (c.wanted.clone(), c.focus, c.restore);
         self.supersede(adapter);
         let mut fresh = Collection::loading(id, want, now, self.generation);
@@ -368,20 +378,22 @@ impl CollectionState {
     fn work(&self) -> Option<Work> {
         let c = self.current.as_ref()?;
         if c.status == CollectionStatus::Unavailable || c.status == CollectionStatus::Empty { return None; }
-        if c.id.rk.is_empty() {
+        let listing = c.id.listing;
+        // The Playlists tab names no ratingKey: its listing is the server's.
+        if c.id.rk.is_empty() && listing != Listing::Playlists {
             return (c.id.sec != 0 && c.id.tag != 0).then(|| Work::Resolve {
                 sec: c.id.sec, tag: c.id.tag, name: c.id.name.clone(),
             });
         }
-        if !c.header_ready { return Some(Work::Header { rk: c.id.rk.clone() }); }
+        if !c.header_ready { return Some(Work::Header { rk: c.id.rk.clone(), listing }); }
         // A page the screen shows or restores to, read earlier and since evicted: a re-read at its
         // own offset, which the directory's known count makes safe.
         if let Some(page) = c.wanted_pages().into_iter().find(|&p| p < c.read) {
-            return Some(Work::Children { rk: c.id.rk.clone(), start: page * PAGE_SIZE });
+            return Some(Work::Children { rk: c.id.rk.clone(), start: page * PAGE_SIZE, listing });
         }
         // Otherwise the frontier, in order, while the window needs indices it has not counted.
         if c.more && c.budget > 0 && c.need() > c.shown() {
-            return Some(Work::Children { rk: c.id.rk.clone(), start: c.read * PAGE_SIZE });
+            return Some(Work::Children { rk: c.id.rk.clone(), start: c.read * PAGE_SIZE, listing });
         }
         None
     }
@@ -394,6 +406,16 @@ impl CollectionState {
         let Some(work) = self.work() else { return };
         let Some(c) = self.current.as_ref() else { return };
         let sid = c.id.sid;
+        // Plyńuvio: the Playlists tab with no own server connected has nothing to ask until one
+        // is (`refresh_if_client_changed` reopens it then); the page says why.
+        if c.id.listing == Listing::Playlists && sid == ServerId::UNSET {
+            if c.shown() == 0 && c.status != CollectionStatus::Unavailable {
+                let c = self.current.as_mut().unwrap();
+                (c.status, c.more) = (CollectionStatus::Unavailable, false);
+                self.revision += 1;
+            }
+            return;
+        }
         let Some(key) = keys.key(sid) else {
             self.retry_cd = RETRY_FRAMES;
             if c.shown() == 0 {
@@ -518,8 +540,10 @@ impl CollectionState {
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 enum Work {
     Resolve { sec: i64, tag: i64, name: String },
-    Header { rk: String },
-    Children { rk: String, start: usize },
+    /// Plyńuvio: `listing` says which reads (a collection's, a playlist's, the Playlists tab's);
+    /// a collection's is left out of the record, so a collection's bytes are what they always were.
+    Header { rk: String, #[serde(default, skip_serializing_if = "Listing::is_collection")] listing: Listing },
+    Children { rk: String, start: usize, #[serde(default, skip_serializing_if = "Listing::is_collection")] listing: Listing },
 }
 
 /// The one request a [`StoreJob::Collection`](crate::stores::StoreJob::Collection) carries:
@@ -615,8 +639,13 @@ struct Header {
 
 impl Header {
     fn of(row: &plx_plex::plex::Metadata) -> Self {
-        Self { title: row.title.clone(), thumb: row.thumb.clone(), summary: row.summary.clone(),
-            child_count: row.child_count.max(0) as usize, subtype: Some(row.subtype.clone()).filter(|s| !s.is_empty()),
+        // Plyńuvio: a playlist counts its items in `leafCount`, and one the owner gave no picture
+        // is drawn from the mosaic PMS composes of its members.
+        let playlist = row.kind == "playlist";
+        let thumb = if playlist && row.thumb.is_empty() { &row.composite } else { &row.thumb };
+        let count = if playlist { row.leaf_count } else { row.child_count };
+        Self { title: row.title.clone(), thumb: thumb.clone(), summary: row.summary.clone(),
+            child_count: count.max(0) as usize, subtype: Some(row.subtype.clone()).filter(|s| !s.is_empty()),
             order: CollectionOrder::of(row.collection_sort) }
     }
 }
@@ -648,6 +677,16 @@ pub fn member(row: &plx_plex::plex::Metadata, sid: ServerId) -> PmsMovie {
     item
 }
 
+/// Whether a row of a listing's page is a cell of it: a library item in a collection or a
+/// playlist; on the Playlists tab, a VIDEO playlist (the request asks for only those, and a server
+/// that ignores the filter is not believed).
+fn kept(listing: Listing, row: &plx_plex::plex::Metadata) -> bool {
+    match listing {
+        Listing::Playlists => row.kind == "playlist" && matches!(row.playlist_type.as_str(), "video" | ""),
+        Listing::Collection | Listing::Playlist => crate::pms::listable(&row.kind),
+    }
+}
+
 /// A read's page, or the landing its failure is: the one mapping of the server's non-page answers.
 fn answered(outcome: CollectionOutcome) -> Result<plx_plex::plex::MediaContainer, Landing> {
     match outcome {
@@ -674,14 +713,27 @@ fn run_job(client: &'static plx_plex::plex::Client, sid: ServerId, work: Work) -
                     start += got;
                 }
             }
-            Work::Header { rk } => answered(client.collection(&rk))?.metadata.first()
-                .map_or(Landing::Missing, |row| Landing::Header { rk: None, head: Header::of(row) }),
-            Work::Children { rk, start } => {
-                let page = answered(client.collection_children(&rk, start as i64, PAGE_SIZE as i64))?;
+            Work::Header { rk, listing } => {
+                let read = match listing {
+                    Listing::Collection => client.collection(&rk),
+                    Listing::Playlist => client.playlist(&rk),
+                    // The tab's header is its own (`Collection::loading`); nothing is read for it.
+                    Listing::Playlists => return Ok(Landing::Missing),
+                };
+                answered(read)?.metadata.first()
+                    .map_or(Landing::Missing, |row| Landing::Header { rk: None, head: Header::of(row) })
+            }
+            Work::Children { rk, start, listing } => {
+                let (at, size) = (start as i64, PAGE_SIZE as i64);
+                let page = answered(match listing {
+                    Listing::Collection => client.collection_children(&rk, at, size),
+                    Listing::Playlist => client.playlist_items(&rk, at, size),
+                    Listing::Playlists => client.playlists(at, size),
+                })?;
                 let total = page.total_size.max(page.size).max(0) as usize;
                 let got = page.metadata.len();
                 let pages = page.metadata.chunks(PAGE_SIZE).map(|rows| rows.iter()
-                    .filter(|row| crate::pms::listable(&row.kind)).map(|row| member(row, sid)).collect())
+                    .filter(|row| kept(listing, row)).map(|row| member(row, sid)).collect())
                     .collect();
                 Landing::Page { start, got, pages, total }
             }
@@ -765,7 +817,7 @@ mod tests {
 
     fn set_target(rk: &str, tag: i64, name: &str) -> CollectionTarget {
         CollectionTarget { id: CollectionRef { sid: ServerId::UNSET, rk: rk.into(), sec: 1, tag,
-            name: name.into() }, want: PAGE_SIZE }
+            name: name.into(), listing: Default::default() }, want: PAGE_SIZE }
     }
 
     fn row(kind: &str, thumb: &str, parent: &str, grandparent: &str) -> plx_plex::plex::Metadata {
@@ -788,6 +840,34 @@ mod tests {
         assert_eq!(head(r#"{"title":"Saga","collectionSort":"2"}"#), Some(CollectionOrder::Custom));
         assert_eq!(head(r#"{"title":"Saga"}"#), None);
         assert_eq!(head(r#"{"title":"Saga","collectionSort":"9"}"#), None);
+    }
+
+    /// Plyńuvio: a playlist row is a collection-shaped card that knows it is a playlist, counts
+    /// its items in `leafCount`, and wears its own picture or else the mosaic PMS composes; the
+    /// playlist's header reads the same way. The Playlists tab keeps only VIDEO playlists, and a
+    /// playlist's page keeps the library items a collection's would.
+    #[test]
+    fn a_playlist_row_is_a_card_counted_by_its_leaves_and_drawn_from_its_mosaic() {
+        let body = r#"{"ratingKey":"77","type":"playlist","title":"Rainy day","smart":"1","playlistType":"video",
+            "leafCount":"12","composite":"/playlists/77/composite/1700000000"}"#;
+        let listed: plx_plex::plex::Metadata = serde_json::from_str(body).expect("parses");
+        let card = member(&listed, ServerId::UNSET);
+        assert_eq!((card.kind, card.playlist, card.smart, card.child_count), (crate::pms::KIND_COLLECTION, true, true, 12));
+        assert_eq!(card.thumb, "/playlists/77/composite/1700000000");
+        assert!(!card.watched && !card.unwatched && card.resume_ms == 0, "a playlist has no watch state of its own");
+        let head = Header::of(&listed);
+        assert_eq!((head.title.as_str(), head.child_count, head.thumb.as_str()),
+            ("Rainy day", 12, "/playlists/77/composite/1700000000"));
+        let pictured: plx_plex::plex::Metadata = serde_json::from_str(
+            r#"{"type":"playlist","thumb":"/library/metadata/77/thumb/1","composite":"/playlists/77/composite/1"}"#).unwrap();
+        assert_eq!(member(&pictured, ServerId::UNSET).thumb, "/library/metadata/77/thumb/1", "the owner's own picture first");
+        assert!(!member(&row("collection", "/c", "", ""), ServerId::UNSET).playlist);
+
+        let audio: plx_plex::plex::Metadata = serde_json::from_str(r#"{"type":"playlist","playlistType":"audio"}"#).unwrap();
+        assert!(kept(Listing::Playlists, &listed) && !kept(Listing::Playlists, &audio));
+        assert!(!kept(Listing::Playlists, &row("movie", "", "", "")), "the tab lists playlists, not their items");
+        assert!(kept(Listing::Playlist, &row("movie", "", "", "")) && kept(Listing::Playlist, &row("episode", "", "", "")));
+        assert!(!kept(Listing::Playlist, &row("clip", "", "", "")), "a playlist's page keeps what a collection's does");
     }
 
     #[test]

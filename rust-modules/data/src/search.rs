@@ -291,6 +291,7 @@ impl CollectionHit {
                 sec: self.item.sec,
                 tag: self.tag,
                 name: self.item.title.clone(),
+                listing: plx_plex::plex::collections::Listing::Collection,
             }))
     }
 }

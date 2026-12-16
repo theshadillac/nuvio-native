@@ -484,7 +484,7 @@ player, transport and tracks auditors, and is counted once in the themes above.
   Plex Discover/catalog results and optional `sectionId` scoping remain outside that surface.
 
 - **Library sections past the 4th were unreachable from Home** — **closed 2026-09-01.**
-  The global row is `Home`, one pill per type, the Watchlist bookmark, then `Search`; Movies and TV Shows name
+  The global row is `Home`, one pill per type, the Watchlist bookmark, (Plyńuvio: the Playlists mark,) then `Search`; Movies and TV Shows name
   types rather than individual Plex sections. (Its VOCABULARY is permanent, its LENGTH is not: since
   2026-09-05 a type with no favourite library draws no pill, so the row holds three to five stops (the bookmark and Search always draw) and
   a pill's index is not its identity — store a `Pill`.) The Library Source panel selects additional owned or
@@ -1143,7 +1143,7 @@ player, transport and tracks auditors, and is counted once in the themes above.
 - **No Watchlist — not readable, not addable, not removable** — `major` / `large` — **closed 2026-10.**
   The official client has Watchlist as a first-class sidebar destination spanning owned-library and Discover-only titles, plus an add/remove action on every detail page. All of it exists: the bookmark tab and a 6-column grid page with Sort & Filter, the Detail disc, the hold-menu rows and the catalog page for a title no server holds.
   *Where:* `docs/watchlist.md` maps the modules.
-  *Verified:* The strip is Home, one pill per favourite type, the bookmark, Search (`app/chrome.rs` `strip_keys`).
+  *Verified:* The strip is Home, one pill per favourite type, the bookmark, (Plyńuvio: the Playlists mark,) Search (`app/chrome.rs` `strip_keys`).
 
 - **No user-facing server picker when the account has several servers** — `major` / `medium`
   The official client shows a server list when the account has more than one and lets you switch at any time. We select an owned-first primary and expose same-type alternatives through the Library Source panel, but there is no global manual primary-server chooser. A transport failure may automatically re-probe and re-point that same machine after a Wi-Fi/LAN transition; that recovery is not a user choice and cannot select a different grant as the primary.

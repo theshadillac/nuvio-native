@@ -103,6 +103,11 @@ pub struct AppLabels {
     pub next_episode: String,
     /// Every numeric countdown label, zero through the app-owned ten-second duration, measured before layout.
     pub next_seconds: Vec<String>,
+    /// Plyńuvio: the Up Next primary for a playlist's next FILM (`widgets_next_item`), measured
+    /// with the episode's so the pill is as wide as the wider of the two.
+    pub next_item: String,
+    /// Plyńuvio: [`Self::next_seconds`] for a film (`player_up_next_item_seconds_left`).
+    pub next_item_seconds: Vec<String>,
     /// the Up Next secondary (`widgets_next_credits`)
     pub watch_credits: String,
     /// the Skip pill over an intro
@@ -136,6 +141,8 @@ impl AppLabels {
             tab_cast_crew: msg::browse_detail_cast_in(cx).to_owned(),
             next_episode: msg::widgets_next_episode_in(cx).to_owned(),
             next_seconds: (0..=crate::up_next::COUNTDOWN_MS / 1000).map(|s| msg::player_up_next_seconds_left_in(cx, i64::from(s))).collect(),
+            next_item: msg::widgets_next_item_in(cx).to_owned(),
+            next_item_seconds: (0..=crate::up_next::COUNTDOWN_MS / 1000).map(|s| msg::player_up_next_item_seconds_left_in(cx, i64::from(s))).collect(),
             watch_credits: msg::widgets_next_credits_in(cx).to_owned(),
             skip_intro: msg::widgets_skip_intro_in(cx).to_owned(),
             watch_intro: msg::widgets_watch_intro_in(cx).to_owned(),
@@ -2456,8 +2463,9 @@ impl<'e, 'p> Env<'e, 'p> {
         // the floor: one start- or end-aligned replaced segment, every item that can be absent collapsed
         let floor = self.floor(up, replaces);
         let countdown = crate::up_next::CountdownFace::named(up.get("countdown").and_then(Val::as_str).unwrap_or("fill_sweep"));
-        let label_w = std::iter::once(&self.labels.next_episode)
-            .chain(self.labels.next_seconds.iter().filter(|_| countdown == crate::up_next::CountdownFace::Numeric))
+        let label_w = [&self.labels.next_episode, &self.labels.next_item].into_iter()
+            .chain(self.labels.next_seconds.iter().chain(&self.labels.next_item_seconds)
+                .filter(|_| countdown == crate::up_next::CountdownFace::Numeric))
             .map(|label| self.measure.width_str(label, theme::size::BODY, true)).fold(0.0, f32::max);
         let w_next = stand_in_w(label_w, floor.unwrap_or(0.0));
         let w_credits = Button::pill_w_measured(&cstring(&self.labels.watch_credits), theme::size::BODY, false, None, self.measure);

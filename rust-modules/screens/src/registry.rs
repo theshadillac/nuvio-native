@@ -529,6 +529,8 @@ pub enum HomeTab {
     Search,
     /// The server's Live TV channels (`screens::livetv`), after the library type pills.
     LiveTv,
+    /// Plyńuvio: the account's video playlists on its own server, right after the Watchlist mark.
+    Playlists,
 }
 
 /// Addressed bootstrap/diagnostic intentions. They use the same owned step and focus engine as
@@ -1750,6 +1752,14 @@ pub enum PlayIntent {
         channel: String,
         title: String,
     },
+    /// Plyńuvio: an item of a playlist's page, played in the playlist's PlayQueue so the rest of the
+    /// playlist follows it (`route::request_play_in_playlist`). `playlist` is the playlist's
+    /// ratingKey on the item's server; `shuffle` asks the server to shuffle the items after it.
+    Playlist {
+        item: plx_data::pms::PmsMovie,
+        playlist: String,
+        shuffle: bool,
+    },
 }
 
 impl std::fmt::Debug for PlayIntent {
@@ -1758,6 +1768,8 @@ impl std::fmt::Debug for PlayIntent {
             Self::Item { sid, rk, .. } => write!(f, "PlayIntent::Item({}, {rk})", sid.raw()),
             Self::Movie { item, .. } => write!(f, "PlayIntent::Movie({}, {})", item.sid.raw(), item.rk),
             Self::Live { sid, dvr, channel, .. } => write!(f, "PlayIntent::Live({}, {dvr}, {channel})", sid.raw()),
+            Self::Playlist { item, playlist, shuffle } =>
+                write!(f, "PlayIntent::Playlist({}, {}, {playlist}, shuffle={shuffle})", item.sid.raw(), item.rk),
         }
     }
 }
@@ -2130,6 +2142,8 @@ pub mod word {
     pub const ITEM_MENU: &str = "itemmenu";
     pub const PERSON: &str = "person";
     pub const COLLECTION: &str = "collection";
+    /// Plyńuvio: the Playlists tab (the collection page over the Playlists listing).
+    pub const PLAYLISTS: &str = "playlists";
     pub const SETTINGS: &str = "settings";
     pub const PRIVACY: &str = "privacy";
     pub const LEGAL: &str = "legal";
@@ -2542,6 +2556,8 @@ pub mod page_id {
     pub const LIBRARY_RECOMMENDED: ScreenId = ScreenId(29);
     /// 31, forward of the Versions panel's 30: the Live TV page.
     pub const LIVETV: ScreenId = ScreenId(31);
+    /// Plyńuvio: 35, forward of the Live TV filter's 34: the Playlists tab.
+    pub const PLAYLISTS: ScreenId = ScreenId(35);
 }
 
 /// **A screen argument: everything the container needs to mount one screen, and nothing else.**
@@ -2659,6 +2675,10 @@ pub enum AppArg {
     /// The Live TV page (`screens::livetv`): a PEER of Home on the strip. It carries nothing — the
     /// channels are the Live TV store's (`plx_data::livetv`).
     LiveTv,
+    /// Plyńuvio: the Playlists tab (`screens::collection` on the Playlists listing): a PEER of Home
+    /// on the strip. It carries nothing — the listing is the collection store's, read from the
+    /// account's own server, which the store picks (`CollectionRef::playlists`).
+    Playlists,
     /// Playback. Its panels are NOT here — they are entries on the player page's own
     /// `ModalStack` ([`Self::PlayerOverlay`]), and the container owns which one is up.
     Player,
@@ -2699,6 +2719,7 @@ impl AppArg {
             Self::Search => ("search", Content),
             Self::Watchlist => ("watchlist", Content),
             Self::LiveTv => ("livetv", Content),
+            Self::Playlists => ("playlists", Content),
             Self::Player => ("player", Player),
             Self::Content(ContentArg::Detail { .. }) => ("detail", Content),
             Self::Content(ContentArg::Person { .. } | ContentArg::Filmography { .. }) => ("person", Content),
@@ -2732,7 +2753,7 @@ impl AppArg {
     }
 }
 
-pub const ARG_SHAPE: &str = "AppArg{Login,Profiles,Onboard,Home,Library,LibraryCollections{section:u32},LibraryRecommended{section:u32},Search,Watchlist,LiveTv,Player,Content:{Detail{sid:u32,rk:str},Person{sid:u32,key:str,guid:str,name:str,thumb:str},Filmography{sid:u32,key:str},Collection{sid:u32,rk:str,sec:i64,tag:i64,name:str},Catalog{hex:str}},Settings:SettingsPage{Root,Playback,AudioSubtitles,Favourites,LibraryFavourites,Privacy,Legal,About,Document(u8),Preview(u8),ConsentStage(u8),Language,Contribute},FirstRunConsent(u8),LibraryMenu{host:u32,target:{epoch:u32,sid:u32,section:u64},kind:u32,anchor:[u32;4]},\
+pub const ARG_SHAPE: &str = "AppArg{Login,Profiles,Onboard,Home,Library,LibraryCollections{section:u32},LibraryRecommended{section:u32},Search,Watchlist,LiveTv,Playlists,Player,Content:{Detail{sid:u32,rk:str},Person{sid:u32,key:str,guid:str,name:str,thumb:str},Filmography{sid:u32,key:str},Collection{sid:u32,rk:str,sec:i64,tag:i64,name:str,listing:opt<u32>},Catalog{hex:str}},Settings:SettingsPage{Root,Playback,AudioSubtitles,Favourites,LibraryFavourites,Privacy,Legal,About,Document(u8),Preview(u8),ConsentStage(u8),Language,Contribute},FirstRunConsent(u8),LibraryMenu{host:u32,target:{epoch:u32,sid:u32,section:u64},kind:u32,anchor:[u32;4]},\
      PlayerOverlay{Tracks(tab:i32),Info,Chapters,More(page:u8)},\
      AltSources{host:u32,sid:u32,rk:str,anchor:[u32;4],opener:Option<{entry:u32,elem:u32}>,grows:bool,consume:bool},\
      VersionsPanel{host:u32,sid:u32,rk:str,anchor:[u32;4],opener:Option<{entry:u32,elem:u32}>},\
@@ -2758,7 +2779,7 @@ pub fn every_page_arg() -> Vec<AppArg> {
         }),
         AppArg::Content(ContentArg::Collection(plx_plex::plex::collections::CollectionRef::by_tag(sid, 0, 1, ""))),
         AppArg::Content(ContentArg::Catalog { hex: [0; 12] }),
-        AppArg::Search, AppArg::Watchlist, AppArg::Player, AppArg::LiveTv,
+        AppArg::Search, AppArg::Watchlist, AppArg::Player, AppArg::LiveTv, AppArg::Playlists,
     ]
 }
 
@@ -2810,6 +2831,8 @@ impl LogicalState for AppArg {
             Self::LibraryRecommended { section } => { c.u32(0).u32(13).u32(*section); }
             // 14, forward of Recommended's 13.
             Self::LiveTv => { c.u32(0).u32(14); }
+            // Plyńuvio: 15, forward of Live TV's 14.
+            Self::Playlists => { c.u32(0).u32(15); }
             Self::Content(arg) => { c.u32(1); arg.write(c); }
             Self::Settings(page) => { c.u32(2); page.write(c); }
             Self::FirstRunConsent(stage) => { c.u32(3).u8(*stage); }
@@ -2826,7 +2849,8 @@ impl plx_ui::screen::ScreenArg for AppArg {
     /// them fade the bar with the page.
     fn chrome(&self) -> Chrome {
         match self {
-            AppArg::Home | AppArg::Library | AppArg::Search | AppArg::Watchlist | AppArg::LiveTv => Chrome::TabBar,
+            AppArg::Home | AppArg::Library | AppArg::Search | AppArg::Watchlist | AppArg::LiveTv
+            | AppArg::Playlists => Chrome::TabBar,
             // The two sub-pages of a library keep the bar, as the Library they are pushed over.
             AppArg::LibraryCollections { .. } | AppArg::LibraryRecommended { .. } => Chrome::TabBar,
             AppArg::Login
@@ -2891,6 +2915,7 @@ impl plx_ui::screen::ScreenArg for AppArg {
             AppArg::LibraryCollections { .. } => page_id::LIBRARY_COLLECTIONS.0,
             AppArg::LibraryRecommended { .. } => page_id::LIBRARY_RECOMMENDED.0,
             AppArg::LiveTv => page_id::LIVETV.0,
+            AppArg::Playlists => page_id::PLAYLISTS.0,
             AppArg::Search => page_id::SEARCH.0,
             AppArg::Player => 11,
             // The ROOT payload is a boot address, not an identity: one Settings surface and one
@@ -3153,6 +3178,14 @@ where
             AppArg::Watchlist => Box::new(crate::watchlist::page::WatchlistScreen::loading(entry)),
             // The page reads the Live TV store independently of Home's catalog.
             AppArg::LiveTv => Box::new(crate::livetv::LiveTvScreen::new(entry)),
+            // Plyńuvio: the Playlists tab is the collection page over the Playlists listing, on
+            // whichever server the store finds is the account's own.
+            AppArg::Playlists => {
+                let mut page = crate::collection::CollectionScreen::new(entry, plx_plex::plex::collections::CollectionRef::playlists(
+                    plx_plex::plex::ServerId::UNSET, plx_os::i18n::msg::browse_chrome_playlists()));
+                if let PageMemory::Collection(memory) = &ret.memory { page.restore(memory); }
+                Box::new(page)
+            }
             // Phase 9: the player is an OWNED screen — the instance that holds the HUD, the scrub
             // gesture, the held-key timer, the control row's springs and the Up Next countdown,
             // and that answers `RenderStrategy::VideoPlane`. Its transport is pinned from the
@@ -3315,6 +3348,7 @@ pub fn every_surface_arg() -> Vec<AppArg> {
             | AppArg::Search
             | AppArg::Watchlist
             | AppArg::LiveTv
+            | AppArg::Playlists
             | AppArg::Player
             | AppArg::Content(_) => {
                 panic!("a page argument is not a surface: its word is `route=`")
@@ -3622,7 +3656,12 @@ pub const SCREEN_SHAPES: &[&str] = &[
 // subject (`AboutPanel{episode:opt<str>}`) moved this pin (previous pin
 // 0x428a_1620_ac5d_1b05); replay anchors need re-recording with
 // `tools/plxnative-rec rerecord` before a scenario replay is trusted.
-const SCREEN_SHAPES_PIN: u64 = 0xad1f_18c4_6b7b_1344;
+// Plyńuvio: playlists. `ARG_SHAPE` gains the Playlists tab (`AppArg::Playlists`, canon page tag 15)
+// and a collection link's listing (`Collection{…,listing:opt<u32>}`, written only for a playlist's
+// link, so a collection's bytes stand), and `CollectionScreen::SHAPE` gains the page's mode, the
+// tab's chrome handoff and a playlist's Play/Shuffle pop. Previous pin 0xad1f_18c4_6b7b_1344;
+// replay anchors need re-recording with `tools/plxnative-rec rerecord`.
+const SCREEN_SHAPES_PIN: u64 = 0x0f6f_1289_212b_1ff3;
 
 
 #[cfg(test)]
@@ -3748,7 +3787,7 @@ mod arg_tests {
     fn collection_content_arg_has_the_pinned_canonical_field_order() {
         let sid = plx_plex::plex::ServerId::from_raw(7);
         let arg = ContentArg::Collection(plx_plex::plex::collections::CollectionRef {
-            sid, rk: "50077".into(), sec: 8, tag: 77, name: "Fixture".into(),
+            sid, rk: "50077".into(), sec: 8, tag: 77, name: "Fixture".into(), listing: Default::default(),
         });
         let mut expected = Canon::new();
         expected.u32(3).u32(7).str("50077").u64(8).u64(77).str("Fixture");
@@ -3759,7 +3798,7 @@ mod arg_tests {
     fn collection_identity_never_compares_a_tag_with_a_rating_key() {
         let sid = plx_plex::plex::ServerId::from_raw(2);
         let by_rk = |rk: &str, tag| ContentArg::Collection(plx_plex::plex::collections::CollectionRef {
-            sid, rk: rk.into(), sec: 4, tag, name: "A".into(),
+            sid, rk: rk.into(), sec: 4, tag, name: "A".into(), listing: Default::default(),
         });
         // The rule itself is `CollectionRef::same_collection`'s (graded in `plex::collections`);
         // this pins that a page argument asks it rather than a copy.
@@ -3785,10 +3824,10 @@ mod arg_tests {
     #[test]
     fn collection_is_its_own_page_identity() {
         let a = AppArg::Content(ContentArg::Collection(plx_plex::plex::collections::CollectionRef {
-            sid: plx_plex::plex::ServerId::UNSET, rk: "50001".into(), sec: 1, tag: 1, name: "A".into(),
+            sid: plx_plex::plex::ServerId::UNSET, rk: "50001".into(), sec: 1, tag: 1, name: "A".into(), listing: Default::default(),
         }));
         let b = AppArg::Content(ContentArg::Collection(plx_plex::plex::collections::CollectionRef {
-            sid: plx_plex::plex::ServerId::UNSET, rk: "50001".into(), sec: 1, tag: 9, name: "Renamed".into(),
+            sid: plx_plex::plex::ServerId::UNSET, rk: "50001".into(), sec: 1, tag: 9, name: "Renamed".into(), listing: Default::default(),
         }));
         assert_eq!(a.id(), ScreenId(23));
         assert!(a.same_instance(&b));
@@ -4018,6 +4057,7 @@ mod a11y_coverage_tests {
             AppArg::Search => Covered("Search", crate::search::cards_harness::search_conforms),
             AppArg::Watchlist => Covered("Watchlist", crate::watchlist::page_tests::watchlist_conforms),
             AppArg::LiveTv => Covered("LiveTv", crate::livetv::cards_harness::livetv_conforms),
+            AppArg::Playlists => Covered("Playlists", crate::collection::cards_harness::playlists_conforms),
             AppArg::Player => Covered("Player", crate::player::step_ladder_tests::player_conforms),
             AppArg::Content(content) => match content {
                 ContentArg::Detail { .. } => Covered("Content::Detail", crate::detail::tests::detail_conforms),
@@ -4066,12 +4106,12 @@ mod a11y_coverage_tests {
         }
     }
 
-    /// How many leaf arms the combined table has: 22 flat `AppArg` arms (upstream's Live TV arm
-    /// included), 5 `ContentArg`, 26 `SettingsPage` (Fork Nuvio: + Addons, + NuvioProfiles,
+    /// How many leaf arms the combined table has: 23 flat `AppArg` arms (upstream's Live TV arm and
+    /// Plyńuvio's Playlists tab included), 5 `ContentArg`, 26 `SettingsPage` (Fork Nuvio: + Addons, + NuvioProfiles,
     /// + NuvioAvatarPicker, + HomeCatalogues)
     /// and `FirstRunConsent`. A new arm fails [`coverage`] to compile, and then this to pass until
     /// the census below holds it too.
-    const ARMS: usize = 58;
+    const ARMS: usize = 59;
 
     /// **A value of every leaf arm** the table names: the registry's own page and surface censuses, plus
     /// the arms those leave out (Filmography and every Settings page).

@@ -846,6 +846,24 @@ self-announcing here, it just looks like bad wifi forever.
 
 ---
 
+## 3c. Playlists — the Playlists tab and a playlist's page (Plyńuvio; spec- and client-derived, NOT yet observed live)
+
+Read by the collection store (`data/src/collection.rs`, `Listing::Playlists` / `Listing::Playlist`)
+through `plex/src/plex/collections.rs`, from the account's OWN server only (`ClientKeys::own_server`:
+described by plex.tv as `owned`, and not the in-process Nuvio backend). Nothing here writes.
+
+| Read | Request | What the app takes |
+|---|---|---|
+| The tab | `GET /playlists?playlistType=video`, paged (`X-Plex-Container-Start` / `-Size`) | rows `type="playlist"` (`playlistType` `video` kept, others dropped): `ratingKey`, `title`, `summary`, `smart`, `leafCount` (the item count; a playlist sends no `childCount`), `composite` (the mosaic PMS draws of its items; `thumb` only when the owner set a picture) |
+| A playlist's header | `GET /playlists/{ratingKey}` | the same row |
+| A playlist's items | `GET /playlists/{ratingKey}/items`, paged | ordinary library rows (`movie`, `episode`; anything `listable` does not take is dropped, as on a collection's page) |
+| Play from an item | `POST /playQueues?type=video&playlistID={ratingKey}&key=/library/metadata/{item}&shuffle=0\|1&repeat=0` | a PlayQueue in the playlist's order (shuffled after the item when `shuffle=1`) whose container carries `playQueuePlaylistID`; the app keeps that as `QueueRow::playlist` and offers the next FILM as Up Next |
+
+Smart playlists list and play the same way. **UNMEASURED:** whether `/playlists` honours the paging
+headers on every PMS version (a server that ignores them answers the whole listing, which the store
+already takes as every page it covers); the `composite` image's stamp behaviour; the `shuffle=1`
+queue's selected item when `key` is given.
+
 ## 4. Item detail & show → season → episode chain
 
 ### Movie detail (verified against a movie item, ratingKey 1)

@@ -121,13 +121,15 @@ pub fn metrics(measure: &dyn Measure, langs: &[super::lint::LintLang]) -> Vec<Me
         // Exhaustive destructuring makes a new compiler label require a corpus decision.
         let AppLabels { tab_info, tab_chapters,
             tab_cast,
-            tab_cast_crew, next_episode, next_seconds, watch_credits,
+            tab_cast_crew, next_episode, next_seconds, next_item, next_item_seconds, watch_credits,
             skip_intro, watch_intro, skip_recap, watch_recap, skip_credits, from_beginning, go_to_show, go_to_movie, commands } = &lang.labels;
         let mut strings: Vec<(String, String)> = [
             ("label.info", tab_info), ("label.chapters", tab_chapters), ("label.cast", tab_cast),
             // Fork Nuvio: the cast panel's heading is corpus text too.
             ("label.cast_crew", tab_cast_crew),
             ("next", next_episode),
+            // Plyńuvio: a playlist's next film says Play Next in the same pill.
+            ("next.item", next_item),
             ("credits", watch_credits), ("skip.intro", skip_intro), ("watch.intro", watch_intro), ("skip.credits", skip_credits),
             ("from_beginning", from_beginning), ("go_to_show", go_to_show), ("go_to_movie", go_to_movie),
             // Fork Nuvio: the recap copy shares the intro face, so it joins the corpus that
@@ -136,6 +138,7 @@ pub fn metrics(measure: &dyn Measure, langs: &[super::lint::LintLang]) -> Vec<Me
         ].into_iter().map(|(role, text)| (role.to_owned(), text.clone())).collect();
         strings.extend(commands.iter().map(|(role, text)| (format!("command.{role}"), text.clone())));
         strings.extend(next_seconds.iter().enumerate().map(|(n, text)| (format!("next.seconds.{n}"), text.clone())));
+        strings.extend(next_item_seconds.iter().enumerate().map(|(n, text)| (format!("next.item.seconds.{n}"), text.clone())));
         if let Some(locale) = locale_of(lang.tag) {
             for digit in 1..=9 {
                 strings.push((format!("chapter.{digit}"), msg::widgets_chapters_number_in(&locale, repdigit(digit, CHAPTER_DIGITS))));

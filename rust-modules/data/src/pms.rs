@@ -176,6 +176,11 @@ pub struct PmsMovie {
     /// A SMART collection (`smart="1"`): a saved filter, not a hand-picked set.
     #[serde(default, skip_serializing_if = "is_false")]
     pub smart: bool,
+    /// Plyńuvio: the row is a Plex PLAYLIST (`type="playlist"`), drawn as a [`KIND_COLLECTION`]
+    /// card. A collection's own page lists it; a playlist's page reads `/playlists/{rk}/items` and
+    /// plays its items in the playlist's order (`CollectionRef::playlist`).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub playlist: bool,
     /// The primary genre, or `None`. Movies and shows skip blank tags.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub genre: Option<String>,
@@ -648,8 +653,11 @@ pub fn parse_item(it: &plx_plex::plex::Metadata, sid: ServerId) -> PmsMovie {
         "season" => 2,
         "episode" => 3,
         "collection" => KIND_COLLECTION,
+        // Plyńuvio: a playlist is a card that opens a listing, the shape a collection already is.
+        "playlist" => KIND_COLLECTION,
         _ => 0,
     };
+    m.playlist = it.kind == "playlist";
     match m.kind {
         3 => {
             // episode: parent show = grandparent, season number = parentIndex
@@ -689,6 +697,10 @@ pub fn parse_item(it: &plx_plex::plex::Metadata, sid: ServerId) -> PmsMovie {
     if matches!(m.kind, 1 | KIND_COLLECTION) {
         m.child_count = it.child_count.max(0);
     }
+    // A playlist counts its items in `leafCount` and sends no `childCount`.
+    if m.playlist {
+        m.child_count = it.leaf_count.max(0);
+    }
     fill_caption_facts(&mut m, it);
     // A show's, a season's and an episode's listing row carries the same sort facts a movie's does
     // (`lastViewedAt`, `viewCount`, the scores and their providers, an episode's media); a container's
@@ -711,6 +723,11 @@ pub fn parse_item(it: &plx_plex::plex::Metadata, sid: ServerId) -> PmsMovie {
         &it.grandparent_thumb
     };
     m.thumb = clean(thumb);
+    // Plyńuvio: a playlist the owner gave no picture is drawn from the mosaic PMS composes of its
+    // members' posters.
+    if m.playlist && m.thumb.is_empty() {
+        m.thumb = clean(&it.composite);
+    }
     // …and the item's OWN thumb, unsubstituted. The line above is right for a POSTER shelf and
     // wrong for a landscape one, and both exist: an episode's own thumb is a 16:9 still, so Home's
     // portrait cards want the show poster, while a 420x236 tile wants the still — with the

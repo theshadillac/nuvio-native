@@ -145,6 +145,17 @@ impl ClientKeys {
         self.slots().find(|&sid| self.facts(sid).is_some_and(|facts| facts.machine_id == machine))
     }
 
+    /// Plyńuvio: the slot that holds the account's OWN Plex server, the one its playlists live on:
+    /// a slot with a client whose plex.tv description says `owned`, and not the in-process Nuvio
+    /// backend (which answers as a server too). The current server when it qualifies, else the
+    /// first that does; `None` while none does (signed out, a dev-token boot, a share only).
+    pub fn own_server(&self) -> Option<ServerId> {
+        let own = |sid: &ServerId| self.key(*sid).is_some() && self.facts(*sid).is_some_and(|facts|
+            facts.described.is_some_and(|described| described.owned)
+                && facts.machine_id != super::nuvio::NUVIO_MACHINE_ID);
+        Some(self.current()).filter(own).or_else(|| self.slots().find(own))
+    }
+
     /// Replace only scripted key values, retaining the separately captured complete roster.
     #[cfg(any(test, feature = "test-support"))]
     pub fn replace_keys_for_test(&mut self, keys: impl IntoIterator<Item = (ServerId, ClientKey)>) {
@@ -376,6 +387,34 @@ mod tests {
         assert_eq!(keys.sid_of_machine("machine-b"), Some(ServerId::from_raw(3)));
         assert_eq!(keys.sid_of_machine("machine-gone"), None);
         assert_eq!(keys.sid_of_machine(""), None, "the empty name is no server");
+    }
+
+    /// Plyńuvio: the Playlists tab reads the account's own server — never a share, never a server
+    /// plex.tv has not described, never the Nuvio backend, and never a slot with no client.
+    #[test]
+    fn the_own_server_is_the_described_owned_one_that_is_not_nuvio() {
+        fn described(owned: bool) -> &'static crate::plex::ServerFacts {
+            Box::leak(Box::new(crate::plex::ServerFacts { name: String::new(), handle: String::new(), owned, home: false, owner_id: 0 }))
+        }
+        let key = ClientKey { instance: 1, token: 1, grant: 1 };
+        let row = |raw: u16, machine: &str, facts: Option<&'static crate::plex::ServerFacts>, keyed: bool| {
+            (ServerId::from_raw(raw), keyed.then_some(key),
+                ClientFacts { machine_id: machine.into(), described: facts, source: None, stream_allowed: true })
+        };
+        let roster = |current: u16| ClientKeys::captured(ServerId::from_raw(current), 1, 1, [
+            row(0, super::super::nuvio::NUVIO_MACHINE_ID, Some(described(true)), true),
+            row(1, "friend", Some(described(false)), true),
+            row(2, "undescribed", None, true),
+            row(3, "mine-offline", Some(described(true)), false),
+            row(4, "mine", Some(described(true)), true),
+            row(5, "mine-too", Some(described(true)), true),
+        ]);
+        assert_eq!(roster(1).own_server(), Some(ServerId::from_raw(4)), "the first owned slot when the current one is not");
+        assert_eq!(roster(5).own_server(), Some(ServerId::from_raw(5)), "the current server when it is owned");
+        assert_eq!(roster(0).own_server(), Some(ServerId::from_raw(4)), "the Nuvio backend is never it");
+        let none = ClientKeys::captured(ServerId::from_raw(1), 1, 1, [
+            row(1, "friend", Some(described(false)), true), row(2, "undescribed", None, true)]);
+        assert_eq!(none.own_server(), None);
     }
 
     #[test]

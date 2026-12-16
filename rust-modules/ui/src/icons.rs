@@ -255,6 +255,11 @@ pub enum Icon {
     Sort,
     /// Permanent deletion, distinct from the reversible Remove actions' X.
     Trash,
+    // ---- Plyńuvio playlist marks: stroked at `Sort`'s 2.2 weight, one path each ----
+    /// Three list bars with a play mark in the last one's place — the Playlists tab on the strip.
+    Playlist,
+    /// Two crossing arrows — a playlist page's Shuffle.
+    Shuffle,
 }
 
 /// **Where a mark's INK sits inside its 24-unit viewBox**, as `(left, right)` fractions — and
@@ -286,6 +291,10 @@ pub const fn ink_x(id: Icon) -> (f32, f32) {
         // The sort bars: path x 4..20 plus the 2.2-unit stroke's 1.1 each side.
         Icon::Sort => (2.9 / 24.0, 21.1 / 24.0),
         Icon::Trash => (3.0 / 24.0, 21.0 / 24.0),
+        // Path x 3.5..20.4 (the play mark's tip) plus the stroke's 1.1 each side; the shuffle's
+        // 3..21 the same way.
+        Icon::Playlist => (2.4 / 24.0, 21.5 / 24.0),
+        Icon::Shuffle => (1.9 / 24.0, 22.1 / 24.0),
         _ => (0.0, 1.0),
     }
 }
@@ -379,6 +388,8 @@ fn src(id: Icon) -> &'static str {
         Icon::ServerSlash => include_str!("../../../assets/icons/server-slash.svg"),
         Icon::CircleSlash => include_str!("../../../assets/icons/circle-slash.svg"),
         Icon::Sort => include_str!("../../../assets/icons/sort.svg"),
+        Icon::Playlist => include_str!("../../../assets/icons/playlist.svg"),
+        Icon::Shuffle => include_str!("../../../assets/icons/shuffle.svg"),
     }
 }
 

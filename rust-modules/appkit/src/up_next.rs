@@ -388,7 +388,7 @@ pub fn draw_over(
         }
     }
 
-    if !draw_buttons(l, look, row, timer, p, focused, btn, press) { return false; }
+    if !draw_buttons(l, look, row, timer, p, focused, btn, press, u.is_episode()) { return false; }
     p.opacity() >= 0.5 && [l.credits, l.next].into_iter().all(|r| {
         let (rect, _, clip) = p.to_screen(r);
         let hit = rect.intersect(clip);
@@ -396,10 +396,22 @@ pub fn draw_over(
     })
 }
 
+/// The primary's words: Next Episode, or Plyńuvio's Play Next for a playlist's next FILM, with the
+/// whole seconds left when the face counts down in numbers (`left`). The compiler reserves the
+/// widest of all of them (`AppLabels::next_item`), so the pill never changes width.
+fn next_label(left: Option<u32>, episode: bool) -> String {
+    match (left, episode) {
+        (Some(left), true) => plx_os::i18n::msg::player_up_next_seconds_left(i64::from(left.div_ceil(1000))),
+        (Some(left), false) => plx_os::i18n::msg::player_up_next_item_seconds_left(i64::from(left.div_ceil(1000))),
+        (None, true) => plx_os::i18n::msg::widgets_next_episode().to_owned(),
+        (None, false) => plx_os::i18n::msg::widgets_next_item().to_owned(),
+    }
+}
+
 /// The fixed command pair's presentation, factored so a host census can exercise every countdown without a decoder.
 #[allow(clippy::too_many_arguments)]
 fn draw_buttons(l: &Layout, look: Look, row: &crate::player_hud::motion::HudMotion, timer: CountdownView,
-    p: Painter, focused: bool, btn: c_int, press: plx_machine::machine::PressRead<u32>) -> bool {
+    p: Painter, focused: bool, btn: c_int, press: plx_machine::machine::PressRead<u32>, episode: bool) -> bool {
     let (pop_credits, pop_next) = (row.scale(BTN_CREDITS, press), row.scale(BTN_NEXT, press));
     let e = Env::inert();
     // The focus pop is the CONTROL ROW's, not this card's: these two stand in the transport's own
@@ -418,9 +430,7 @@ fn draw_buttons(l: &Layout, look: Look, row: &crate::player_hud::motion::HudMoti
     // a package can instead trace the ring, use the shared progress rail, or replace the primary label
     // with its numeric countdown. The compiler reserves the widest numeric label before drawing,
     // so neither the button nor its neighbouring controls resize as the seconds change.
-    let label = if let Some(left) = timer.remaining_ms.filter(|_| look.countdown == CountdownFace::Numeric) {
-        plx_os::i18n::msg::player_up_next_seconds_left(i64::from(left.div_ceil(1000)))
-    } else { plx_os::i18n::msg::widgets_next_episode().to_owned() };
+    let label = next_label(timer.remaining_ms.filter(|_| look.countdown == CountdownFace::Numeric), episode);
     let Ok(label) = CString::new(label) else {
         return false;
     };
@@ -458,6 +468,19 @@ fn styled(button: Button<'_>, look: ButtonLook) -> Button<'_> {
 mod tests {
     use super::*;
 
+    /// Plyńuvio: a playlist's next film is Play Next, in both faces; an episode stays Next Episode.
+    #[test]
+    fn a_films_up_next_says_play_next_and_an_episodes_next_episode() {
+        let _serial = plx_base::testlock::serial();
+        let _en = plx_os::i18n::language_on_this_thread_for_test(plx_os::i18n::Preference::En);
+        assert_eq!(next_label(None, true), "Next Episode");
+        assert_eq!(next_label(None, false), "Play Next");
+        assert_eq!(next_label(Some(4_200), false), "Play Next · 5 s");
+        assert_eq!(next_label(Some(4_200), true), "Next Episode · 5 s");
+        assert!(!UpNext { kind: "movie".into(), ..Default::default() }.is_episode());
+        assert!(UpNext::default().is_episode(), "a descriptor that names no kind is an episode's, as before");
+    }
+
     #[test]
     fn up_next_presentation_distinguishes_every_declared_countdown() {
         let _serial = plx_base::testlock::serial();
@@ -470,7 +493,7 @@ mod tests {
             let look = Look { countdown: face, ..Look::CLASSIC };
             let mut runs = Vec::new();
             let prims = plx_ui::record_walk(|| plx_ui::draw_census::capture(|| {
-                runs = plx_ui::draw_census::capture_runs(|| { draw_buttons(&l, look, &row, up.view(now), Painter::root(), true, BTN_NEXT, Default::default()); });
+                runs = plx_ui::draw_census::capture_runs(|| { draw_buttons(&l, look, &row, up.view(now), Painter::root(), true, BTN_NEXT, Default::default(), true); });
             }));
             (prims, runs)
         };

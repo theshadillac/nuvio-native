@@ -9,6 +9,25 @@ use super::models::{MediaContainer, Metadata};
 use super::paging::{paged_path, PageReq};
 use super::ServerId;
 
+/// What a [`CollectionRef`] lists. Plyńuvio: a playlist page and the Playlists tab are collection
+/// pages too (a header over a member grid, read a page at a time), so the one collection store
+/// and page serve them; this says which reads they take.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Listing {
+    /// A library collection: `/library/metadata/{rk}` and `/library/collections/{rk}/children`.
+    #[default]
+    Collection,
+    /// One playlist: `/playlists/{rk}` and `/playlists/{rk}/items`.
+    Playlist,
+    /// The account's video playlists on its own server (`/playlists?playlistType=video`): the
+    /// Playlists tab. It names no ratingKey, and the store picks the server.
+    Playlists,
+}
+
+impl Listing {
+    pub fn is_collection(&self) -> bool { *self == Listing::Collection }
+}
+
 /// One collection as a link names it: by `rk` (its ratingKey) when the link carries one, else by
 /// `sec` + `tag` (the member-tag id space) for the collection store to resolve against the
 /// section's collection listing. `name` is the title shown until the collection's own metadata
@@ -20,24 +39,44 @@ pub struct CollectionRef {
     pub sec: i64,
     pub tag: i64,
     pub name: String,
+    /// What the link lists: a library collection unless it says otherwise.
+    pub listing: Listing,
 }
 
 impl CollectionRef {
     /// A link that knows the collection's ratingKey (a promoted shelf, a library tile).
     pub fn by_rk(sid: ServerId, rk: &str, sec: i64, name: &str) -> Self {
-        Self { sid, rk: rk.to_owned(), sec, tag: 0, name: name.to_owned() }
+        Self { sid, rk: rk.to_owned(), sec, tag: 0, name: name.to_owned(), listing: Listing::Collection }
     }
 
     /// A link that knows only the collection's tag id within a section (a member's
     /// `collection.related` hub, a tag-shaped search hit).
     pub fn by_tag(sid: ServerId, sec: i64, tag: i64, name: &str) -> Self {
-        Self { sid, rk: String::new(), sec, tag, name: name.to_owned() }
+        Self { sid, rk: String::new(), sec, tag, name: name.to_owned(), listing: Listing::Collection }
+    }
+
+    /// Plyńuvio: one playlist on `sid`, by its ratingKey (a card on the Playlists tab).
+    pub fn playlist(sid: ServerId, rk: &str, name: &str) -> Self {
+        Self { sid, rk: rk.to_owned(), sec: 0, tag: 0, name: name.to_owned(), listing: Listing::Playlist }
+    }
+
+    /// Plyńuvio: the Playlists tab. `sid` is [`ServerId::UNSET`] until the store has picked the
+    /// account's own server; the tab is one listing whichever server that is.
+    pub fn playlists(sid: ServerId, name: &str) -> Self {
+        Self { sid, rk: String::new(), sec: 0, tag: 0, name: name.to_owned(), listing: Listing::Playlists }
     }
 
     /// THE collection identity rule. Two ratingKeys compare when both sides carry one; otherwise
     /// the server, section and a non-zero tag id must all agree. A ratingKey is never compared
-    /// with a tag id, and a zero tag names nothing.
+    /// with a tag id, and a zero tag names nothing. Plyńuvio: a listing of another kind is never
+    /// the same, and the Playlists tab is the same listing on whichever server the store picked.
     pub fn same_collection(&self, other: &Self) -> bool {
+        if self.listing != other.listing {
+            return false;
+        }
+        if self.listing == Listing::Playlists {
+            return true;
+        }
         if self.sid != other.sid {
             return false;
         }
@@ -48,9 +87,10 @@ impl CollectionRef {
         }
     }
 
-    /// Names no collection at all — neither a ratingKey nor a tag to resolve.
+    /// Names no collection at all — neither a ratingKey nor a tag to resolve. The Playlists tab
+    /// names its listing by kind alone.
     pub fn is_identityless(&self) -> bool {
-        self.rk.is_empty() && self.tag == 0
+        self.listing != Listing::Playlists && self.rk.is_empty() && self.tag == 0
     }
 }
 
@@ -137,6 +177,23 @@ impl Client {
             PageReq::window(start, size),
         );
         self.collection_get(&path)
+    }
+
+    /// Plyńuvio: `GET /playlists?playlistType=video`, paged: the account's video playlists on
+    /// this server, smart ones included (the Playlists tab).
+    pub fn playlists(&self, start: i64, size: i64) -> CollectionOutcome {
+        self.collection_get(&paged_path("/playlists?playlistType=video", PageReq::window(start, size)))
+    }
+
+    /// Plyńuvio: `GET /playlists/{ratingKey}`: one playlist's own row (title, composite, item
+    /// count, duration).
+    pub fn playlist(&self, rating_key: &str) -> CollectionOutcome {
+        self.collection_get(&format!("/playlists/{rating_key}"))
+    }
+
+    /// Plyńuvio: `GET /playlists/{ratingKey}/items`, paged: a playlist's items in its order.
+    pub fn playlist_items(&self, rating_key: &str, start: i64, size: i64) -> CollectionOutcome {
+        self.collection_get(&paged_path(&format!("/playlists/{rating_key}/items"), PageReq::window(start, size)))
     }
 
     fn collection_get(&self, path: &str) -> CollectionOutcome {
@@ -274,6 +331,23 @@ mod tests {
             .media_container
     }
 
+    /// Plyńuvio: a playlist and the Playlists tab are never the collection of the same
+    /// ratingKey, two playlists compare by ratingKey on one server, and the tab is one listing on
+    /// whichever server the store picked.
+    #[test]
+    fn a_playlist_link_is_its_own_identity_and_the_tab_is_one_listing() {
+        let sid = ServerId::from_raw(4);
+        let collection = CollectionRef::by_rk(sid, "50", 0, "Set");
+        let playlist = CollectionRef::playlist(sid, "50", "Mix");
+        assert!(!collection.same_collection(&playlist) && !playlist.same_collection(&collection));
+        assert!(playlist.same_collection(&CollectionRef::playlist(sid, "50", "renamed")));
+        assert!(!playlist.same_collection(&CollectionRef::playlist(sid, "51", "Mix")));
+        assert!(!playlist.same_collection(&CollectionRef::playlist(ServerId::from_raw(5), "50", "Mix")));
+        let tab = CollectionRef::playlists(ServerId::UNSET, "Playlists");
+        assert!(tab.same_collection(&CollectionRef::playlists(sid, "Playlists")), "the store's pick is the same tab");
+        assert!(!tab.same_collection(&playlist) && !tab.is_identityless() && !playlist.is_identityless());
+    }
+
     #[test]
     fn redacted_collection_shapes_parse_with_lenient_numbers_and_tag_guids() {
         let section = page(br#"{"MediaContainer":{"size":1,"totalSize":"3","offset":0,"Metadata":[
@@ -397,7 +471,7 @@ mod tests {
     #[test]
     fn collection_identity_never_compares_a_tag_with_a_rating_key() {
         let sid = ServerId::from_raw(2);
-        let at = |rk: &str, tag| CollectionRef { sid, rk: rk.into(), sec: 4, tag, name: "A".into() };
+        let at = |rk: &str, tag| CollectionRef { sid, rk: rk.into(), sec: 4, tag, name: "A".into(), listing: Listing::Collection };
         assert!(at("50077", 77).same_collection(&at("50077", 99)),
             "two resolved identities compare their ratingKey");
         assert!(!at("50077", 77).same_collection(&at("50078", 77)),

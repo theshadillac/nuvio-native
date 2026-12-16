@@ -159,10 +159,16 @@ fn override_for<'a>(spec: &'a Value, tag: &str) -> Option<&'a Value> {
 fn added_value(spec: &Value, tag: &str, english: bool) -> Option<Value> {
     if english {
         let description = spec.get("description")?.as_str()?;
-        return Some(Value::Object(serde_json::Map::from_iter([
+        let mut entry = serde_json::Map::from_iter([
             ("description".to_string(), Value::String(description.to_string())),
             ("value".to_string(), override_for(spec, tag)?.clone()),
-        ])));
+        ]);
+        // A placeholder an added message takes is declared the way upstream declares one: on the
+        // English entry (`"args": {"items": "str"}`), which every language's text is checked against.
+        if let Some(args) = spec.get("args").filter(|args| args.is_object()) {
+            entry.insert("args".to_string(), args.clone());
+        }
+        return Some(Value::Object(entry));
     }
     override_for(spec, tag).cloned()
 }

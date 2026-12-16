@@ -301,7 +301,7 @@ impl FlightRig {
             live: None,
             version: None,
             show_rk: String::new(),
-            adopted_play_queue: None,
+            adopted_play_queue: None, playlist: None,
         });
         commit_subtitle_selection(ps, 2, 77, true);
     }

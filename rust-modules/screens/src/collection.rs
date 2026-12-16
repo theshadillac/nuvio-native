@@ -17,15 +17,15 @@
 use std::ffi::CString;
 
 use plx_data::collection::{Collection, CollectionOrder, CollectionStatus, CollectionTarget, PAGE_SIZE};
-use plx_plex::plex::collections::CollectionRef;
+use plx_plex::plex::collections::{CollectionRef, Listing};
 use plx_data::pms::PmsMovie;
 use plx_data::stores::collection::CollectionCmd;
 use plx_ui::cards::{self as ui_cards, TileLabel};
 use plx_ui::cards::{CardEvent, CardSource, GridSpec, Kind, SectionSpec, Stack, StackEvent, StackPage, Tile};
 use plx_ui::consts::*;
 use plx_ui::label::{Label, VAlign};
-use plx_machine::machine::{Canon, Cx, Edge, Effects, EntryId, GroupId, Handled, Host, InputEvent,
-    InputKind, Key, Leave, LogicalState, Machine, Measure, Tick};
+use plx_machine::machine::{Canon, Cx, Delivery, Edge, Effects, Enter, EntryId, FocusTarget, Fx, GroupId,
+    Handled, Host, InputEvent, InputKind, Key, Leave, LogicalState, Machine, Measure, Tick};
 use plx_machine::present::Provenance;
 use plx_ui::screen::{At, AxisMask, By, Dir, DrawFrame, EdgeRule, ElemKind,
     FocusSource, Focusable, GroupKind, GroupSpec, HitSource, Link,
@@ -33,16 +33,19 @@ use plx_ui::screen::{At, AxisMask, By, Dir, DrawFrame, EdgeRule, ElemKind,
 use plx_ui::route_screen::{self, CRUMB_BAND, CRUMB_RISE};
 use plx_ui::text_view::TextView;
 use plx_ui::theme;
-use plx_ui::widgets::{self, Art, PageGround, StatusKind, StatusOverlay};
-use plx_ui::{Env, Painter, Rect};
+use plx_ui::page_regions::{Arrival, BackStep, PageRegions};
+use plx_ui::widgets::{self, Art, Button, CtlPop, PageGround, StatusKind, StatusOverlay};
+use plx_ui::{Env, Painter, Rect, View as _};
 
 use super::registry::{merged_ranges, row_neighbourhood, tile_facts, AppFx, CardKeys, CardPageMemory, CollectionLike, ContentArg,
-    ContentLike, ContentPanel, ContentReq, PageMemory};
+    ContentLike, ContentPanel, ContentReq, HomeReq, HomeTab, PageMemory, PlayIntent};
 
 #[cfg(test)]
 pub(crate) mod cards_harness; // Tier 2 card conformance (cards_conformance_tests.rs)
 #[cfg(test)]
 mod window_tests; // the bounded projection, the window sent to the store, a hole's landing
+#[cfg(test)]
+mod playlist_tests; // Plyńuvio: a playlist's page and the Playlists tab
 
 const HEADER_ELEM: u32 = 0;
 const RETRY_ELEM: u32 = 1;
@@ -111,12 +114,102 @@ const GRID_TOP: f32 = 520.0;
 /// height:475`), its copy centred in it.
 const STATUS_FRAME: Rect = Rect { x: MARGIN_X, y: 460.0, w: SCR_W - 2.0 * MARGIN_X, h: 475.0 };
 
-fn summary_view<'a>(summary: &'a str, measure: &'a dyn plx_machine::machine::Measure) -> TextView<'a> {
+// ── Plyńuvio: a playlist's page and the Playlists tab are this page too (`Mode`).
+
+/// A playlist's Play and Shuffle, below the card keys.
+const PLAY_ELEM: u32 = 2;
+const SHUFFLE_ELEM: u32 = 3;
+/// A playlist's summary keeps two lines, so its Play and Shuffle stand clear of it on the art's foot.
+const PLAYLIST_SUMMARY_LINES: usize = 2;
+/// The Play and Shuffle pills' top: their foot on the art's.
+const PLAYLIST_ROW_Y: f32 = HEADER_TOP + ART_H - plx_appkit::hero_layout::CD;
+/// The Playlists tab's first row: under the page header's row, as the Watchlist's and the Library's.
+const TAB_GRID_TOP: f32 = plx_ui::page_header::GRID_TOP;
+/// The Playlists tab's content column: the grid once it has a card, the read-out's Retry once a
+/// read failed.
+const TAB_GRID: &[GroupId] = &[GRID_GROUP];
+const TAB_RETRY: &[GroupId] = &[STATUS_GROUP];
+
+/// **What the page is.** A library collection; one playlist, whose head adds Play and Shuffle and
+/// whose items play in the playlist's order (OK on an item plays the playlist from it); or the
+/// Playlists tab, a tab-bar page that lists the account's playlists under the strip with no head
+/// of its own. Read off the page's link ([`Listing`]), which never changes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Mode {
+    Collection,
+    Playlist,
+    Tab,
+}
+
+impl Mode {
+    fn of(id: &CollectionRef) -> Self {
+        match id.listing {
+            Listing::Collection => Self::Collection,
+            Listing::Playlist => Self::Playlist,
+            Listing::Playlists => Self::Tab,
+        }
+    }
+
+    fn summary_lines(self) -> usize {
+        if self == Self::Playlist { PLAYLIST_SUMMARY_LINES } else { SUMMARY_LINES }
+    }
+
+    /// The first row's poster top.
+    fn grid_top(self) -> f32 {
+        if self == Self::Tab { TAB_GRID_TOP } else { GRID_TOP }
+    }
+
+    /// The grid: a collection's snaps a scrolled row to the content edge (C2); the tab's rests its
+    /// rows where the first one does, under the strip, as every tab-bar page's grid does.
+    fn grid_spec(self) -> GridSpec {
+        if self == Self::Tab { GridSpec::resting(TAB_GRID_TOP) } else { GridSpec::new(GRID_TOP, CONTENT_TOP) }
+    }
+}
+
+/// Where the Playlists tab's listing stands, as its column reads it (`Page::regions`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Standing {
+    /// Nothing landed yet: the content is on its way.
+    #[default]
+    Loading,
+    /// Cards to seat.
+    Shown,
+    /// The read failed: Retry is the content.
+    Failed,
+    /// Landed with nothing to seat (no playlists, no own server).
+    Quiet,
+}
+
+impl Standing {
+    fn of(collection: Option<&Collection>) -> Self {
+        match collection.map(|c| c.status) {
+            None | Some(CollectionStatus::Loading) => Self::Loading,
+            Some(CollectionStatus::Ready) if collection.is_some_and(|c| c.shown() > 0) => Self::Shown,
+            Some(CollectionStatus::Failed) => Self::Failed,
+            Some(_) => Self::Quiet,
+        }
+    }
+}
+
+fn summary_view<'a>(summary: &'a str, measure: &'a dyn plx_machine::machine::Measure, lines: usize) -> TextView<'a> {
     TextView::new(summary, theme::size::BODY, theme::TEXT_READING)
         .with_measure(measure)
         .leading(SUMMARY_LEAD)
-        .max_lines(SUMMARY_LINES)
+        .max_lines(lines)
         .fade_for_more(MORE_GAP)
+}
+
+/// A playlist's Play and Shuffle: their labels, icons and drawn frames in document space, one CD
+/// tall on the art's foot, from the text column's edge.
+fn playlist_buttons(measure: &dyn Measure) -> [(u32, &'static std::ffi::CStr, plx_ui::icons::Icon, Rect); 2] {
+    use plx_appkit::hero_layout;
+    let play = plx_os::i18n::msg::browse_detail_play_c();
+    let shuffle = plx_os::i18n::msg::browse_playlist_shuffle_c();
+    let w = |label| hero_layout::pill_w(measure, label, theme::size::BODY, true, None).max(hero_layout::PW);
+    let items = [plx_ui::hstack::Item::new(w(play)), plx_ui::hstack::Item::new(w(shuffle))];
+    let row = plx_ui::hstack::HStack::new(&items, hero_layout::CGAP, plx_ui::hstack::Align::Leading(COL_X));
+    let at = |i: usize| row.span(i).map_or(Rect::default(), |(x, w)| Rect::new(x, PLAYLIST_ROW_Y, w, hero_layout::CD));
+    [(PLAY_ELEM, play, plx_ui::icons::Icon::Play, at(0)), (SHUFFLE_ELEM, shuffle, plx_ui::icons::Icon::Shuffle, at(1))]
 }
 
 /// The header's member count, and whether the line is the kind alone: with no members counted —
@@ -153,10 +246,16 @@ fn head_alpha(scroll: f32) -> f32 {
 /// The header's meta line — "N films · Collection" (the noun is the collection's own, the one its
 /// tile's caption uses: `fmt::collection_count`), or the kind alone ([`meta_key`]).
 fn meta_line(collection: &Collection) -> CString {
+    // Plyńuvio: a playlist says so: "12 items · Playlist", or "Playlist" alone.
+    let playlist = collection.id.listing == Listing::Playlist;
     match meta_key(collection) {
+        (_, true, _) if playlist => plx_os::i18n::msg::browse_playlist_kind_c().to_owned(),
         (_, true, _) => plx_os::i18n::msg::browse_collection_kind_c().to_owned(),
-        (count, false, _) => CString::new(plx_os::i18n::msg::browse_collection_meta(&plx_ui::fmt::collection_count(collection.subtype.as_deref(), count)))
-            .unwrap_or_default(),
+        (count, false, _) => {
+            let count = plx_ui::fmt::collection_count(collection.subtype.as_deref(), count);
+            CString::new(if playlist { plx_os::i18n::msg::browse_playlist_meta(&count) }
+                else { plx_os::i18n::msg::browse_collection_meta(&count) }).unwrap_or_default()
+        }
     }
 }
 
@@ -351,6 +450,22 @@ struct Page {
     synced: Option<u64>,
     /// The header summary's focus lift ([`Self::summary_marked`]). Presentation, not logical state.
     summary_lift: plx_ui::text_lift::TextLift,
+    /// Plyńuvio: what the page is, read off its link.
+    mode: Mode,
+    /// The Playlists tab's chrome handoff: the strip tucks away as the first row scrolls off (the
+    /// Library's rule, `plx_ui::scroll_chrome`). At rest on the other modes.
+    handoff: plx_ui::scroll_chrome::Handoff,
+    /// The Playlists tab's title row: the page header's row with the page's own name and no stop
+    /// (`HeaderItem::title`), built on the sync. Derived, not logical state.
+    tab_head: Option<plx_ui::page_header::HeaderRow>,
+    /// The title row's capsules: a row with no stop never steps them. Presentation.
+    tab_capsules: plx_ui::widgets::TabStrip,
+    /// Where the tab's listing stands as its column last read it ([`Self::regions`]).
+    standing: Standing,
+    /// A playlist's Play and Shuffle pop, stepped from the engine's focus.
+    pop: CtlPop<2>,
+    /// Whether a playlist's Play and Shuffle have something to play ([`Self::plays`]), as of the sync.
+    plays: bool,
 }
 
 pub struct CollectionScreen {
@@ -361,22 +476,32 @@ pub struct CollectionScreen {
     teardown_closed: bool,
     ground: PageGround,
     ground_seeded: bool,
+    /// The Playlists tab's arrival, while it is the page's own (the Watchlist's rule): the group the
+    /// page last seated, `Some(None)` while it holds nothing because its listing is on its way.
+    /// `None` once the reader acted. Presentation.
+    seat: Option<Option<GroupId>>,
+    /// Seats the page asked the engine for whose `Enter` has not come back yet, and how many of
+    /// those were asked before the reader's last act.
+    own_enters: u32,
+    stale_enters: u32,
 }
 
 impl LogicalState for CollectionScreen {
     fn write(&self, c: &mut Canon) {
         let page = &self.page;
         c.u32(page.entry.0).u32(page.id.sid.raw() as u32).str(&page.id.rk)
-            .u64(page.id.sec as u64).u64(page.id.tag as u64).str(&page.id.name)
+            .u64(page.id.sec as u64).u64(page.id.tag as u64).str(&page.id.name).u32(page.mode as u32)
             .bool(page.header_marked).bool(page.return_pending)
             .u32(page.cards.next).seq(page.cards.len());
         for key in &page.cards.keys { c.u32(key.sid.raw() as u32).str(&key.rk).u32(key.elem); }
         self.stack.write(c);
+        page.handoff.write(c);
+        page.pop.write_motion(c);
     }
     fn probe(&self, out: &mut String) {
         let page = &self.page;
-        out.push_str(&format!("collection sid={} rk={} sec={} tag={} cards={} next={} return_pending={}",
-            page.id.sid.raw(), page.id.rk, page.id.sec, page.id.tag, page.cards.len(), page.cards.next,
+        out.push_str(&format!("collection sid={} rk={} sec={} tag={} mode={:?} cards={} next={} return_pending={}",
+            page.id.sid.raw(), page.id.rk, page.id.sec, page.id.tag, page.mode, page.cards.len(), page.cards.next,
             page.return_pending));
     }
 }
@@ -395,14 +520,76 @@ impl Page {
 
     fn sync(&mut self, collection: &Collection, measure: &dyn plx_machine::machine::Measure) {
         if self.id.rk.is_empty() && !collection.id.rk.is_empty() { self.id.rk = collection.id.rk.clone(); }
+        // The Playlists tab follows the account's own server, which the store picks.
+        if self.mode == Mode::Tab { self.id.sid = collection.id.sid; }
         self.project(collection, None);
         self.counts = (collection.total, collection.kept_counts(), collection.generation());
         self.meta = (meta_key(collection), meta_line(collection));
-        self.summary_more = !collection.summary.is_empty() && summary_view(&collection.summary, measure).truncates(TEXT_W);
+        // A truncated summary is a stop that opens the sheet holding it whole, on a playlist's page
+        // as on a collection's; the tab has none.
+        self.summary_more = self.mode != Mode::Tab && !collection.summary.is_empty()
+            && summary_view(&collection.summary, measure, self.mode.summary_lines()).truncates(TEXT_W);
+        self.plays = self.mode == Mode::Playlist && Self::plays(collection);
+        self.standing = Standing::of(Some(collection));
         self.links_c.clear();
-        if self.summary_more && collection.shown() > 0 {
+        let head = match self.mode {
+            Mode::Collection => self.summary_more,
+            Mode::Playlist => self.summary_more || self.plays,
+            Mode::Tab => false,
+        };
+        if head && collection.shown() > 0 {
             self.links_c.push(Link { from: HEADER_GROUP, dir: Dir::Down, to: GRID_GROUP });
             self.links_c.push(Link { from: GRID_GROUP, dir: Dir::Up, to: HEADER_GROUP });
+        }
+        if self.mode == Mode::Tab && self.tab_head.is_none() {
+            self.tab_head = Some(Self::tab_title_row(measure));
+        }
+    }
+
+    /// The Playlists tab's title row: the shared page header's row with the page's own name as
+    /// plain text (`HeaderItem::title`: no plate and no stop), as the Watchlist names itself.
+    fn tab_title_row(measure: &dyn plx_machine::machine::Measure) -> plx_ui::page_header::HeaderRow {
+        use plx_ui::page_header::{HeaderItem, HeaderRow, PageHeader, PageHeaderSpec};
+        let left = vec![HeaderItem { label: plx_os::i18n::msg::browse_chrome_playlists().to_owned(), title: true, ..Default::default() }];
+        let page = PageHeader::new(PageHeaderSpec { left, ..Default::default() }, &[], measure);
+        let layout = page.layout(SCR_W, measure);
+        HeaderRow::new(page, layout, Vec::new())
+    }
+
+    /// Whether a playlist's Play and Shuffle have something to play: an item has landed.
+    fn plays(collection: &Collection) -> bool {
+        collection.status == CollectionStatus::Ready && collection.item(0).is_some()
+    }
+
+    /// A playlist head's stops, in walking order: its summary while it truncates (OK reads it whole,
+    /// as on a collection's page), then Play and Shuffle while there is something to play.
+    fn playlist_stops(&self) -> &'static [u32] {
+        match (self.summary_more, self.plays) {
+            (true, true) => &[HEADER_ELEM, PLAY_ELEM, SHUFFLE_ELEM],
+            (false, true) => &[PLAY_ELEM, SHUFFLE_ELEM],
+            (true, false) => &[HEADER_ELEM],
+            (false, false) => &[],
+        }
+    }
+
+    /// The summary block's plate, in document space: the text and its lift's air.
+    fn summary_plate(collection: &Collection, mode: Mode, measure: &dyn Measure) -> Rect {
+        let (_, summary_y) = CollectionScreen::header_ys(measure);
+        let h = summary_view(&collection.summary, measure, mode.summary_lines()).measure_h(TEXT_W);
+        Rect::new(COL_X - theme::space::SM, summary_y - theme::space::SM, TEXT_W + 2.0 * theme::space::SM, h + 2.0 * theme::space::SM)
+    }
+
+    /// **The Playlists tab's column** (`plx_ui::page_regions`): no header row of stops, so the bar
+    /// links straight to the grid; the page arrives in its content and BACK leaves for Home from
+    /// the top of it. While the listing is on its way the grid is pending and the page seats nothing.
+    fn regions(&self) -> PageRegions<'static> {
+        PageRegions {
+            header: None,
+            content: match self.standing { Standing::Shown => TAB_GRID, Standing::Failed => TAB_RETRY, _ => &[] },
+            rail: None,
+            back_walks_header: false,
+            arrival: Arrival::Content,
+            pending: (self.standing == Standing::Loading).then_some(GRID_GROUP),
         }
     }
 
@@ -534,7 +721,26 @@ impl Page {
         Rect::new(MARGIN_X, HEADER_TOP - scroll, ART_W, ART_H)
     }
 
-    fn draw_header(&self, p: Painter, collection: &Collection, focused: bool, back_to: Option<&str>,
+    /// A playlist's Play and Shuffle, `dy` from the document origin, the focused one lit and popped.
+    fn draw_playlist_row(&self, p: Painter, focus_elem: Option<u32>, measure: &dyn Measure, dy: f32) {
+        for (n, (elem, label, icon, rect)) in playlist_buttons(measure).into_iter().enumerate() {
+            Button::new(label.as_ptr(), theme::size::BODY, Rect::new(rect.x, rect.y + dy, rect.w, rect.h))
+                .icon(icon)
+                .focused(focus_elem == Some(elem))
+                .scale(self.pop.scale_with(n, plx_machine::machine::PressRead::<u32>::default()))
+                .draw(&Env::inert(), p);
+        }
+    }
+
+    /// The Playlists tab's head: its title row, riding the page and leaving with the top chrome on
+    /// the handoff's clock.
+    fn draw_tab_head(&self, p: Painter, scroll: f32) {
+        let Some(row) = &self.tab_head else { return };
+        let p = p.alpha(self.handoff.head_alpha(-scroll));
+        row.draw(p, scroll, &self.tab_capsules, 0.0, None);
+    }
+
+    fn draw_header(&self, p: Painter, collection: &Collection, focused: bool, focus_elem: Option<u32>, back_to: Option<&str>,
         measure: &dyn plx_machine::machine::Measure, scroll: f32) {
         let dy = -scroll;
         let alpha = head_alpha(scroll);
@@ -572,8 +778,11 @@ impl Page {
         };
         Label::new(meta.as_ptr(), theme::size::LABEL, theme::TEXT_SECONDARY)
             .v(VAlign::CapTop).draw(p, Rect::new(COL_X, meta_y, TEXT_W, 0.0));
+        if self.mode == Mode::Playlist && self.plays {
+            self.draw_playlist_row(p, focus_elem, measure, dy);
+        }
         if collection.summary.is_empty() { return; }
-        let view = summary_view(&collection.summary, measure);
+        let view = summary_view(&collection.summary, measure, self.mode.summary_lines());
         let h = view.measure_h(TEXT_W);
         let plate = Rect::new(COL_X - theme::space::SM, summary_y - theme::space::SM,
             TEXT_W + 2.0 * theme::space::SM, h + 2.0 * theme::space::SM);
@@ -628,10 +837,15 @@ impl<H: ContentLike + CollectionLike> StackPage<H> for Page {
         let failed = collection.is_some_and(|c| c.status == CollectionStatus::Failed);
         // The sections are named for what they ARE (the accessibility ids: `head.0`, `items.card.<i>`,
         // `status.0`), not by position: the head or the status comes and goes with the data.
-        out.push(SectionSpec::new(Sec::Head, Kind::Custom { height: GRID_TOP, focusable: head && self.summary_more }, HEADER_GROUP).ranked(1).named("head"));
-        out.push(SectionSpec::new(Sec::Items, Kind::Grid { spec: GridSpec::new(GRID_TOP, CONTENT_TOP) }, GRID_GROUP).named("items"));
+        let focusable = match self.mode {
+            Mode::Collection => head && self.summary_more,
+            Mode::Playlist => head && !self.playlist_stops().is_empty(),
+            Mode::Tab => false,
+        };
+        out.push(SectionSpec::new(Sec::Head, Kind::Custom { height: self.mode.grid_top(), focusable }, HEADER_GROUP).ranked(1).named("head"));
+        out.push(SectionSpec::new(Sec::Items, Kind::Grid { spec: self.mode.grid_spec() }, GRID_GROUP).named("items"));
         let retry = if failed {
-            CollectionScreen::status_overlay(collection, cx.tick.ms, cx.measure).action_frame_measured(cx.measure)
+            CollectionScreen::status_overlay(collection, self.mode, cx.tick.ms, cx.measure).action_frame_measured(cx.measure)
         } else { None };
         out.push(SectionSpec::new(Sec::Status,
             Kind::Overlay { rect: retry.unwrap_or(CollectionScreen::status_frame()), focusable: retry.is_some() }, STATUS_GROUP).ranked(2).named("status"));
@@ -655,10 +869,85 @@ impl<H: ContentLike + CollectionLike> StackPage<H> for Page {
     }
 
     fn elem_of(&self, k: Sec) -> Option<u32> {
-        match k { Sec::Head => Some(HEADER_ELEM), Sec::Status => Some(RETRY_ELEM), Sec::Items => None }
+        match k {
+            Sec::Head if self.mode == Mode::Playlist => self.playlist_stops().first().copied(),
+            Sec::Head => Some(HEADER_ELEM),
+            Sec::Status => Some(RETRY_ELEM),
+            Sec::Items => None,
+        }
+    }
+
+    /// A playlist's head is its stops: the summary while it truncates, then Play and Shuffle.
+    fn plain_len(&self, k: Sec) -> usize {
+        match k {
+            Sec::Head if self.mode == Mode::Playlist => self.playlist_stops().len(),
+            _ => StackPage::<H>::elem_of(self, k).is_some() as usize,
+        }
+    }
+
+    fn plain_elem(&self, k: Sec, n: usize) -> Option<u32> {
+        match k {
+            Sec::Head if self.mode == Mode::Playlist => self.playlist_stops().get(n).copied(),
+            _ => if n == 0 { StackPage::<H>::elem_of(self, k) } else { None },
+        }
+    }
+
+    fn plain_name(&self, k: Sec, n: usize) -> Option<&'static str> {
+        match k {
+            Sec::Head if self.mode == Mode::Playlist => self.playlist_stops().get(n).map(|&elem| match elem {
+                PLAY_ELEM => "play",
+                SHUFFLE_ELEM => "shuffle",
+                _ => "summary",
+            }),
+            _ => None,
+        }
+    }
+
+    /// A playlist's head: Left and Right walk Play and Shuffle and stop at their ends; Up from
+    /// either reaches the summary, Down from the summary returns to Play.
+    fn plain_step(&self, k: Sec, at: usize, dir: Dir) -> Option<usize> {
+        if k != Sec::Head || self.mode != Mode::Playlist { return None; }
+        let stops = self.playlist_stops();
+        let index = |elem: u32| stops.iter().position(|&e| e == elem);
+        match (*stops.get(at)?, dir) {
+            (PLAY_ELEM, Dir::Right) => index(SHUFFLE_ELEM),
+            (SHUFFLE_ELEM, Dir::Left) => index(PLAY_ELEM),
+            (PLAY_ELEM | SHUFFLE_ELEM, Dir::Up) => index(HEADER_ELEM),
+            (HEADER_ELEM, Dir::Down) => index(PLAY_ELEM),
+            _ => None,
+        }
+    }
+
+    /// A playlist's button is its drawn pill and its summary the summary's plate, where the
+    /// section stands.
+    fn element_rect(&self, cx: &Cx<'_, H>, k: Sec, n: usize, section: Rect) -> Rect {
+        match (k, self.playlist_stops().get(n)) {
+            (Sec::Head, Some(&HEADER_ELEM)) if self.mode == Mode::Playlist => {
+                let plate = self.collection(cx).map_or(Rect::default(), |c| Self::summary_plate(c, self.mode, cx.measure));
+                Rect::new(plate.x, plate.y + section.y, plate.w, plate.h)
+            }
+            (Sec::Head, Some(&elem)) if self.mode == Mode::Playlist => {
+                let rect = playlist_buttons(cx.measure).into_iter().find(|b| b.0 == elem).map_or(Rect::default(), |b| b.3);
+                Rect::new(rect.x, rect.y + section.y, rect.w, rect.h)
+            }
+            _ => self.focus_rect(cx, k, section),
+        }
+    }
+
+    /// A playlist's head is entered on Play: the summary is one Up from it.
+    fn seat_override(&self, _cx: &Cx<'_, H>, k: Sec, _from: plx_ui::screen::Placed) -> Option<u32> {
+        (k == Sec::Head && self.mode == Mode::Playlist && self.plays).then_some(PLAY_ELEM)
+    }
+
+    /// The tab's grid, before its first read lands: declared empty, so an arrival naming it seats
+    /// nothing (`PageRegions::declare_pending`).
+    fn extra_groups(&self, _cx: &Cx<'_, H>, out: &mut Vec<GroupSpec>) {
+        if self.mode == Mode::Tab { self.regions().declare_pending(out); }
     }
 
     fn card_has_menu(&self, cx: &Cx<'_, H>, _k: Sec, elem: &u32) -> bool {
+        // A playlist card opens its page; it has no item menu.
+        if self.mode == Mode::Tab { return false; }
         let Some(collection) = self.collection(cx) else { return false };
         self.item_index(collection, *elem)
             .and_then(|index| collection.item(index))
@@ -674,22 +963,27 @@ impl<H: ContentLike + CollectionLike> StackPage<H> for Page {
 
     fn plain_group(&self, _cx: &Cx<'_, H>, k: Sec, id: GroupId, extent: Rect) -> GroupSpec {
         let (reachable, edge) = match k {
+            // A playlist's two buttons are a row: Left and Right are its own (`plain_step`).
+            Sec::Head if self.mode == Mode::Playlist => (AxisMask::BOTH, [EdgeRule::Stop, EdgeRule::Geometric, EdgeRule::Stop, EdgeRule::Stop]),
             Sec::Head => (AxisMask::VERTICAL, [EdgeRule::Stop, EdgeRule::Geometric, EdgeRule::Stop, EdgeRule::Stop]),
             Sec::Items | Sec::Status => (AxisMask::BOTH, [EdgeRule::Stop; 4]),
         };
-        GroupSpec { id, kind: GroupKind::Free, seat: Seat::First, reachable, edge, extent, len: 1, elem: ElemKind::Bare }
+        let len = StackPage::<H>::plain_len(self, k).max(1);
+        GroupSpec { id, kind: GroupKind::Free, seat: Seat::First, reachable, edge, extent, len, elem: ElemKind::Bare }
     }
 
     fn custom_draw(&self, k: Sec, f: &mut DrawFrame<'_, '_, H>, _r: Rect, scroll: f32) {
         let p = f.painter.alpha(f.page_alpha);
         let collection = self.collection(f.cx);
         let on = |elem: u32| f.focus.current.is_some_and(|key| key.entry == self.entry && key.elem == elem);
+        let focus_elem = f.focus.current.filter(|key| key.entry == self.entry).map(|key| key.elem);
         match k {
+            Sec::Head if self.mode == Mode::Tab => self.draw_tab_head(p, scroll),
             Sec::Head => if let Some(collection) = collection.filter(|c| CollectionScreen::shows_head(c)) {
-                self.draw_header(p, collection, on(HEADER_ELEM), H::back_to(f.cx).as_deref(), f.measure, scroll);
+                self.draw_header(p, collection, on(HEADER_ELEM), focus_elem, H::back_to(f.cx).as_deref(), f.measure, scroll);
             },
             Sec::Status => if collection.is_none_or(|c| c.status != CollectionStatus::Ready) {
-                let overlay = CollectionScreen::status_overlay(collection, f.cx.tick.ms, f.measure).focused(on(RETRY_ELEM));
+                let overlay = CollectionScreen::status_overlay(collection, self.mode, f.cx.tick.ms, f.measure).focused(on(RETRY_ELEM));
                 overlay.draw_measured(&Env::inert(), p, f.measure);
             },
             Sec::Items => {}
@@ -700,7 +994,7 @@ impl<H: ContentLike + CollectionLike> StackPage<H> for Page {
 plx_ui::focusable_via_view!(CollectionScreen, H: [ContentLike + CollectionLike], view);
 
 impl CollectionScreen {
-    pub const SHAPE: &'static str = "CollectionScreen{entry:u32,sid:u32,rk:String,sec:i64,tag:i64,name:String,header_marked:bool,return_pending:bool,next_elem:u32,card_keys:[{sid:u32,rk:String,elem:u32}],stack:Stack{scroll:{pos:f32,vel:f32},target:f32,sections:[Grid{bands,pop}]}}";
+    pub const SHAPE: &'static str = "CollectionScreen{entry:u32,sid:u32,rk:String,sec:i64,tag:i64,name:String,mode:u32,header_marked:bool,return_pending:bool,next_elem:u32,card_keys:[{sid:u32,rk:String,elem:u32}],stack:Stack{scroll:{pos:f32,vel:f32},target:f32,sections:[Grid{bands,pop}]},handoff:Handoff{tucked:bool,chrome:f32,capsule:f32},pop:{sp:[Spring{pos:f32,vel:f32};2],focused:Option<u32>}}";
 
     /// Member poster `i`'s settled cell as the grid stands now, the caption band folded in: where an
     /// app-tier test reads how much room the focused row opened under its posters.
@@ -710,16 +1004,20 @@ impl CollectionScreen {
     }
 
     pub fn new(entry: EntryId, id: CollectionRef) -> Self {
+        let mode = Mode::of(&id);
         Self {
             page: Page { policy: crate::registry::caption_policy_of(plx_plex::plex::session::UnderPosters::DEFAULT), entry, id, header_marked: false, cards: CardKeys::new(FIRST_CARD_ELEM),
                 proj: Projection::default(), want: Default::default(), pin_index: Vec::new(), meta: ((0, true, None), CString::default()),
                 return_pending: false, focus_elem: None, restore_elem: None,
                 focus_index: None, restore_index: None, restore_counts: None, counts: (0, Vec::new(), 0),
                 sent_window: None, want_end: 0, summary_more: false, links_c: Vec::new(), synced: None,
-                summary_lift: plx_ui::text_lift::TextLift::new() },
+                summary_lift: plx_ui::text_lift::TextLift::new(), mode, handoff: plx_ui::scroll_chrome::Handoff::new(),
+                tab_head: None, tab_capsules: plx_ui::widgets::TabStrip::new(), standing: Standing::Loading,
+                pop: CtlPop::default(), plays: false },
             // A page that leaves focus (a menu over it, a pointer gone) rests at the top.
             stack: Stack::new(entry).hold_hint().home_when_unfocused(true),
             teardown_closed: false, ground: PageGround::new(), ground_seeded: false,
+            seat: None, own_enters: 0, stale_enters: 0,
         }
     }
 
@@ -875,10 +1173,11 @@ impl CollectionScreen {
     /// The lowest y the header's text column paints — the meta line, or the summary block under
     /// it. A failed page keeps its header live above the read-out, as the Library keeps its tab
     /// strip, so this is the read-out's `glyph_ceiling`.
-    fn header_text_bottom(collection: &Collection, measure: &dyn plx_machine::machine::Measure) -> f32 {
+    fn header_text_bottom(collection: &Collection, mode: Mode, measure: &dyn plx_machine::machine::Measure) -> f32 {
+        if mode == Mode::Tab { return plx_ui::page_header::TOP + plx_ui::page_header::HEIGHT; }
         let (meta_y, summary_y) = Self::header_ys(measure);
         if collection.summary.is_empty() { return meta_y + measure.line_h(theme::size::LABEL); }
-        summary_y + summary_view(&collection.summary, measure).measure_h(TEXT_W)
+        summary_y + summary_view(&collection.summary, measure, mode.summary_lines()).measure_h(TEXT_W)
     }
 
     /// The page's read-out, one per non-Ready status. Loading and Empty are quiet answers centred
@@ -888,9 +1187,20 @@ impl CollectionScreen {
     /// failure is the page-placed `Failed` read-out every page shares (`StatusOverlay::page`,
     /// `ui/CLAUDE.md` rule 4) — Home's and the Library's untyped "can't reach" verdict, so their
     /// glyph too — with its glyph shrunk under the live header rather than drawn over it.
-    fn status_overlay<'a>(collection: Option<&Collection>, tick: u32,
+    fn status_overlay<'a>(collection: Option<&Collection>, mode: Mode, tick: u32,
         measure: &dyn plx_machine::machine::Measure) -> StatusOverlay<'a> {
-        match collection.map(|c| c.status).unwrap_or(CollectionStatus::Loading) {
+        let status = collection.map(|c| c.status).unwrap_or(CollectionStatus::Loading);
+        // Plyńuvio: the Playlists tab's quiet answers name playlists — none made yet, or no own
+        // server to read them from (the store's Unavailable there) — in the grid's region.
+        if mode == Mode::Tab {
+            match status {
+                CollectionStatus::Empty => return StatusOverlay::new(Self::status_frame(), plx_os::i18n::msg::browse_playlists_empty_c(), StatusKind::Empty)
+                    .reason(plx_os::i18n::msg::browse_playlists_empty_hint_c()),
+                CollectionStatus::Unavailable => return StatusOverlay::new(Self::status_frame(), plx_os::i18n::msg::browse_playlists_no_server_c(), StatusKind::Empty),
+                _ => {}
+            }
+        }
+        match status {
             // placeholder-exempt: builds the value only; counted where drawn (StatusOverlay::draw_geometry, Working)
             CollectionStatus::Loading => StatusOverlay::new(Self::status_frame(), plx_os::i18n::msg::browse_collection_loading_c(), StatusKind::Working).phase(tick),
             CollectionStatus::Empty => StatusOverlay::new(Self::status_frame(), plx_os::i18n::msg::browse_collection_empty_c(), StatusKind::Empty),
@@ -901,7 +1211,7 @@ impl CollectionScreen {
                 let overlay = StatusOverlay::new(Rect::FULL, plx_os::i18n::msg::browse_home_failed_c(), StatusKind::Failed)
                     .page(plx_ui::icons::Icon::ServerBadgeMinus).action(plx_os::i18n::msg::browse_action_retry_c());
                 match collection {
-                    Some(c) => overlay.glyph_ceiling(Self::header_text_bottom(c, measure)),
+                    Some(c) => overlay.glyph_ceiling(Self::header_text_bottom(c, mode, measure)),
                     None => overlay,
                 }
             }
@@ -933,6 +1243,17 @@ impl CollectionScreen {
     }
 
     fn tick<H: CollectionLike>(&mut self, t: Tick, cx: &Cx<'_, H>) {
+        match self.page.mode {
+            // The stack stepped the scroll on this tick already (`step` runs it first).
+            Mode::Tab => self.page.handoff.step(t.dt(), self.stack.scroll(), self.stack.target(),
+                self.page.mode.grid_spec().pitch(), false),
+            Mode::Playlist => {
+                let on = cx.focus.current.filter(|key| key.entry == self.entry())
+                    .and_then(|key| [PLAY_ELEM, SHUFFLE_ELEM].iter().position(|&e| e == key.elem));
+                self.page.pop.step(on, t.dt());
+            }
+            Mode::Collection => {}
+        }
         let Some(collection) = self.collection(cx) else { return };
         let header_focused = cx.focus.current
             .is_some_and(|key| key.entry == self.entry() && key.elem == HEADER_ELEM);
@@ -952,6 +1273,160 @@ impl CollectionScreen {
         else { self.ground.jump_target(target); self.ground_seeded = true; }
     }
 
+    /// Plyńuvio: play the playlist from its item at `index`, in the playlist's PlayQueue: from the
+    /// item's resume point when `resume` (OK on an item), from its start otherwise (Play, Shuffle).
+    fn play_from<H: ContentLike + CollectionLike>(&self, index: usize, shuffle: bool, resume: bool, cx: &Cx<'_, H>,
+        fx: &mut Effects<'_, H>) {
+        let Some(item) = self.collection(cx).and_then(|c| c.item(index)) else { return };
+        let resume_ns = if resume { plx_data::metadata::resume_ns(item.resume_ms, item.dur_ns / 1_000_000) } else { 0 };
+        fx.push(Fx::App(AppFx::Content(ContentReq::Play {
+            play: PlayIntent::Playlist { item: item.clone(), playlist: self.page.id.rk.clone(), shuffle },
+            resume_ns,
+        })));
+        fx.invalidate(Provenance::Input);
+    }
+
+    /// Shuffle's first item: one of the items held, picked from the frame clock (`seed`); the server
+    /// shuffles the rest after it.
+    fn shuffle_pick(collection: &Collection, seed: u32) -> Option<usize> {
+        let held: Vec<usize> = collection.loaded_rows().map(|(i, _)| i).collect();
+        let mixed = seed.wrapping_mul(2_654_435_761) ^ (seed >> 16);
+        held.get(mixed as usize % held.len().max(1)).copied()
+    }
+
+    /// A playlist's Play or Shuffle.
+    fn press_button<H: ContentLike + CollectionLike>(&self, elem: u32, cx: &Cx<'_, H>, fx: &mut Effects<'_, H>) {
+        let Some(collection) = self.collection(cx).filter(|c| Page::plays(c)) else { return };
+        match elem {
+            PLAY_ELEM => self.play_from(0, false, false, cx, fx),
+            SHUFFLE_ELEM => if let Some(index) = Self::shuffle_pick(collection, cx.tick.ms) {
+                self.play_from(index, true, false, cx, fx);
+            },
+            _ => {}
+        }
+    }
+
+    /// OK on a card: a collection's member opens its page, a playlist's item plays the playlist from
+    /// it, and a card on the Playlists tab opens that playlist's page.
+    fn press_card<H: ContentLike + CollectionLike>(&self, elem: u32, cx: &Cx<'_, H>, fx: &mut Effects<'_, H>) {
+        let Some(collection) = self.collection(cx) else { return };
+        let Some(index) = self.item_index(collection, elem) else { return };
+        let Some(item) = collection.item(index) else { return };
+        match self.page.mode {
+            Mode::Collection => fx.push(Fx::App(AppFx::Content(ContentReq::Push(
+                ContentArg::Detail { sid: item.sid, rk: item.rk.clone() })))),
+            Mode::Playlist => self.play_from(index, false, true, cx, fx),
+            Mode::Tab => fx.push(Fx::App(AppFx::Content(ContentReq::Push(ContentArg::Collection(
+                CollectionRef::playlist(item.sid, &item.rk, &item.title)))))),
+        }
+    }
+
+    /// A press on the shared strip over the Playlists tab: the other tabs and the chip are requests
+    /// (the Home page's, which the application routes for a strip page); the Playlists mark is the
+    /// page the reader is on. `None`: not the strip's.
+    fn strip_press(elem: u32) -> Option<Option<HomeReq>> {
+        use plx_ui::widgets::{TAB_KEY_CHIP, TAB_KEY_HOME, TAB_KEY_LIVETV, TAB_KEY_MOVIES, TAB_KEY_PLAYLISTS,
+            TAB_KEY_SEARCH, TAB_KEY_SHOWS, TAB_KEY_WATCHLIST};
+        match elem {
+            TAB_KEY_HOME => Some(Some(HomeReq::Tab(HomeTab::Home))),
+            TAB_KEY_MOVIES => Some(Some(HomeReq::Tab(HomeTab::Movies))),
+            TAB_KEY_SHOWS => Some(Some(HomeReq::Tab(HomeTab::Shows))),
+            TAB_KEY_SEARCH => Some(Some(HomeReq::Tab(HomeTab::Search))),
+            TAB_KEY_WATCHLIST => Some(Some(HomeReq::Tab(HomeTab::Watchlist))),
+            TAB_KEY_LIVETV => Some(Some(HomeReq::Tab(HomeTab::LiveTv))),
+            TAB_KEY_CHIP => Some(Some(HomeReq::Account)),
+            TAB_KEY_PLAYLISTS => Some(None),
+            _ => None,
+        }
+    }
+
+    /// A strip element committed on the Playlists tab; `Handled::No` for anything else.
+    fn press_strip<H: ContentLike + CollectionLike>(&self, elem: u32, fx: &mut Effects<'_, H>) -> Handled {
+        if self.page.mode != Mode::Tab { return Handled::No; }
+        match Self::strip_press(elem) {
+            Some(Some(out)) => { fx.push(Fx::App(AppFx::Home(out))); fx.invalidate(Provenance::Input); Handled::Yes }
+            Some(None) => Handled::Yes,
+            None => Handled::No,
+        }
+    }
+
+    /// **The Playlists tab's arrival** (the Watchlist's rule): seat the grid's first card once the
+    /// listing has one, else nothing while it is on its way (`PageRegions::unseat`), else the
+    /// read-out's Retry.
+    fn seat_first<H: ContentLike + CollectionLike>(&mut self, fx: &mut Effects<'_, H>) {
+        let regions = self.page.regions();
+        let want = regions.first_seat();
+        let target = want.map(FocusTarget::FirstInGroupAnimated).or_else(|| regions.unseat());
+        // The first card is where the arrival ends: nothing lands above it to follow.
+        self.seat = (want != Some(GRID_GROUP)).then_some(want);
+        if let Some(target) = target { self.seat_own(target, fx); }
+    }
+
+    /// Re-seat the arrival when what the tab can offer moved, while the seat is still the page's own.
+    fn follow_seat<H: ContentLike + CollectionLike>(&mut self, fx: &mut Effects<'_, H>) {
+        let Some(seated) = self.seat else { return };
+        if seated != self.page.regions().first_seat() { self.seat_first(fx); }
+    }
+
+    /// Ask the engine to seat `focus` as the page's OWN seat: counted, so the `Enter` that comes back
+    /// is not taken for a new arrival.
+    fn seat_own<H: ContentLike + CollectionLike>(&mut self, focus: FocusTarget<u32>, fx: &mut Effects<'_, H>) {
+        self.own_enters = self.own_enters.saturating_add(1);
+        fx.push(Fx::Deliver(fx.from(), Delivery::Screen(ScreenEvent::Enter(Enter::Fresh { focus }))));
+    }
+
+    /// **BACK on the Playlists tab**, decided by [`PageRegions::back`]: a scrolled page returns to
+    /// its top first; from there it leaves for Home.
+    fn back_tab<H: ContentLike + CollectionLike>(&mut self, cx: &Cx<'_, H>, fx: &mut Effects<'_, H>) -> Handled {
+        let focus = cx.focus.current.filter(|key| key.entry == self.entry());
+        let regions = self.page.regions();
+        let at = focus.and_then(|key| regions.region_of(key.elem, Focusable::<H>::group_of(self, &key.elem, cx)));
+        match regions.back(at, self.stack.target() > 0.5) {
+            BackStep::Top => self.seat_own(FocusTarget::FirstInGroupAnimated(GRID_GROUP), fx),
+            BackStep::Content | BackStep::Header => self.seat_own(FocusTarget::ContainerGroup(GRID_GROUP), fx),
+            BackStep::Nav => self.seat_own(FocusTarget::ContainerGroup(plx_ui::containers::tabs::STRIP), fx),
+            BackStep::Leave => fx.push(Fx::App(AppFx::Home(HomeReq::Tab(HomeTab::Home)))),
+        }
+        fx.invalidate(Provenance::Input);
+        Handled::Yes
+    }
+
+    /// The tab's Enter: the store is asked for the listing on every arrival, and the page seats
+    /// itself (the container's mint) or follows the reader (a restore, or its own seat coming back).
+    fn enter_tab<H: ContentLike + CollectionLike>(&mut self, enter: &Enter<u32>, cx: &Cx<'_, H>, fx: &mut Effects<'_, H>) {
+        match enter {
+            Enter::Fresh { .. } if self.own_enters > 0 => {
+                self.own_enters -= 1;
+                if self.stale_enters > 0 {
+                    // The reader acted after this seat was asked for and before it came back: ask
+                    // for their focus back, as a seat of the page's own.
+                    self.stale_enters -= 1;
+                    if let Some(held) = cx.focus.current.filter(|key| key.entry == self.entry()) {
+                        self.seat_own(FocusTarget::Elem(held), fx);
+                    }
+                }
+                return;
+            }
+            Enter::Fresh { .. } => self.seat_first(fx),
+            Enter::Restored => {
+                self.seat = None;
+                self.stale_enters = self.own_enters;
+            }
+        }
+        self.open_store(fx);
+    }
+
+    /// Ask the store for this page's listing, with the saved counts a return brought.
+    fn open_store<H: ContentLike + CollectionLike>(&mut self, fx: &mut Effects<'_, H>) {
+        self.request_store(self.entry_want(), fx);
+        if let Some((total, counts, generation)) = self.page.restore_counts.take() {
+            fx.push(plx_machine::machine::Fx::App(AppFx::Store(
+                plx_data::stores::StoreId::Collection,
+                plx_data::stores::StoreCmd::Collection(CollectionCmd::Restore { total, counts, generation }),
+            )));
+        }
+    }
+
     pub fn focused_item<'a, H: CollectionLike>(&self,
         focus: Option<plx_machine::machine::FocusKey<u32>>, cx: &Cx<'a, H>) -> Option<&'a PmsMovie> {
         let collection = self.collection(cx)?;
@@ -968,6 +1443,16 @@ impl<H: ContentLike + CollectionLike> Machine<H> for CollectionScreen {
         // whichever event comes first, and answered with page damage (a returning page raises none).
         if crate::registry::moved(&mut self.page.policy, crate::registry::captions::policy_for(H::screen_inputs(cx))) {
             fx.invalidate(Provenance::Nav);
+        }
+        self.page.standing = Standing::of(self.collection(cx));
+        // The reader acting at the tab's arrival seat makes it theirs, claimed on the event (an
+        // OK-down arms a press the dispatcher commits only if focus is still on its key).
+        if let (Mode::Tab, ScreenEvent::Input(InputEvent { kind, .. })) = (self.page.mode, ev) {
+            if matches!(kind, InputKind::Key { edge: Edge::Down, .. } | InputKind::Pointer { .. }
+                | InputKind::Click { .. } | InputKind::Drag { .. } | InputKind::Wheel { .. }) {
+                self.seat = None;
+                self.stale_enters = self.own_enters;
+            }
         }
         // The content index is current before the stack reads it for this event.
         match ev {
@@ -1000,16 +1485,15 @@ impl<H: ContentLike + CollectionLike> Machine<H> for CollectionScreen {
                     self.page.sent_window = None;
                 }
                 self.send_window(cx, fx);
+                if self.page.mode == Mode::Tab { self.follow_seat(fx); }
                 Handled::Yes
             }
+            ScreenEvent::Enter(enter) if self.page.mode == Mode::Tab => {
+                self.enter_tab(enter, cx, fx);
+                fx.invalidate(Provenance::Nav); Handled::Yes
+            }
             ScreenEvent::Enter(_) | ScreenEvent::Uncover => {
-                self.request_store(self.entry_want(), fx);
-                if let Some((total, counts, generation)) = self.page.restore_counts.take() {
-                    fx.push(plx_machine::machine::Fx::App(AppFx::Store(
-                        plx_data::stores::StoreId::Collection,
-                        plx_data::stores::StoreCmd::Collection(CollectionCmd::Restore { total, counts, generation }),
-                    )));
-                }
+                self.open_store(fx);
                 fx.invalidate(Provenance::Nav); Handled::Yes
             }
             ScreenEvent::FocusMoved { to, by, .. } => {
@@ -1022,25 +1506,32 @@ impl<H: ContentLike + CollectionLike> Machine<H> for CollectionScreen {
             ScreenEvent::Activate(elem) if *elem == RETRY_ELEM => {
                 self.request_store(PAGE_SIZE, fx); Handled::Yes
             }
-            ScreenEvent::Activate(elem) if *elem == HEADER_ELEM => {
+            ScreenEvent::Activate(elem) if *elem == HEADER_ELEM && self.page.mode != Mode::Tab => {
                 self.activate_header(cx, fx); Handled::Yes
             }
+            ScreenEvent::Activate(elem) if matches!(*elem, PLAY_ELEM | SHUFFLE_ELEM) && self.page.mode == Mode::Playlist => {
+                self.press_button(*elem, cx, fx); Handled::Yes
+            }
+            ScreenEvent::Activate(elem) if *elem >= plx_ui::dispatch::STRIP_BASE => self.press_strip(*elem, fx),
             ScreenEvent::PressCommit(_) => {
                 if let Some(CardEvent::Activate(elem)) = card {
-                    let key = plx_machine::machine::FocusKey { entry: self.entry(), elem };
-                    if let Some(item) = self.focused_item(Some(key), cx) {
-                        fx.push(plx_machine::machine::Fx::App(AppFx::Content(ContentReq::Push(
-                            ContentArg::Detail { sid: item.sid, rk: item.rk.clone() }))));
-                    }
+                    self.press_card(elem, cx, fx);
+                } else if let Some(key) = cx.focus.current.filter(|key| key.entry == self.entry()
+                    && key.elem >= plx_ui::dispatch::STRIP_BASE) {
+                    // The strip is a `Control` group: OK on a pill arms a press and commits here.
+                    return self.press_strip(key.elem, fx);
                 }
                 Handled::Yes
             }
+            ScreenEvent::PressHold(_) if self.page.mode == Mode::Tab => Handled::No,
             ScreenEvent::PressHold(_) => {
                 if matches!(card, Some(CardEvent::Hold(_))) {
                     fx.push(plx_machine::machine::Fx::App(AppFx::Content(ContentReq::ItemMenu)));
                     Handled::Yes
                 } else { Handled::No }
             }
+            ScreenEvent::Input(InputEvent { kind: InputKind::Key { key: Key::Back, edge: Edge::Down, .. }, .. })
+                if self.page.mode == Mode::Tab => self.back_tab(cx, fx),
             ScreenEvent::Input(InputEvent { kind: InputKind::Key { key: Key::Back, edge: Edge::Down, .. }, .. }) => {
                 fx.push(plx_machine::machine::Fx::App(AppFx::Content(ContentReq::Back))); Handled::Yes
             }
@@ -1083,21 +1574,43 @@ impl<H: ContentLike + CollectionLike> Screen<H> for CollectionScreen {
     }
     fn glides(&self) -> bool { true }
     fn held_step_ms(&self) -> Option<u32> { Some(crate::registry::CARD_REPEAT_MS) }
-    fn name(&self) -> &'static str { super::registry::word::COLLECTION }
+    fn name(&self) -> &'static str {
+        if self.page.mode == Mode::Tab { super::registry::word::PLAYLISTS } else { super::registry::word::COLLECTION }
+    }
     fn state(&self) -> &dyn LogicalState { self }
     fn crumb(&self, cx: &Cx<'_, H>) -> Option<std::borrow::Cow<'_, str>> {
+        // The Playlists tab is a peer on the strip, not a page pushed over another.
+        if self.page.mode == Mode::Tab { return None; }
         H::back_to(cx).map(|name| std::borrow::Cow::Owned(name.into_owned()))
+    }
+    /// The Playlists tab's top chrome tucks away as the first row scrolls off (the Library's rule).
+    fn chrome_tuck(&self) -> f32 {
+        if self.page.mode == Mode::Tab { self.page.handoff.tuck() } else { 0.0 }
+    }
+    fn holds_arrival(&self, dir: Dir) -> bool {
+        self.page.mode == Mode::Tab && self.page.regions().holds(dir)
     }
     fn prepare(&mut self, _budget: &mut plx_ui::frame::Budget, _cx: &Cx<'_, H>) {}
     fn draw(&mut self, f: &mut DrawFrame<'_, '_, H>) {
         let p = f.painter.alpha(f.page_alpha);
         self.ground.draw(p, Rect::FULL);
         self.stack.view(&self.page).paint(f);
+        // The tab's own top edge once the chrome has tucked: the Library's eased fade of the ground.
+        let tuck = self.page.handoff.tuck();
+        if self.page.mode == Mode::Tab && tuck > 0.0 {
+            let ground = self.ground.sample(Rect::FULL, SCR_W * 0.5, 0.0);
+            plx_ui::scroll_capsule::draw_top_fade(f.painter.alpha(f.page_alpha), SCR_W, ground, tuck, None);
+        }
     }
     fn render(&self) -> RenderStrategy { RenderStrategy::Page }
     fn focus_source(&self) -> FocusSource { FocusSource::Engine }
     fn hit_source(&self) -> HitSource { HitSource::Engine }
-    fn links(&self, out: &mut Vec<Link>) { out.extend(self.page.links_c.iter().copied()); }
+    /// The Playlists tab's column is the bar and the grid (`PageRegions::links`); a collection's or a
+    /// playlist's is its head and its grid.
+    fn links(&self, out: &mut Vec<Link>) {
+        if self.page.mode == Mode::Tab { self.page.regions().links(out); }
+        else { out.extend(self.page.links_c.iter().copied()); }
+    }
     fn memory_at(&self, focus: Option<plx_machine::machine::FocusKey<u32>>) -> PageMemory {
         PageMemory::Collection(self.memory(focus))
     }
@@ -1153,7 +1666,7 @@ mod tests {
 
     pub(super) fn item(rk: &str) -> PmsMovie { PmsMovie { rk: rk.into(), title: rk.into(), ..Default::default() } }
     pub(super) fn set() -> CollectionRef {
-        CollectionRef { sid: plx_plex::plex::ServerId::UNSET, rk: "50001".into(), sec: 1, tag: 7, name: "Set".into() }
+        CollectionRef { sid: plx_plex::plex::ServerId::UNSET, rk: "50001".into(), sec: 1, tag: 7, name: "Set".into(), listing: Default::default() }
     }
     fn seeded() -> (plx_data::stores::collection::CollectionStore, CollectionScreen) {
         let mut store = plx_data::stores::collection::CollectionStore::default();
@@ -1524,22 +2037,22 @@ mod tests {
         let (mut store, _) = seeded();
         store.edit_for_test(|c| { c.replace_items_for_test(vec![]); c.summary.clear(); c.status = CollectionStatus::Failed; });
         let c = store.view().current().unwrap();
-        let overlay = CollectionScreen::status_overlay(Some(c), 0, &FixtureMeasure);
+        let overlay = CollectionScreen::status_overlay(Some(c), Mode::Collection, 0, &FixtureMeasure);
         assert_eq!(overlay.glyph, Some(plx_ui::icons::Icon::ServerBadgeMinus));
         let glyph = overlay.glyph_frame().expect("a bare header leaves room for the full glyph");
         assert_eq!(glyph.h, StatusOverlay::GLYPH_SIZE);
-        assert!(glyph.y >= CollectionScreen::header_text_bottom(c, &FixtureMeasure));
+        assert!(glyph.y >= CollectionScreen::header_text_bottom(c, Mode::Collection, &FixtureMeasure));
 
         store.edit_for_test(|c| c.summary = "A long collection summary that runs on. ".repeat(40));
         let c = store.view().current().unwrap();
-        let bottom = CollectionScreen::header_text_bottom(c, &FixtureMeasure);
-        let overlay = CollectionScreen::status_overlay(Some(c), 0, &FixtureMeasure);
+        let bottom = CollectionScreen::header_text_bottom(c, Mode::Collection, &FixtureMeasure);
+        let overlay = CollectionScreen::status_overlay(Some(c), Mode::Collection, 0, &FixtureMeasure);
         if let Some(glyph) = overlay.glyph_frame() {
             assert!(glyph.y >= bottom, "glyph top {} is above the summary's bottom {bottom}", glyph.y);
         }
 
         store.edit_for_test(|c| c.status = CollectionStatus::Empty);
-        let overlay = CollectionScreen::status_overlay(store.view().current(), 0, &FixtureMeasure);
+        let overlay = CollectionScreen::status_overlay(store.view().current(), Mode::Collection, 0, &FixtureMeasure);
         assert!(overlay.glyph_frame().is_none() && overlay.kind == StatusKind::Empty,
             "an empty collection is a quiet answer, not a failure");
     }
@@ -1569,7 +2082,7 @@ mod tests {
         let c = store.view().current().unwrap();
         assert_eq!(meta_key(c), (0, true, None), "the meta line is the kind alone");
         assert!(CollectionScreen::shows_head(c));
-        let overlay = CollectionScreen::status_overlay(Some(c), 0, &FixtureMeasure);
+        let overlay = CollectionScreen::status_overlay(Some(c), Mode::Collection, 0, &FixtureMeasure);
         let f = overlay.frame;
         assert_eq!((f.x, f.y, f.w, f.h), (96.0, 460.0, 1728.0, 475.0));
         assert_eq!(overlay.caption, plx_os::i18n::msg::browse_collection_empty_c());
@@ -1583,7 +2096,7 @@ mod tests {
         store.edit_for_test(|c| { c.replace_items_for_test(vec![]); c.status = CollectionStatus::Unavailable; });
         let c = store.view().current().unwrap();
         assert!(!CollectionScreen::shows_head(c));
-        let overlay = CollectionScreen::status_overlay(Some(c), 0, &FixtureMeasure);
+        let overlay = CollectionScreen::status_overlay(Some(c), Mode::Collection, 0, &FixtureMeasure);
         assert_eq!(overlay.kind, StatusKind::Failed);
         let f = overlay.frame;
         assert_eq!((f.x, f.y, f.w, f.h), (0.0, 0.0, SCR_W, SCR_H));

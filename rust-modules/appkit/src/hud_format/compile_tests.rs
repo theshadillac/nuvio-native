@@ -50,6 +50,8 @@ fn labels() -> AppLabels {
         tab_cast_crew: msg::browse_detail_cast().to_owned(),
         next_episode: msg::widgets_next_episode().to_owned(),
         next_seconds: AppLabels::in_language(plx_os::i18n::current()).next_seconds,
+        next_item: msg::widgets_next_item().to_owned(),
+        next_item_seconds: AppLabels::in_language(plx_os::i18n::current()).next_item_seconds,
         watch_credits: msg::widgets_next_credits().to_owned(),
         skip_intro: msg::widgets_skip_intro().to_owned(),
         watch_intro: msg::widgets_watch_intro().to_owned(),
@@ -197,6 +199,32 @@ fn compiled_classic_matches_the_hand_written_layout() {
     assert_eq!(compared, frozen_languages.len() * 2 * 2 * 2 * 4, "the golden's comparisons");
     assert_eq!(FROZEN_CLASSIC_GEOMETRY.lines().count(), compared, "the frozen file holds one line per case");
     assert!(mismatches.is_empty(), "{} mismatches:\n{}", mismatches.len(), mismatches.join("\n"));
+}
+
+/// **Plyńuvio: a playlist's Play Next never widens the Up Next pill.** The compiler sizes the pill
+/// over the episode's labels and the film's together (`AppLabels::next_item`), so a film label wider
+/// than Next Episode in some language would move the frozen classic geometry above for every show.
+/// Each film label, and each of its countdown forms, is therefore no wider than the episode's in
+/// every shipped language under both measurers; a translation that breaks this fails here by name.
+#[test]
+fn a_films_up_next_labels_are_never_wider_than_the_episodes() {
+    let measures: [(&str, &dyn Measure); 2] = [("FixtureMeasure", &FM), ("ShippedMeasure", &ShippedMeasure)];
+    let mut wider = Vec::new();
+    for language in SHIPPED.iter().copied() {
+        let _language = language_on_this_thread_for_test(language);
+        let labels = AppLabels::in_language(plx_os::i18n::current());
+        let pairs = std::iter::once((&labels.next_item, &labels.next_episode))
+            .chain(labels.next_item_seconds.iter().zip(&labels.next_seconds));
+        for (item, episode) in pairs {
+            for (name, measure) in measures {
+                let (w_item, w_episode) = (measure.width_str(item, theme::size::BODY, true), measure.width_str(episode, theme::size::BODY, true));
+                if w_item > w_episode {
+                    wider.push(format!("{language:?} {name}: {item:?} ({w_item}) > {episode:?} ({w_episode})"));
+                }
+            }
+        }
+    }
+    assert!(wider.is_empty(), "a film's Up Next label is wider than the episode's:\n{}", wider.join("\n"));
 }
 
 /// **The hand-written title's right edge, frozen.** `fixtures/classic-title-right.golden.tsv` is what

@@ -77,10 +77,11 @@ fn window_snapshot(mc: MediaContainer, id: i64, sid: ServerId) -> Option<QueueWi
     let total_count = mc.play_queue_total_count;
     let selected_item_id = mc.play_queue_selected_item_id;
     let selected_item_offset = mc.play_queue_selected_item_offset;
+    let playlist = mc.play_queue_playlist_id > 0;
     let rows = mc
         .metadata
         .into_iter()
-        .map(|row| QueueRow::of(row, sid))
+        .map(|row| QueueRow::of_queue(row, sid, playlist))
         .collect();
     Some(QueueWindowSnapshot {
         version,

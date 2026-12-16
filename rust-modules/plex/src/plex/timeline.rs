@@ -125,6 +125,27 @@ impl Client {
         ))
     }
 
+    /// Plyńuvio: `POST /playQueues` building the queue from a PLAYLIST (`playlistID`), with the
+    /// item the viewer chose as its `key` and the rest shuffled when `shuffle` (the keyed item
+    /// still plays first). Its answer names the playlist (`playQueuePlaylistID`), which is what
+    /// lets its Up Next offer the playlist's films as well as its episodes. `None` when the POST
+    /// fails or its queue does not select the keyed item: the caller then builds the item's own
+    /// queue, as for any other play.
+    pub fn create_playlist_play_queue(
+        &self,
+        playlist_rk: &str,
+        rating_key: &str,
+        shuffle: bool,
+        session: &str,
+    ) -> Option<PlayQueueResult> {
+        let q = self.playback_identity(playlist_queue_query(playlist_rk, rating_key, shuffle, session));
+        let queue = self
+            .post_json(&q.build())
+            .map(|mc| PlayQueueResult::of(mc, self.id(), rating_key))
+            .filter(|queue| queue.selects(rating_key, self.id()))?;
+        Some(self.complete_before(queue))
+    }
+
     /// A queue the server says has rows before the selected one, but whose answer OPENS on the
     /// selected row (a window that starts where playback does), is read again around its selected
     /// item with the existing window read ([`Client::play_queue_window`]), so Previous is not lost
@@ -169,6 +190,19 @@ fn show_queue_query(machine_id: &str, show_rk: &str, rating_key: &str, session: 
         .str("uri", &item_uri(machine_id, show_rk))
         .str("key", &format!("/library/metadata/{rating_key}"))
         .int("shuffle", 0)
+        .int("repeat", 0)
+        .str("X-Plex-Session-Identifier", session)
+}
+
+/// The `POST /playQueues` that builds a playlist's queue: the playlist by id, the item to start
+/// on as the `key`, `shuffle` as the viewer asked. Its own function so the wire shape is graded
+/// without a server.
+fn playlist_queue_query(playlist_rk: &str, rating_key: &str, shuffle: bool, session: &str) -> QueryBuilder {
+    QueryBuilder::new("/playQueues")
+        .str("type", "video")
+        .str("playlistID", playlist_rk)
+        .str("key", &format!("/library/metadata/{rating_key}"))
+        .int("shuffle", i64::from(shuffle))
         .int("repeat", 0)
         .str("X-Plex-Session-Identifier", session)
 }
@@ -225,6 +259,13 @@ pub struct QueueRow {
     pub part: String,
     pub vcodec: String,
     pub acodec: String,
+    /// `art` — the item's landscape background. Plyńuvio: what the Up Next tile shows for a film,
+    /// whose `thumb` is a portrait poster (an episode's `thumb` is already its landscape still).
+    pub art: String,
+    /// Plyńuvio: the row belongs to a queue built from a playlist (`playQueuePlaylistID` on the
+    /// answer it came from). Such a queue is the viewer's chosen order of films and episodes, so
+    /// its Up Next offers a film as well as an episode (`route::up_next_of`).
+    pub playlist: bool,
 }
 
 impl QueueRow {
@@ -263,7 +304,15 @@ impl QueueRow {
             part,
             vcodec,
             acodec,
+            art: m.art,
+            playlist: false,
         }
+    }
+
+    /// [`QueueRow::of`] for a row of an answer whose container says whether the queue is a
+    /// playlist's (`playQueuePlaylistID`): every row of one queue shares the answer.
+    pub(super) fn of_queue(m: super::models::Metadata, sid: super::ServerId, playlist: bool) -> QueueRow {
+        QueueRow { playlist, ..QueueRow::of(m, sid) }
     }
 }
 
@@ -401,6 +450,36 @@ mod tests {
             .build();
         assert!(episode.contains("metadata%2F102") && !episode.contains("key="), "{episode}");
         assert!(episode.contains("continuous=1"), "{episode}");
+    }
+
+    /// Plyńuvio: a playlist's queue names the playlist by id (no `uri`), starts on the chosen
+    /// item (`key`) and carries the viewer's shuffle; it never asks for `continuous`.
+    #[test]
+    fn a_playlists_queue_is_asked_by_playlist_id_with_the_chosen_item_as_the_key() {
+        let ordered = playlist_queue_query("77", "102", false, "sess").build();
+        assert!(ordered.starts_with("/playQueues?"), "{ordered}");
+        assert!(ordered.contains("playlistID=77"), "{ordered}");
+        assert!(ordered.contains("key=%2Flibrary%2Fmetadata%2F102"), "{ordered}");
+        assert!(ordered.contains("shuffle=0") && ordered.contains("type=video"), "{ordered}");
+        assert!(!ordered.contains("uri=") && !ordered.contains("continuous"), "{ordered}");
+        let shuffled = playlist_queue_query("77", "102", true, "sess").build();
+        assert!(shuffled.contains("shuffle=1"), "{shuffled}");
+    }
+
+    /// Plyńuvio: every row of an answer that names a playlist (`playQueuePlaylistID`) says so,
+    /// and keeps the film's landscape art; a queue that names none marks no row.
+    #[test]
+    fn a_playlists_answer_marks_every_row_as_a_playlists() {
+        let body = |playlist: &str| format!(r#"{{"MediaContainer":{{"playQueueID":5,"playQueueSelectedItemID":1,
+            {playlist}"Metadata":[{{"playQueueItemID":1,"ratingKey":"10","type":"movie","art":"/art/10"}},
+            {{"playQueueItemID":2,"ratingKey":"11","type":"episode"}}]}}}}"#);
+        let parse = |json: String| serde_json::from_str::<super::super::models::Envelope>(&json).unwrap().media_container;
+        let q = PlayQueueResult::of(parse(body(r#""playQueuePlaylistID":77,"#)), ServerId::from_raw(1), "10");
+        assert!(q.items.iter().all(|row| row.playlist), "every row of a playlist's queue");
+        assert_eq!(q.items[0].art, "/art/10");
+        assert!(q.next.as_ref().is_some_and(|row| row.playlist && row.rk == "11"));
+        let plain = PlayQueueResult::of(parse(body("")), ServerId::from_raw(1), "10");
+        assert!(plain.items.iter().all(|row| !row.playlist), "no playlist named, none marked");
     }
 
     /// A queue body whose selected row (`playQueueSelectedItemID`) is `selected` of rows
@@ -947,13 +1026,14 @@ impl PlayQueueResult {
         // "nothing after this", not as a negative count the UI would then format.
         let remaining = (mc.play_queue_total_count - mc.play_queue_selected_item_offset - 1).max(0);
         let selected = mc.play_queue_selected_item_id;
+        let playlist = mc.play_queue_playlist_id > 0;
         // Project BY VALUE: every `Metadata` row is consumed into a `QueueRow` and its
         // Media/Part/Stream/Role tree dropped right here, on the worker. What the main thread then
         // holds for the length of the playback is a dozen scalars and strings per row.
         let items: Vec<QueueRow> = mc
             .metadata
             .into_iter()
-            .map(|m| QueueRow::of(m, sid))
+            .map(|m| QueueRow::of_queue(m, sid, playlist))
             .collect();
         let next = next_after(&items, selected, sid, rating_key).cloned();
         PlayQueueResult {

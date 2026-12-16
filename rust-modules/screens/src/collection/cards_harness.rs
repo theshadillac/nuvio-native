@@ -27,7 +27,7 @@ const ENTRY: EntryId = EntryId(9);
 
 fn item(rk: &str) -> PmsMovie { PmsMovie { rk: rk.into(), title: rk.into(), ..Default::default() } }
 fn set() -> CollectionRef {
-    CollectionRef { sid: plx_plex::plex::ServerId::UNSET, rk: "50001".into(), sec: 1, tag: 7, name: "Set".into() }
+    CollectionRef { sid: plx_plex::plex::ServerId::UNSET, rk: "50001".into(), sec: 1, tag: 7, name: "Set".into(), listing: Default::default() }
 }
 
 pub(crate) struct Harness {
@@ -37,18 +37,30 @@ pub(crate) struct Harness {
     press: f32,
     ms: u32,
     n: usize,
+    id: CollectionRef,
 }
 
 pub(crate) fn mount(n: usize) -> Box<dyn CardHarness> { Box::new(Harness::new(n)) }
 
+/// Plyńuvio: one playlist's page, and the Playlists tab: the same grid under another head.
+pub(crate) fn mount_playlist(n: usize) -> Box<dyn CardHarness> {
+    Box::new(Harness::over(n, CollectionRef::playlist(plx_plex::plex::ServerId::UNSET, "77", "Rainy day")))
+}
+pub(crate) fn mount_playlists_tab(n: usize) -> Box<dyn CardHarness> {
+    Box::new(Harness::over(n, CollectionRef::playlists(plx_plex::plex::ServerId::UNSET, "Playlists")))
+}
+
 impl Harness {
-    fn new(n: usize) -> Self {
+    fn new(n: usize) -> Self { Self::over(n, set()) }
+
+    /// The page over listing `id` (a collection, a playlist, the Playlists tab).
+    fn over(n: usize, id: CollectionRef) -> Self {
         let mut store = plx_data::stores::collection::CollectionStore::default();
-        store.run(CollectionCmd::Open { target: CollectionTarget { id: set(), want: PAGE_SIZE } }, &plx_plex::plex::ClientKeys::default());
+        store.run(CollectionCmd::Open { target: CollectionTarget { id: id.clone(), want: PAGE_SIZE } }, &plx_plex::plex::ClientKeys::default());
         store.install_for_test((0..n).map(|i| item(&format!("m{i}"))).collect(), CollectionStatus::Ready);
-        let mut screen = CollectionScreen::new(ENTRY, set());
+        let mut screen = CollectionScreen::new(ENTRY, id.clone());
         screen.page.sync(store.view().current().unwrap(), &FixtureMeasure);
-        let mut h = Self { store, screen, focus: None, press: 1.0, ms: 0, n };
+        let mut h = Self { store, screen, focus: None, press: 1.0, ms: 0, n, id };
         // the stack lays its sections out on the first event it sees
         h.step(ScreenEvent::Tick(Tick { ms: 0, dt_us: 16_667 }));
         h
@@ -101,7 +113,37 @@ pub(crate) fn collection_conforms() -> plx_ui::a11y::Namespaces {
     let _policy = crate::registry::captions::PolicyPin::default_setting();
     let h = Harness::new(8);
     namespaces.push(conform::<CollectionHost, _>(&h.screen, &h.cx()));
+    // Plyńuvio: a playlist's page is this screen too (its head's Play and Shuffle among the ids).
+    let playlist = Harness::over(8, CollectionRef::playlist(plx_plex::plex::ServerId::UNSET, "77", "Rainy day"));
+    namespaces.push(conform::<CollectionHost, _>(&playlist.screen, &playlist.cx()));
     namespaces
+}
+
+/// Plyńuvio: the Playlists tab over eight playlists, run through the same id conformance
+/// (`AppArg::Playlists`; the coverage table calls this). Its namespace is its own (`playlists`).
+pub(crate) fn playlists_conforms() -> plx_ui::a11y::Namespaces {
+    use plx_ui::a11y::conform;
+    let _guard = plx_base::testlock::serial();
+    let _policy = crate::registry::captions::PolicyPin::default_setting();
+    let tab = Harness::over(8, CollectionRef::playlists(plx_plex::plex::ServerId::UNSET, "Playlists"));
+    vec![conform::<CollectionHost, _>(&tab.screen, &tab.cx())]
+}
+
+/// The playlist's head names its two buttons by what they are, beside the grid's cards.
+#[test]
+fn a_playlists_head_names_play_and_shuffle() {
+    let _guard = plx_base::testlock::serial();
+    let _policy = crate::registry::captions::PolicyPin::default_setting();
+    let h = Harness::over(3, CollectionRef::playlist(plx_plex::plex::ServerId::UNSET, "77", "Rainy day"));
+    let all = plx_ui::a11y::listing::<CollectionHost, _>(&h.screen, &h.cx());
+    let paths: Vec<String> = all.iter().map(|a| a.path.to_string()).collect();
+    assert!(paths.iter().any(|p| p == "head.play") && paths.iter().any(|p| p == "head.shuffle"), "{paths:?}");
+}
+
+/// The Playlists tab answers its own namespace.
+#[test]
+fn the_playlists_tab_answers_accessibility_ids() {
+    assert!(!playlists_conforms().is_empty());
 }
 
 /// **The sections are named, and a member's id carries its ratingKey as the subject**: the member
@@ -194,7 +236,7 @@ impl CardHarness for Harness {
     }
     fn memory_roundtrip(&mut self) -> Result<Box<dyn CardHarness>, &'static str> {
         let mem = Screen::<CollectionHost>::memory_at(&self.screen, self.focus);
-        let mut fresh = Harness::new(self.n);
+        let mut fresh = Harness::over(self.n, self.id.clone());
         fresh.step(ScreenEvent::RestoreMemory(mem));
         fresh.screen.page.sync(fresh.store.view().current().unwrap(), &FixtureMeasure);
         let want = self.focus.ok_or("nothing focused")?;

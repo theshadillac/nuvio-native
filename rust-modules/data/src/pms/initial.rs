@@ -211,7 +211,9 @@ fn movie(m: &PmsMovie, w: &mut impl Sink) {
         // once its card is filed under that server; neither adds anything to hash.
         nuvio: _, copy_server: _,
         // Plyńuvio: a release state is a fact the shim refreshes on its own clock; it is not hashed.
-        release: _ } = m;
+        release: _,
+        // Plyńuvio: a playlist card is drawn only on the Playlists tab, which no shelf holds.
+        playlist: _ } = m;
     w.u32(sid.raw().into()); w.u64(*sec as u64); w.text(title); w.u32(*year as u32);
     w.text(rating); w.u64(*dur_ns as u64);
     for text in [part, thumb, still, art, summary, rk, vcodec, acodec] { w.text(text); }

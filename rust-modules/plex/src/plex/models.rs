@@ -85,6 +85,11 @@ pub struct MediaContainer {
         deserialize_with = "de_i64"
     )]
     pub play_queue_selected_item_offset: i64,
+    /// The playlist a queue was built from (`playQueuePlaylistID`, POST /playQueues with
+    /// `playlistID`, and every re-read of that queue); 0 for any other queue. Plyńuvio: a playlist
+    /// queue's Up Next offers its films too, not only episodes ([`super::QueueRow::playlist`]).
+    #[serde(rename = "playQueuePlaylistID", default, deserialize_with = "de_i64")]
+    pub play_queue_playlist_id: i64,
     /// /transcode/universal/decision verdict codes — Option (not defaulted 0) so the route
     /// log distinguishes "absent" from a real code, matching the old find_num scan.
     #[serde(
@@ -529,6 +534,14 @@ pub struct Metadata {
     pub parent_thumb: String,
     #[serde(default)]
     pub art: String,
+    /// Plyńuvio: a PLAYLIST row's mosaic of its members' posters (`/playlists/{id}/composite/{t}`).
+    /// A playlist the owner gave no picture sends no `thumb`, so this is its poster; other rows
+    /// send none.
+    #[serde(default, deserialize_with = "de_str")]
+    pub composite: String,
+    /// Plyńuvio: a playlist row's `playlistType` (`video`, `audio`, `photo`); empty on other rows.
+    #[serde(rename = "playlistType", default, deserialize_with = "de_str")]
+    pub playlist_type: String,
     #[serde(default, deserialize_with = "de_str")]
     pub theme: String,
     #[serde(rename = "parentTheme", default, deserialize_with = "de_str")]

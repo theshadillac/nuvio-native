@@ -37,9 +37,12 @@ pub struct StreamList {
     pub retry_after_ms: u32,
 }
 
+/// The `machineIdentifier` the in-process Nuvio backend answers as (`pmsshim`'s `MACHINE_ID`).
+pub const NUVIO_MACHINE_ID: &str = "nuvionative-pmsshim-0001";
+
 impl Client {
     pub fn is_nuvio(&self) -> bool {
-        self.machine_id() == "nuvionative-pmsshim-0001"
+        self.machine_id() == NUVIO_MACHINE_ID
             || plx_base::local_server::get().is_some_and(|s| s.origin == self.origin().base())
     }
 

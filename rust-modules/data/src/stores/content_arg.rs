@@ -24,6 +24,12 @@ impl plx_machine::machine::LogicalState for ContentArg {
             Self::Filmography { sid, key } => { c.u32(2).u32(u32::from(sid.raw())).str(key); }
             Self::Collection(id) => {
                 c.u32(3).u32(u32::from(id.sid.raw())).str(&id.rk).u64(id.sec as u64).u64(id.tag as u64).str(&id.name);
+                // Plyńuvio: a playlist link names its listing; a collection's bytes are what they were.
+                match id.listing {
+                    plx_plex::plex::collections::Listing::Collection => {}
+                    plx_plex::plex::collections::Listing::Playlist => { c.u32(1); }
+                    plx_plex::plex::collections::Listing::Playlists => { c.u32(2); }
+                }
             }
             Self::Catalog { hex } => { c.u32(4).str(&crate::watchlist::encode_hex(hex)); }
         }

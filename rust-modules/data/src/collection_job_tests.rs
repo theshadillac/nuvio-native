@@ -16,7 +16,7 @@ fn sid() -> ServerId { ServerId::from_raw(3) }
 fn holding() -> ClientKeys { ClientKeys::from_keys([(sid(), KEY)]) }
 
 fn target(rk: &str, tag: i64, name: &str, want: usize) -> CollectionTarget {
-    CollectionTarget { id: CollectionRef { sid: sid(), rk: rk.into(), sec: 1, tag, name: name.into() }, want }
+    CollectionTarget { id: CollectionRef { sid: sid(), rk: rk.into(), sec: 1, tag, name: name.into(), listing: Default::default() }, want }
 }
 
 fn open(store: &mut CollectionStore, rk: &str, keys: &ClientKeys) {
@@ -31,9 +31,9 @@ fn job_of(store: &CollectionStore, generation: u32, work: Work) -> StoreJob {
     )
 }
 
-fn header_work(rk: &str) -> Work { Work::Header { rk: rk.into() } }
+fn header_work(rk: &str) -> Work { Work::Header { rk: rk.into(), listing: Listing::Collection } }
 
-fn children_work(rk: &str, start: usize) -> Work { Work::Children { rk: rk.into(), start } }
+fn children_work(rk: &str, start: usize) -> Work { Work::Children { rk: rk.into(), start, listing: Listing::Collection } }
 
 /// The one request the store has emitted, taken apart.
 fn one(store: &mut CollectionStore) -> (Job<CollectionReq>, CollectionPort) {
@@ -259,6 +259,99 @@ fn the_admission_record_names_the_request_in_the_recorded_shape() {
     assert_eq!(req(Work::Resolve { sec: 4, tag: 77, name: "Set".into() }).admission(addr), serde_json::json!({
         "store":"collection","slot":0,"gen":4,"sid":sid,"client":7,
         "job":{"Resolve":{"sec":4,"tag":77,"name":"Set"}}}));
+}
+
+/// Plyńuvio: a playlist's and the Playlists tab's requests name their listing in the record; a
+/// collection's record above stays the shape it always was.
+#[test]
+fn a_playlist_request_names_its_listing_in_the_record() {
+    let req = |work| CollectionReq { sid: sid(), key: KEY, work };
+    let addr = collection_addr(4);
+    let sid = sid().raw();
+    assert_eq!(req(Work::Header { rk: "77".into(), listing: Listing::Playlist }).admission(addr), serde_json::json!({
+        "store":"collection","slot":0,"gen":4,"sid":sid,"client":7,"job":{"Header":{"rk":"77","listing":"Playlist"}}}));
+    assert_eq!(req(Work::Children { rk: String::new(), start: 0, listing: Listing::Playlists }).admission(addr), serde_json::json!({
+        "store":"collection","slot":0,"gen":4,"sid":sid,"client":7,"job":{"Children":{"rk":"","start":0,"listing":"Playlists"}}}));
+}
+
+/// The account's own server, as plex.tv describes it, beside a friend's share and the Nuvio backend.
+fn with_own_server(own: bool) -> ClientKeys {
+    fn described(owned: bool) -> &'static plx_plex::plex::ServerFacts {
+        Box::leak(Box::new(plx_plex::plex::ServerFacts { name: String::new(), handle: String::new(), owned, home: false, owner_id: 0 }))
+    }
+    let facts = |machine: &str, owned: bool| plx_plex::plex::ClientFacts {
+        machine_id: machine.into(), described: Some(described(owned)), source: None, stream_allowed: true };
+    let share = ServerId::from_raw(1);
+    let shim = ServerId::from_raw(2);
+    let mut rows = vec![(share, Some(KEY), facts("friend", false)),
+        (shim, Some(KEY), facts(plx_plex::plex::nuvio::NUVIO_MACHINE_ID, true))];
+    if own { rows.push((sid(), Some(KEY), facts("mine", true))); }
+    ClientKeys::captured(share, 1, 1, rows)
+}
+
+fn playlists_tab() -> CollectionTarget {
+    CollectionTarget { id: CollectionRef::playlists(ServerId::UNSET, "Playlists"), want: PAGE_SIZE }
+}
+
+/// Plyńuvio: the Playlists tab is read from the account's own server, whichever slot holds it:
+/// never the current share and never the Nuvio backend. Its header is its own, so the first
+/// request is the listing itself.
+#[test]
+fn the_playlists_tab_lists_the_own_servers_video_playlists_first() {
+    let _serial = plx_base::testlock::serial();
+    let mut store = CollectionStore::default();
+    let keys = with_own_server(true);
+    assert!(store.run(CollectionCmd::Open { target: playlists_tab() }, &keys));
+    let page = store.view().current().expect("opened");
+    assert_eq!((page.id.sid, page.header_ready(), page.title.as_str()), (sid(), true, "Playlists"));
+    store.pump(fixture_gate(), &keys);
+    plx_machine::assert_fx!(store.take_jobs(),
+        [job_of(&store, 1, Work::Children { rk: String::new(), start: 0, listing: Listing::Playlists })]);
+}
+
+/// Plyńuvio: with no own server connected the tab asks nothing and says so (Unavailable); when the
+/// server comes up the tab reads its listing then, without being opened again.
+#[test]
+fn the_playlists_tab_without_an_own_server_waits_for_one() {
+    let _serial = plx_base::testlock::serial();
+    let mut store = CollectionStore::default();
+    let none = with_own_server(false);
+    store.run(CollectionCmd::Open { target: playlists_tab() }, &none);
+    store.pump(fixture_gate(), &none);
+    plx_machine::assert_fx!(store.take_jobs(), []);
+    assert_eq!(store.view().current().unwrap().status, CollectionStatus::Unavailable);
+    store.pump(fixture_gate(), &none);
+    plx_machine::assert_fx!(store.take_jobs(), []);
+
+    let up = with_own_server(true);
+    store.pump(fixture_gate(), &up);
+    let page = store.view().current().unwrap();
+    assert_eq!((page.id.sid, page.status), (sid(), CollectionStatus::Loading));
+    plx_machine::assert_fx!(store.take_jobs(),
+        [job_of(&store, 2, Work::Children { rk: String::new(), start: 0, listing: Listing::Playlists })]);
+    assert!(!store.run(CollectionCmd::Open { target: playlists_tab() }, &up), "opening the tab again is the same listing");
+}
+
+/// Plyńuvio: one playlist reads its own header, then its items in order, each request naming the
+/// playlist's reads; a playlist and a collection with the same ratingKey are two listings.
+#[test]
+fn a_playlist_reads_its_header_then_its_items() {
+    let _serial = plx_base::testlock::serial();
+    let mut store = CollectionStore::default();
+    let keys = holding();
+    let target = CollectionTarget { id: CollectionRef::playlist(sid(), "77", "Rainy day"), want: PAGE_SIZE };
+    store.run(CollectionCmd::Open { target: target.clone() }, &keys);
+    store.pump(fixture_gate(), &keys);
+    let mut jobs = store.take_jobs();
+    assert!(jobs.len() == 1 && jobs[0] == job_of(&store, 1, Work::Header { rk: "77".into(), listing: Listing::Playlist }),
+        "a playlist's first request is its own header");
+    answer(jobs.remove(0), Landing::Header { rk: None, head: header("Rainy day", 2) });
+    store.pump(fixture_gate(), &keys);
+    plx_machine::assert_fx!(store.take_jobs(),
+        [job_of(&store, 1, Work::Children { rk: "77".into(), start: 0, listing: Listing::Playlist })]);
+    let collection = CollectionTarget { id: CollectionRef::by_rk(sid(), "77", 1, "Set"), want: PAGE_SIZE };
+    assert!(store.run(CollectionCmd::Open { target: collection }, &keys));
+    assert_eq!(store.view().current().unwrap().id.listing, Listing::Collection, "the collection replaced the playlist");
 }
 
 /// A members page read while a Mark Watched was pressed lands with the member as the server

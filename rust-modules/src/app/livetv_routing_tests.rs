@@ -1032,6 +1032,7 @@ fn warm_boot_tab_strip_is_stable_from_frame_zero_across_retoken_repoint_and_fail
         "nav.shows".to_owned(),
         "nav.tab.6".to_owned(),
         "nav.watchlist".to_owned(),
+        "nav.playlists".to_owned(),
         "nav.search".to_owned(),
     ];
 
