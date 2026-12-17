@@ -4,23 +4,23 @@
   "fork": {
     "repo": "theshadillac/nuvio-native",
     "branch": "plynuvio",
-    "sha": "921b507b0d84d6f48606ef9fd7ac516a5c4ca1f5",
-    "version": "1.1.1",
-    "checked": "2026-12-16"
+    "sha": "1b83db10c0be5658ac74db52a2e1551faeace73c",
+    "version": "1.2.0",
+    "checked": "2026-12-17"
   },
   "upstreams": {
     "nuvio": {
       "repo": "Rofocale11/nuvio-native",
       "branch": "nuvio-native",
       "reviewed_sha": "7f1c69134228b4861d8e94e7ce84850318f3450e",
-      "reviewed_on": "2026-12-16",
+      "reviewed_on": "2026-12-17",
       "latest_tag_seen": "v0.1.6"
     },
     "plyn": {
       "repo": "plyn-tv/plyn",
       "branch": "main",
-      "reviewed_sha": "c381e12332d8d8674c9ad9c1dede89526b79e08e",
-      "reviewed_on": "2026-12-16",
+      "reviewed_sha": "2dc964c29710682cfa0d073f1cc46c447be3a4c9",
+      "reviewed_on": "2026-12-17",
       "latest_tag_seen": "v0.10.1",
       "release_lines": {
         "release/v0.6": "ed2489e50d5e3a64e6ed665755fbd82091092a2f",
@@ -114,6 +114,19 @@
     "0f551fd69f0e37a6ea09349578fe6ba6c7c53d5f": "routine",
     "7f1c69134228b4861d8e94e7ce84850318f3450e": "routine",
     "30c7f68b4da18abd3d7c63bcd12e19bc9ae7fb59": "routine",
-    "f6a6b4f4fa3553c9c252bfab99c3c8c9cbf39c3b": "routine"
+    "f6a6b4f4fa3553c9c252bfab99c3c8c9cbf39c3b": "routine",
+    "09d2c58397427b143116f1b294556051cc432468": "U30",
+    "f2957ad72ce20d2426cd5ccb05fd5142a7e4c5a7": "U31",
+    "c50f968b9de3c30cd3370de18b7ba7f2d72f4dec": "U32",
+    "4f52039babb739d742fe148342490b8bb3b9a9b4": "U33",
+    "9dcda93c42052b654472672e6be5e67d1185db4a": "U33",
+    "9ca646bf2c6b82a84df9298f81034b8891c8c2dd": "U34",
+    "0f4140cc8562ef85cddc8d7e97975117ee535908": "U34",
+    "2cbdb93711ae70504cf21f3b5f5c5abc52190168": "U34",
+    "3212532beaf043aaf7a712e0875165e75bbafad3": "U35",
+    "dbb9177eb2fd080dddf5adec02b1cb3492389401": "U36",
+    "4a2089a19d08b6c4d477ce2722b93004203e368d": "U17",
+    "cb18311707ba6690532dee0cf7005f88245d583c": "routine",
+    "2dc964c29710682cfa0d073f1cc46c447be3a4c9": "routine"
   }
 }

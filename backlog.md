@@ -26,10 +26,10 @@ Stephen's, in this order; adapted from Lume's on 2026-12-13. If Stephen edits th
 
 The scout rewrites this section every run.
 
-- Nuvio Native: 45 commits waiting since Plyńuvio's base (9fd0a3b), now released as [v0.1.6](https://github.com/Rofocale11/nuvio-native/releases/tag/v0.1.6) (play opens sooner, in-process trailers, seedpipe engine, PostersPlus, exit-crash fix).
-- Trial merge today: conflicts in 10 files: ipkroot/ctl/control, pkg/appinfo.json, Cargo.toml, Cargo.lock (identity/version, expected), app/bridge.rs, app/nuvio.rs, brand.json, screens/src/legal.rs, plus media/src/player/pump.rs and plex/session/prefs_tests.rs (Nuvio Native's own cherry-picks of U24/#1729 next to Plyńuvio's U01-U03/U23).
-- Plyńuvio moved to 921b507 (v1.1.1: U01-U03, U23).
-- Płyń: latest release still v0.10.1; release lines unchanged. Nuvio Native is 40 Płyń commits behind (last full Płyń merge 1fb66a9, 7 Dec; it cherry-picked #1723, #1729, #1731, #1734, #1744 and the hero vignette trio).
+- Nuvio Native: no new commits today; still 45 waiting since Plyńuvio's base (9fd0a3b), released as [v0.1.6](https://github.com/Rofocale11/nuvio-native/releases/tag/v0.1.6).
+- Trial merge today: conflicts in the same 10 files: ipkroot/ctl/control, pkg/appinfo.json, Cargo.toml, Cargo.lock, brand.json, legal.rs (identity/version, expected), app/bridge.rs, app/nuvio.rs, media/src/player/pump.rs, plex/session/prefs_tests.rs.
+- Plyńuvio moved to 1b83db1 (v1.2.0: Plex playlists tab and playlist pages).
+- Płyń: latest release still v0.10.1; release lines unchanged. Nuvio Native is 53 Płyń commits behind (last full Płyń merge 1fb66a9, 7 Dec, plus cherry-picks).
 
 ## New from the scout
 
@@ -48,6 +48,7 @@ New finds waiting for Stephen. The scout adds rows here (about 8 at most).
 | U22 | 2 | Heads-up | Medium | Nuvio | PostersPlus posters and landscape Continue Watching covers | Nuvio-side posters switch from BetterPosters to a public PostersPlus service with the Nuvio owner's chosen style (score line, tinted vignette), and Continue Watching cards get PostersPlus landscape covers. Touches poster.rs, shim_backend.rs, brand.json and legal.rs, the last two conflicting in today's trial merge. At merge time check that Plyńuvio's Plex/Nuvio source marks and its branding still draw right, and decide whether you want this look. | [ae2b1309](https://github.com/Rofocale11/nuvio-native/commit/ae2b1309c867ac8a5173419c1af92c5bbe18f394) | 2026-12-15 | New |
 | U27 | 2 | Next upstream merge | Low | Płyń | Plex Home: no blank or duplicate rows | Home showed blank scrollable rows for released shelves of unpinned libraries and duplicate library rows when the server repeated a hub; shelves are now filtered by the Favorites pin and hub lists deduplicated (also fixes Section Hubs). Five files in the Plex data layer; pms.rs is one Plyńuvio changed, but a trial cherry-pick is clean. Not in Nuvio Native yet. | [c381e123](https://github.com/plyn-tv/plyn/commit/c381e12332d8d8674c9ad9c1dede89526b79e08e), [#1745](https://github.com/plyn-tv/plyn/pull/1745) | 2026-12-16 | New |
 | U28 | 2 | Next upstream merge | Medium | Nuvio | Play opens as soon as a stream is ready | Pressing Play no longer waits up to 2.5 s for subtitle addons, a 3 s skip-marker deadline or cast fill: the play read uses caches only and late subtitles and markers land in the playing item in the background. Overlaps seven files Plyńuvio changed (bridge.rs, shim_pms.rs, metadata stores, player screen). | [9d99ac3b](https://github.com/Rofocale11/nuvio-native/commit/9d99ac3b5f66126ddd317127035d829351eff3d5) | 2026-12-16 | New |
+| U30 | 1 | Bring in now | Medium | Płyń | Automatic quality switch no longer ends playback | When Automatic quality dropped from Original to HLS (or back), the old stream's demuxer signalled end-of-file while the server was still preparing the new one, so the buffer drained, the TV reported end of stream and the player closed to the detail page as if the file had finished. Now a route handoff is a stop, not an end, and the player only ends when nothing is left in flight. Four files in the player core (engine.rs, ff.rs overlap Plyńuvio's diff); trial cherry-pick onto plynuvio is clean. Not in Nuvio Native yet. | [09d2c583](https://github.com/plyn-tv/plyn/commit/09d2c58397427b143116f1b294556051cc432468), [#1752](https://github.com/plyn-tv/plyn/pull/1752) | 2026-12-17 | New |
 
 ## Decided
 
