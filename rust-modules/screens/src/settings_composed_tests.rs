@@ -571,14 +571,16 @@ fn a_real_push_seats_the_new_page_fresh_and_a_pop_restores_the_row_that_opened_i
 fn playback_picker_seats_the_saved_option_and_restores_its_parent_row() {
     let _g = plx_base::testlock::serial();
     let _sess = seated_scratch_session("composed-playback-picker-seat");
-    // Fork Nuvio: the Default-quality row is hidden on this fork; the first Playback row is
-    // Dolby Vision (key 11) and its picker still exercises the same parent/picker seat separation.
+    // Fork Nuvio: this exercises the parent/picker seat separation on the Dolby Vision row
+    // (key 11). Plyńuvio: Quality and Direct Play are listed above it again, so it is the third row.
     for back in [Key::Back, Key::Left] {
         let (mut d, mut rig, id) = consent_opened(SettingsPage::Playback);
         rig.preferences = Some(plx_plex::plex::session::ProfilePrefs {
             dolby_vision_mode: Some(plx_plex::plex::session::DolbyVisionMode::Off), ..Default::default() });
-        // A real DOWN/UP gives the engine an explicit parent cursor at the first visible row.
+        // Real DOWNs and an UP give the engine an explicit parent cursor on the Dolby Vision row.
         frame(&mut d, &mut rig, 32, vec![key(Key::Down, tick(32))]);
+        frame(&mut d, &mut rig, 36, vec![key(Key::Down, tick(36))]);
+        frame(&mut d, &mut rig, 40, vec![key(Key::Down, tick(40))]);
         frame(&mut d, &mut rig, 48, vec![key(Key::Up, tick(48))]);
         assert_eq!(d.focus(), Some(FocusKey { entry: id, elem: 11 }));
         frame(&mut d, &mut rig, 64, vec![key(Key::Ok, tick(64))]);

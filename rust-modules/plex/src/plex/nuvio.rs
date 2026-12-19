@@ -48,8 +48,13 @@ impl Client {
 
     /// `retry` asks the shim to drop this item's stream slot and fan out again now,
     /// bypassing the fault backoff. A normal poll leaves the slot alone.
+    ///
+    /// A real Plex server (Plyńuvio plays both) has no Nuvio streams: it answers an empty,
+    /// finished list, never `None`. `None` is the shim's refusal, which the player's `…` menu
+    /// keeps a Streams/Retry drill-in for in the Quality row's place, so answering it for a Plex
+    /// title took that title's only quality control away.
     pub fn nuvio_streams(&self, rk: &str, retry: bool) -> Option<StreamList> {
-        if !self.is_nuvio() { return None; }
+        if !self.is_nuvio() { return Some(StreamList { complete: true, ..StreamList::default() }); }
         let mut q = QueryBuilder::new("/nuvio/streams").str("ratingKey", rk);
         if retry { q = q.int("retry", 1); }
         let path = q.build();
@@ -200,5 +205,22 @@ mod tests {
         assert!(super::home_catalogs().is_empty());
         assert!(!super::home_catalogs_custom());
         assert!(!super::set_home_catalogs(vec!["a".into()], Vec::new()));
+    }
+
+    /// Plyńuvio plays Plex titles too, and the player's `…` menu asks for the playing item's
+    /// streams whatever the server. A Plex server has none: that is an empty, finished answer, not
+    /// a refusal. A refusal (`None`) is what a failed shim read looks like, and the menu then
+    /// offers its Streams/Retry drill-in in the Quality row's place, which left a Plex title with
+    /// no way to change its quality (2026-12-19: stuck at 1080p · 8 Mbps).
+    #[test]
+    fn a_plex_server_answers_no_streams_rather_than_refusing() {
+        let _g = plx_base::testlock::serial();
+        let sid = crate::plex::register_for_test("plex-not-nuvio", "127.0.0.1", 1, "token", "plex-not-nuvio-client");
+        let client = crate::plex::client_for(sid).expect("registered");
+        assert!(!client.is_nuvio(), "rig: an ordinary Plex server");
+        let list = client.nuvio_streams("103799", false).expect("an answer, not a refusal");
+        assert!(list.streams.is_empty(), "a Plex server has no Nuvio streams");
+        assert!(list.complete, "and nothing more is coming, so the menu stops polling");
+        assert!(!list.failed && !list.faulted, "and nothing failed");
     }
 }

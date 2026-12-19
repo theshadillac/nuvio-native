@@ -622,11 +622,13 @@ fn groups_of(kind: Kind) -> [(&'static str, &'static [PickerKind]); 3] {
 /// seats its top row.
 fn shown(field: PickerKind, inputs: &FieldListInputs<'_>) -> bool {
     match field {
-        // Fork Nuvio: the in-process PMS shim has no transcoder and forces Original quality,
-        // so these three PMS-facing controls cannot change a Nuvio stream at all. Hide their ROWS
-        // only — the pickers, media settings, strings and constants stay (the picker for `Quality`
-        // is still booted by the FPS scene, and the canonical SHAPE must not move).
-        PickerKind::Quality | PickerKind::DirectPlay | PickerKind::UriEngine => false,
+        // Fork Nuvio: the in-process PMS shim has no transcoder and forces Original quality, so the
+        // URI engine cannot change a Nuvio stream at all. Hide its ROW only — the picker, media
+        // setting, strings and constants stay (the canonical SHAPE must not move).
+        // Plyńuvio: Quality and Direct Play are listed again. They do nothing to a Nuvio stream,
+        // but Plyńuvio also plays Plex titles, where both decide what plays, and a ceiling saved
+        // from the player or the failure screen must have a way back to Original.
+        PickerKind::UriEngine => false,
         // Fork Nuvio: upstream's RemoteControl row drives the companion receiver, a surface this
         // fork does not offer (no remote-control pairing on Nuvio content). Hidden the same way:
         // the row goes, the setting and its wiring stay for the day it is offered.

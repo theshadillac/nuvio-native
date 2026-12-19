@@ -237,19 +237,19 @@ fn the_field_list_shows_the_value_a_picker_committed_after_the_pop() {
 }
 
 /// The local fields have no snapshot to publish: the list re-reads the session values on its tick.
-/// Fork Nuvio: the hidden Default-quality row is gone, so this pins the same behaviour on the
-/// first still-listed local row (Dolby Vision); the quality picker itself is tested directly in
-/// `picker_tests.rs` and its `field_readout` remains available below.
+/// Fork Nuvio: this pins the behaviour on a local row (Dolby Vision); the quality picker itself is
+/// tested directly in `picker_tests.rs` and its `field_readout` remains available below.
+/// Plyńuvio: Quality and Direct Play are listed again above it, so Dolby Vision is the third value.
 #[test]
 fn the_field_list_rereads_a_local_value_a_picker_committed() {
     let _serial = plx_base::testlock::serial();
     let _session = plx_plex::plex::session::TempSession::new("pref-parent-local");
     let mut parent = PreferencesPage::new(EntryId(0), Kind::Playback, &crate::registry::capture_fixture());
-    let before = parent.state.values[0].clone();
+    let before = parent.state.values[2].clone();
     drive_preferences(&mut parent, tick(), 0,
         plx_plex::plex::session::ProfilePrefs { dolby_vision_mode: Some(plx_plex::plex::session::DolbyVisionMode::Off), ..Default::default() });
-    assert_ne!(parent.state.values[0], before);
-    assert_eq!(parent.state.values[0], plx_os::i18n::msg::settings_playback_dolby_vision_off());
+    assert_ne!(parent.state.values[2], before);
+    assert_eq!(parent.state.values[2], plx_os::i18n::msg::settings_playback_dolby_vision_off());
     // The retained Quality picker still reads the quality the session publishes.
     assert_eq!(field_readout(PickerKind::Quality, Quality::P480, DirectPlayMode::Auto, None, crate::registry::empty_fixture()), Quality::P480.label());
 }
@@ -592,8 +592,9 @@ fn video_and_playback_lists_video_player_and_up_next() {
     let granted = MarkerPrefsView { scope: 1, intro_granted: true, credits_granted: true, ..Default::default() };
     let all = FieldListInputs { marker_prefs: granted, ..inputs_of(Kind::Playback, None) };
     assert_eq!(fields_of(&all), vec![
-        // Fork Nuvio: Quality / Direct Play / Uri Engine are hidden (no shim transcoder), so
-        // they are absent here; there is no rating-source picker any more.
+        // Fork Nuvio: the Uri Engine is hidden (no shim transcoder), and there is no
+        // rating-source picker any more. Plyńuvio: Quality and Direct Play are listed (Plex titles).
+        PickerKind::Quality, PickerKind::DirectPlay,
         PickerKind::DolbyVision,
         // Fork Nuvio: Audio Conversion sits directly below Dolby Vision.
         PickerKind::AudioConversion,
@@ -612,16 +613,20 @@ fn video_and_playback_lists_video_player_and_up_next() {
     assert_eq!(["Video", "Player", "Up next"], [msg::settings_playback_group_video(), msg::settings_playback_group_player(), msg::settings_playback_group_up_next()]);
 }
 
-/// Fork Nuvio: exactly the three PMS-facing playback controls are hidden on this fork, and every
-/// other Playback row stays listed. The picker machinery for the hidden fields is deliberately kept
-/// (the FPS scene boots `picker-quality` directly), so the test also proves that path still resolves.
+/// Fork Nuvio: the URI engine is the one PMS-facing playback control hidden on this fork, and every
+/// other Playback row stays listed. The picker machinery for the hidden field is deliberately kept,
+/// so the test also proves that path still resolves.
+///
+/// Plyńuvio: Quality and Direct Play are listed again. Nuvio Native hid them because its shim always
+/// plays the Original, but Plyńuvio also plays Plex titles, where both decide what plays; with the
+/// rows hidden a saved 1080p · 8 Mbps ceiling had no way back to Original (2026-12-19).
 #[test]
-fn fork_hides_only_quality_direct_play_and_uri_engine_rows() {
+fn fork_hides_only_the_uri_engine_row() {
     let _serial = plx_base::testlock::serial();
     let granted = MarkerPrefsView { scope: 1, intro_granted: true, credits_granted: true, ..Default::default() };
     let inputs = FieldListInputs { marker_prefs: granted, ..inputs_of(Kind::Playback, None) };
     let fields = fields_of(&inputs);
-    for hidden in [PickerKind::Quality, PickerKind::DirectPlay, PickerKind::UriEngine] {
+    for hidden in [PickerKind::UriEngine] {
         assert!(!fields.contains(&hidden), "{hidden:?} must not be listed on this fork");
         let key = RowId::Field(hidden).key().0;
         let mut form: FormTable<RowId, Action, SettingsPage> = FormTable::new(BAND);
@@ -631,7 +636,7 @@ fn fork_hides_only_quality_direct_play_and_uri_engine_rows() {
         assert!(!field_options(hidden, Quality::Original, DirectPlayMode::Auto, None).is_empty(), "{hidden:?} picker is retained");
         assert_eq!(hidden.parent(), SettingsPage::Playback);
     }
-    for visible in [PickerKind::DolbyVision, PickerKind::AudioConversion, PickerKind::SkipBack, PickerKind::SkipInterval, // Fork Nuvio: AudioConversion is listed (below Dolby Vision); Plyńuvio: Skip back
+    for visible in [PickerKind::Quality, PickerKind::DirectPlay, PickerKind::DolbyVision, PickerKind::AudioConversion, PickerKind::SkipBack, PickerKind::SkipInterval, // Fork Nuvio: AudioConversion is listed (below Dolby Vision); Plyńuvio: Skip back
         PickerKind::InstantDpadSeeking, PickerKind::HdrOverlay, PickerKind::IntroSkip,
         PickerKind::CreditsSkip, PickerKind::NextEpisode, PickerKind::DeckPress] {
         assert!(fields.contains(&visible), "{visible:?} must still be listed");
@@ -651,7 +656,7 @@ fn fork_p2p_toggle_reads_published_input_and_writes_the_flip() {
         assert_eq!(page.state.values.last().map(String::as_str), Some(if on {
             plx_os::i18n::msg::settings_playback_p2p_on()
         } else { plx_os::i18n::msg::settings_playback_p2p_off() }));
-        assert!(page.form.index_of(&RowId::Field(PickerKind::Quality)).is_none(), "the hidden rows stay hidden");
+        assert!(page.form.index_of(&RowId::Field(PickerKind::UriEngine)).is_none(), "the hidden row stays hidden");
 
         let key = RowId::P2pToggle.key().0;
         let mut cx = context(key);
@@ -675,8 +680,9 @@ fn intro_and_credits_skip_rows_follow_their_grants_in_the_player_group() {
     let _serial = plx_base::testlock::serial();
     let none = inputs_of(Kind::Playback, None);
     assert_eq!(fields_of(&none), vec![
-        // Fork Nuvio: Quality / Direct Play / Uri Engine are hidden; there is no rating-source
-        // picker any more. Audio Conversion sits directly below Dolby Vision.
+        // Fork Nuvio: the Uri Engine is hidden; there is no rating-source picker any more.
+        // Audio Conversion sits directly below Dolby Vision. Plyńuvio: Quality and Direct Play are listed.
+        PickerKind::Quality, PickerKind::DirectPlay,
         PickerKind::DolbyVision,
         PickerKind::AudioConversion,
         PickerKind::SkipBack, // Plyńuvio

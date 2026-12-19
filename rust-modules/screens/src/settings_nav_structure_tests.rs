@@ -124,8 +124,10 @@ fn every_playback_field_pushes_its_picker() {
         // Fork Nuvio: the rating-source picker was removed (every provider shows together);
         // upstream's reordered groups are kept. The Quality / Direct Play / Uri Engine rows
         // are hidden on this fork (no shim transcoder), and so is RemoteControl (the companion
-        // surface is not offered on Nuvio content).
-        [SettingsPage::Picker(PickerKind::DolbyVision),
+        // surface is not offered on Nuvio content). Plyńuvio: Quality and Direct Play are listed
+        // again, because Plyńuvio also plays Plex titles.
+        [SettingsPage::Picker(PickerKind::Quality), SettingsPage::Picker(PickerKind::DirectPlay),
+         SettingsPage::Picker(PickerKind::DolbyVision),
          // Fork Nuvio: Audio Conversion sits directly below Dolby Vision.
          SettingsPage::Picker(PickerKind::AudioConversion),
          // Plyńuvio: Skip back, then Skip forward (upstream's Skip interval).
@@ -133,7 +135,7 @@ fn every_playback_field_pushes_its_picker() {
          SettingsPage::Picker(PickerKind::SkipInterval), SettingsPage::Picker(PickerKind::InstantDpadSeeking), SettingsPage::Picker(PickerKind::HdrOverlay),
          SettingsPage::PlayerHud,
          SettingsPage::Picker(PickerKind::NextEpisode), SettingsPage::Picker(PickerKind::DeckPress)],
-        "Video: Dolby Vision, Audio Conversion. Player: skip back, skip forward, D-pad seeking, HDR overlay, the HUD page. Up next: next episode, continue watching");
+        "Video: Quality, Direct Play, Dolby Vision, Audio Conversion. Player: skip back, skip forward, D-pad seeking, HDR overlay, the HUD page. Up next: next episode, continue watching");
     assert_every_nav_item_pushes_exactly_its_dest("playback", &items, &|| consent_opened(SettingsPage::Playback));
 }
 
@@ -424,11 +426,11 @@ fn every_pushed_picker_opens_on_its_checked_line_and_pops_to_its_row() {
         other => panic!("{other:?} is not a local picker"),
     };
     let playback = super::super::preferences::nav_items_for_test(super::super::preferences::Kind::Playback, None);
-    // Fork Nuvio: upstream's RemoteControl row is hidden like Quality, Direct Play and Playback
-    // Engine, and there is no rating-source picker any more, so the count is 9: six pickers
-    // (incl. Audio Conversion below Dolby Vision, and Plyńuvio's Skip back), the HUD page and
-    // two Up-next pickers.
-    assert_eq!(playback.len(), 9, "every visible Playback picker and the Player HUD page are in the table: {playback:?}");
+    // Fork Nuvio: upstream's RemoteControl row is hidden like the Playback Engine, and there is
+    // no rating-source picker any more, so the count is 11: eight pickers (Plyńuvio's Quality and
+    // Direct Play, Audio Conversion below Dolby Vision, and Plyńuvio's Skip back), the HUD page
+    // and two Up-next pickers.
+    assert_eq!(playback.len(), 11, "every visible Playback picker and the Player HUD page are in the table: {playback:?}");
     assert_eq!(playback.iter().filter(|(_, d)| *d == SettingsPage::PlayerHud).count(), 1, "the Player HUD row is the one that is not a picker");
     for &(row, dest) in playback.iter().filter(|(_, d)| *d != SettingsPage::PlayerHud) {
         let SettingsPage::Picker(kind) = dest else { panic!("a Playback row pushes a picker: {dest:?}") };

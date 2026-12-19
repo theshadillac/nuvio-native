@@ -382,6 +382,16 @@ mod tests {
 
     /// A refused shim answer is a fault too; the old code ended polling on an empty picker.
     #[test]
+    fn a_plex_titles_empty_answer_leaves_the_quality_row_in_place() {
+        // What a Plex server answers (`Client::nuvio_streams`): nothing, and nothing more coming.
+        let mut menu = StreamMenu::default();
+        let _ = menu.arm();
+        assert!(!menu.land(Some(plx_plex::plex::nuvio::StreamList { complete: true, ..Default::default() })));
+        assert!(!menu.offered(), "no Streams drill-in, so the root keeps the Quality row");
+        assert!(!menu.should_request(), "and the menu stops asking");
+    }
+
+    #[test]
     fn a_refused_answer_keeps_a_retryable_picker() {
         let mut menu = StreamMenu::default();
         assert!(!menu.land(None));
