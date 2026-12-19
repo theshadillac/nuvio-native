@@ -6,21 +6,21 @@
     "branch": "plynuvio",
     "sha": "1b83db10c0be5658ac74db52a2e1551faeace73c",
     "version": "1.2.0",
-    "checked": "2026-12-18"
+    "checked": "2026-12-19"
   },
   "upstreams": {
     "nuvio": {
       "repo": "Rofocale11/nuvio-native",
       "branch": "nuvio-native",
       "reviewed_sha": "7f1c69134228b4861d8e94e7ce84850318f3450e",
-      "reviewed_on": "2026-12-18",
+      "reviewed_on": "2026-12-19",
       "latest_tag_seen": "v0.1.6"
     },
     "plyn": {
       "repo": "plyn-tv/plyn",
       "branch": "main",
-      "reviewed_sha": "f755f95d0d14c34d5bd0a3c681bc4378b402087c",
-      "reviewed_on": "2026-12-18",
+      "reviewed_sha": "7bbcf2494b4e9e19fa92dee7538515c1de768bce",
+      "reviewed_on": "2026-12-19",
       "latest_tag_seen": "v0.10.1",
       "release_lines": {
         "release/v0.6": "ed2489e50d5e3a64e6ed665755fbd82091092a2f",
@@ -132,6 +132,11 @@
     "a100efca45cf5abaa7350781aad4e9bcae20b290": "U34",
     "7578d783b3ebd3cb8f74603af1b88b43c9a18a51": "U34",
     "552238f8da6900f642c271abe0502f479c2acc42": "routine",
-    "f755f95d0d14c34d5bd0a3c681bc4378b402087c": "U37"
+    "f755f95d0d14c34d5bd0a3c681bc4378b402087c": "U37",
+    "1a77cd538b4b58bde6a2e911ff8f83f4a8e80759": "U38",
+    "266d1fb094eaec85a71fd461d73c88ef9ec835a5": "held: table full (digest 2026-12-19)",
+    "8d62c5aa9abaf396ab62bf551a86ff8bee513a60": "held: table full (digest 2026-12-19)",
+    "00ba0b4d4b59b28819378cc51c65eaf9ca551d0f": "U39",
+    "7bbcf2494b4e9e19fa92dee7538515c1de768bce": "U40"
   }
 }
