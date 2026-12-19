@@ -41,8 +41,9 @@ decode — are named in the last section and are not counted as fork additions.
   silently falling back. Debrid-resolved HTTP URLs play directly.
 - Settings > Playback has a P2P switch (on when the key is absent) and settings for the engine;
   no server-address row is needed. Settings > Addons lists installed addons and lets the viewer
-  enable or disable them. Upstream's Quality, Direct Play and Playback engine rows are hidden,
-  not deleted, so older stored preferences still read back.
+  enable or disable them. Upstream's Playback engine row is hidden, not deleted, so older stored
+  preferences still read back. Plyńuvio lists upstream's Quality and Direct Play rows again: they
+  do nothing to a Nuvio stream, but Plyńuvio also plays Plex titles, where both decide what plays.
 - Addon configuration and every durable record live in **one `nuvio.redb`** under the app's data
   directory. There is no DB8 record, no `plxstorage` helper and no database/keymanager permission
   grant in the package. Unreadable canonical records are quarantined and read as missing.
