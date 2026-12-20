@@ -236,8 +236,45 @@ fn the_header_row_stands_at_148_and_the_grid_starts_at_244() {
     assert!(tile.y <= layout::LIBRARY_GRID_TOP && tile.y + tile.h > layout::LIBRARY_GRID_TOP, "the first tile stands on that row");
 }
 
+/// Plyńuvio: **a Plex library carries "Collections ›" before Recommended, and it opens the library's
+/// Collections page; a Nuvio library, and a server the host has not named, do not.** The audit of
+/// what Nuvio hid from Plex titles (2026-12-19): with the control gone and Collections left out of
+/// the Show list, a Plex library's collections could not be reached at all.
+#[test]
+fn a_plex_library_carries_collections_and_opens_its_collections_page() {
+    let _guard = plx_base::testlock::serial();
+    let (mut fixture, mut page, mut engine) = grid_page_with_catalogs(1, Vec::new(), None);
+    assert_eq!(page.toolbar_elems(), [RECOMMENDED, SORTFILTER], "a server the host has not named is not known to be Plex");
+
+    let sid = plx_plex::plex::ServerId::UNSET;
+    fixture.inputs.servers = std::sync::Arc::new(vec![(plx_plex::plex::nuvio::NUVIO_MACHINE_ID.into(), sid)]);
+    page.sync(&fixture.cx(&engine));
+    assert_eq!(page.toolbar_elems(), [RECOMMENDED, SORTFILTER], "a Nuvio library has no collections to open");
+
+    fixture.inputs.servers = std::sync::Arc::new(vec![("0123456789abcdef-plex-server".into(), sid)]);
+    page.sync(&fixture.cx(&engine));
+    assert_eq!(page.toolbar_elems(), [COLLECTIONS, RECOMMENDED, SORTFILTER]);
+    let left = page.header.row().unwrap().page.spec().left.clone();
+    let control = left.iter().find(|item| item.a11y == Some("collections")).expect("the control is on the row");
+    assert_eq!(control.label, plx_os::i18n::msg::library_header_collections());
+    assert!(control.place && control.value.is_none(), "a place with a chevron and no count");
+    assert!(page.probe_header_stops().contains(&("collections", COLLECTIONS)));
+
+    engine.set(OWNER, page.key(COLLECTIONS), Some(LIBRARY_GROUP), By::Dir);
+    let apps = fixture.step(&mut page, &mut engine, ScreenEvent::Activate(COLLECTIONS));
+    assert!(apps.iter().any(|fx| matches!(fx, AppFx::Library(LibraryReq::OpenListing { listing: Listing::Collections, .. }))),
+        "OK opens the Collections page");
+
+    // A library that advertises addon catalogs is Nuvio's, whatever its server answers as.
+    let (mut nuvio, mut page, engine) = grid_page(1);
+    nuvio.inputs.servers = fixture.inputs.servers.clone();
+    page.sync(&nuvio.cx(&engine));
+    assert_eq!(page.toolbar_elems(), [CATALOGS, RECOMMENDED, SORTFILTER]);
+}
+
 /// **The Catalogs control is on the row only when the section advertised catalogs**, and no
 /// "Collections" label is drawn anywhere: the fabricated count control was deleted with the probe.
+/// (Plyńuvio: a Plex library's own "Collections ›" is the case above's; this host names no server.)
 #[test]
 fn the_catalogs_control_is_on_the_row_only_when_the_section_advertises_catalogs() {
     let _guard = plx_base::testlock::serial();

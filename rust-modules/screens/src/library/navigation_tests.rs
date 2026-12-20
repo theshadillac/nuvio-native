@@ -12,6 +12,8 @@ struct Views<'a> {
     listing: plx_data::stores::browse::ListingView<'a>,
     directory: plx_data::stores::browse::DirectoryView<'a>,
     hubs: plx_data::stores::browse::HubsView<'a>,
+    // Plyńuvio: the host's published inputs, so a case can name its servers (`ScreenInputs::servers`).
+    inputs: &'a crate::registry::ScreenInputs,
 }
 impl Host for TestHost {
     type Arg = FixtureArg;
@@ -23,8 +25,8 @@ impl Host for TestHost {
     type Memory = PageMemory;
 }
 impl crate::registry::ScreenInputsLike for TestHost {
-    fn screen_inputs<'a>(_cx: &Cx<'a, Self>) -> &'a crate::registry::ScreenInputs {
-        crate::registry::empty_fixture()
+    fn screen_inputs<'a>(cx: &Cx<'a, Self>) -> &'a crate::registry::ScreenInputs {
+        cx.views.inputs
     }
 }
 
@@ -50,6 +52,7 @@ struct Fixture {
     hubs: plx_data::stores::browse::HubsSnapshot,
     sections: Vec<plx_data::stores::browse::SectionView>,
     epoch: u32,
+    inputs: crate::registry::ScreenInputs,
 }
 impl Fixture {
     fn new(libraries: usize, items: usize, shelves: usize) -> Self {
@@ -91,6 +94,7 @@ impl Fixture {
             _stores: stores,
             sections,
             epoch,
+            inputs: crate::registry::empty_fixture().clone(),
         };
         fixture.publish(0, items);
         fixture
@@ -139,6 +143,7 @@ impl Fixture {
                 listing: self.listing.view(),
                 directory: self.directory.view(),
                 hubs: self.hubs.view(),
+                inputs: &self.inputs,
             },
             tick: Tick::default(),
             measure: &FixtureMeasure,

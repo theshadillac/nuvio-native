@@ -67,7 +67,7 @@ use identity::{KeyRegistry, KeyRegion, region_of_elem};
 use layout::{Layout, Block, CONTENT_TOP};
 // Fork Nuvio: the Catalogs control replaces the fabricated Collections count; the
 // library-options ("…") pill is gone, so `MORE` has no element and no menu.
-use toolbar::{CATALOGS, CRUMB_ROOT, RECOMMENDED, SORTFILTER};
+use toolbar::{CATALOGS, COLLECTIONS, CRUMB_ROOT, RECOMMENDED, SORTFILTER};
 #[cfg(test)]
 use layout::COLS;
 use parts::{GridPart, RailPart, GRID_GROUP, RAIL_GROUP};
@@ -269,6 +269,12 @@ pub struct LibraryScreen {
     /// re-points it), another library's never is.
     // Fork Nuvio: replaces the collections count with the addon-catalog selector.
     catalogs: bool,
+    /// Plyńuvio: is the library on view a PLEX library (its server is not the Nuvio shim, and it
+    /// advertises no addon catalogs)? Only then does the row carry "Collections ›".
+    /// `LibraryScreen::refresh_header` reads it each `sync` from the section's server and the host's
+    /// published server identities (`ScreenInputs::servers`); a section whose server the host has not
+    /// named yet is not one.
+    plex_library: bool,
     /// The Collections page's header carries the Sort control (the server declared two or more
     /// sorts for the collections listing). A projection of `header`, read by `toolbar_elems`.
     collections_sort: bool,
@@ -375,7 +381,7 @@ impl LibraryScreen {
                 MasterDetailGroups { master: RAIL_GROUP, detail: GRID_GROUP },
                 MasterDetailPolicy::new(MasterSide::Right, Follow::Live), Regions,
             ),
-            libraries: Vec::new(), folded: Vec::new(), header: plx_ui::page_header::RowCache::new(), header_capsules: plx_ui::widgets::TabStrip::new(), header_pop: plx_ui::widgets::CtlPop::new(), header_swap: plx_ui::page_header::HeaderSwap::new(), header_of: None, catalogs: false, collections_sort: false, collections_asked: None,
+            libraries: Vec::new(), folded: Vec::new(), header: plx_ui::page_header::RowCache::new(), header_capsules: plx_ui::widgets::TabStrip::new(), header_pop: plx_ui::widgets::CtlPop::new(), header_swap: plx_ui::page_header::HeaderSwap::new(), header_of: None, catalogs: false, plex_library: false, collections_sort: false, collections_asked: None,
             type_before_collections: None, unfiltered: None, filtered: None,
             switched: false, enter_remembered: false, section: None, epoch: None, query: None, grid_reset_pending: false,
             layout, target_layout: layout,
@@ -424,6 +430,7 @@ impl LibraryScreen {
     pub fn probe_header_stops(&self) -> Vec<(&'static str, u32)> {
         self.header_elems().into_iter().map(|elem| (match elem {
             toolbar::CATALOGS => "catalogs",
+            toolbar::COLLECTIONS => "collections",
             toolbar::RECOMMENDED => "recommended",
             toolbar::SORTFILTER => "sort",
             toolbar::CRUMB_ROOT => "crumb",
@@ -1062,6 +1069,8 @@ impl LibraryScreen {
             // Fork Nuvio: the Catalogs control opens the Type menu, which lists this section's
             // addon catalogs when it advertised any (and the plain type list when it did not).
             CATALOGS => { self.open_menu(crate::registry::LibraryMenuKind::Type, elem, cx, fx); return Handled::Yes; }
+            // Plyńuvio: a Plex library's Collections page.
+            COLLECTIONS => { self.open_listing(Listing::Collections, cx, fx); return Handled::Yes; }
             // The Recommended page lists the server's hubs for the library.
             RECOMMENDED => { self.open_listing(Listing::Recommended, cx, fx); return Handled::Yes; }
             // The crumb's root link: back to the library page below.

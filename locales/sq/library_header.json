@@ -1,4 +1,5 @@
 {
+  "library_header.collections": "Koleksione",
   "library_header.recommended": "Të rekomanduara",
   "library_header.sort_filter": "Rendit dhe filtro",
   "library_header.filtered_of": "{shown} nga {total}",

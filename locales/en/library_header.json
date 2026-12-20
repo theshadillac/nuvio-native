@@ -1,4 +1,8 @@
 {
+  "library_header.collections": {
+    "value": "Collections",
+    "description": "Library header control on a Plex library: opens the library's collections page. Drawn alone, with no count after it, beside Recommended, so keep it to one short word."
+  },
   "library_header.recommended": {
     "value": "Recommended",
     "description": "Library header control: opens the library's recommended page (the server's hubs for the library). One short word."

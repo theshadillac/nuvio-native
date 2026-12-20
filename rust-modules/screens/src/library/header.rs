@@ -9,6 +9,9 @@
 //! control takes the old left slot: it names the addon catalog in force, and its menu lists this
 //! tab's catalogs with the one in force checked.
 //!
+//! Plyńuvio: a PLEX library (its server is not the Nuvio shim, [`plex_server`]) carries upstream's
+//! "Collections ›" again, before Recommended and without the count, opening its Collections page.
+//!
 //! This file DECLARES the row: which names, which controls, which element each focusable item is.
 //! The row is built here, once per sync, as a ui [`HeaderRow`]; its layout, paint, motion and focus
 //! group are the ui's (`plx_ui::page_header`), the same ones the Collections, Recommended and
@@ -49,6 +52,13 @@ pub(super) struct FilterKey {
 /// language's.
 fn place(name: &'static str, label: impl Into<String>) -> HeaderItem {
     HeaderItem { place: true, a11y: Some(name), ..item(label) }
+}
+
+/// Plyńuvio: **is `sid` a Plex server**, by the machine id the host published for it? The Nuvio shim
+/// answers as `NUVIO_MACHINE_ID`; a server the host has not named yet is not known to be Plex.
+pub(super) fn plex_server(sid: plx_plex::plex::ServerId, inputs: &crate::registry::ScreenInputs) -> bool {
+    inputs.servers.iter().find(|(_, slot)| *slot == sid)
+        .is_some_and(|(machine, _)| machine != plx_plex::plex::nuvio::NUVIO_MACHINE_ID)
 }
 
 /// The hairline between the places and the sort control. Not a stop.
@@ -304,6 +314,13 @@ impl LibraryScreen {
             widest.push(HeaderItem { value: (!longest.is_empty()).then_some(longest), fold_glyph: true,
                 a11y: Some("catalogs"), ..item(msg::library_header_catalogs()) });
         }
+        // Plyńuvio: a Plex library's "Collections ›", before Recommended (upstream's order). No count:
+        // the probe that counted them is not in this fork, and the page says when there are none.
+        if self.plex_library {
+            let collections = place("collections", msg::library_header_collections());
+            live.push(collections.clone());
+            widest.push(collections);
+        }
         let recommended = HeaderItem { selected_plate: self.listing == Listing::Recommended,
             ..place("recommended", msg::library_header_recommended()) };
         live.push(recommended.clone());
@@ -321,6 +338,7 @@ impl LibraryScreen {
         self.view_section(cx).hash(&mut h);
         // Fork Nuvio: the catalogs control and the catalog it names are row inputs.
         self.catalogs.hash(&mut h);
+        self.plex_library.hash(&mut h); // Plyńuvio: "Collections ›" is on the row only for a Plex library
         self.listing.hash(&mut h);
         self.listed.code().hash(&mut h);
         matches!(self.kind, SecKind::Movie).hash(&mut h);
@@ -369,6 +387,9 @@ impl LibraryScreen {
             .map(|section| (section.sid, section.key));
         let read = !H::listing(cx).catalogs().is_empty();
         self.catalogs = read || (of == self.header_of && self.catalogs);
+        // Plyńuvio: a library that advertises addon catalogs is Nuvio's whatever its server answers as.
+        self.plex_library = !self.catalogs
+            && of.and_then(|(sid, _)| sid).is_some_and(|sid| plex_server(sid, H::screen_inputs(cx)));
         self.note_totals(cx);
         // `sync` runs every frame; the row (text measurement, packing) is rebuilt only when one
         // of the things it is made of changed.

@@ -10,17 +10,24 @@ pub(super) const RECOMMENDED: u32 = 9;
 pub(super) const SORTFILTER: u32 = 10;
 /// The Collections page's crumb root ("Films"): OK returns to the page below.
 pub(super) const CRUMB_ROOT: u32 = 11;
+/// Plyńuvio: "Collections ›" on a PLEX library, which opens the library's Collections page. Upstream's
+/// control (it was element 8, now the Catalogs selector's), back for the libraries that have
+/// collections to open; a Nuvio library has none and never carries it.
+pub(super) const COLLECTIONS: u32 = 12;
 
 impl LibraryScreen {
     /// The controls on the LEFT of the row, left to right: the Catalogs selector (which names the
-    /// catalog in force) and Recommended. They stand over the first poster rather than beside the
+    /// catalog in force), "Collections ›" on a Plex library, and Recommended. They stand over the first poster rather than beside the
     /// Sort & Filter control at the right edge. A section that advertised no catalogs has nothing
     /// to pick and gets no selector.
     // Fork Nuvio: the left/right control split replaces the upstream Collections/Recommended/
     // Sort row; the top Home/Movies/TV Shows tabs, not a library-options pill, are the switcher.
+    // Plyńuvio: a Plex library carries "Collections ›" before Recommended (`plex_library`).
     pub(super) fn left_controls(&self) -> &'static [u32] {
         if self.listing == Listing::Collections { return &[]; }
-        if self.catalogs { &[CATALOGS, RECOMMENDED] } else { &[RECOMMENDED] }
+        if self.catalogs { &[CATALOGS, RECOMMENDED] }
+        else if self.plex_library { &[COLLECTIONS, RECOMMENDED] }
+        else { &[RECOMMENDED] }
     }
 
     /// The controls on the RIGHT of the row (the Sort & Filter menu).
@@ -36,6 +43,7 @@ impl LibraryScreen {
     pub(super) fn toolbar_elems(&self) -> &'static [u32] {
         if self.listing == Listing::Collections { return self.right_controls(); }
         if self.catalogs { &[CATALOGS, RECOMMENDED, SORTFILTER] }
+        else if self.plex_library { &[COLLECTIONS, RECOMMENDED, SORTFILTER] }
         else { &[RECOMMENDED, SORTFILTER] }
     }
 
