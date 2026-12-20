@@ -238,6 +238,12 @@ pub struct PlayerOverlayScreen {
     suppressed: bool,
 }
 
+/// Plyńuvio: **the rung the Quality page checks** — the playing title's own pick when the viewer
+/// made one (`route::title_quality`, read off the published session), else Settings' default.
+fn checked_quality(ps: &plx_media::route::PlaybackSession, default: plx_media::route::Quality) -> plx_media::route::Quality {
+    plx_media::route::title_quality(ps).unwrap_or(default)
+}
+
 /// **"Your languages"**, in preference order, for the Subtitles menu's grouping
 /// (`metadata::sub_layout::sub_sections`, plan `subtitle-menu-capsule` §2-3): the subtitle-language
 /// preference this play resolved under (the show's own, else the account's —
@@ -336,7 +342,7 @@ impl PlayerOverlayScreen {
             // Quality section so there is no rung to land on, and so is a Speed entry when the
             // playback takes one speed only: `MoreMenuState::new_on` falls back to the root.
             OverlayKind::More { page } => {
-                Panel::More(plx_appkit::more_menu::MoreMenuState::new_folded_with_quality(ps, page, folded, inputs.preference::<plx_plex::plex::session::QualityPref>(), anchor))
+                Panel::More(plx_appkit::more_menu::MoreMenuState::new_folded_with_quality(ps, page, folded, checked_quality(ps, inputs.preference::<plx_plex::plex::session::QualityPref>()), anchor))
             }
             OverlayKind::Timing => {
                 let (lo, hi) = plx_media::player::subtitle_offset_range_ms();
@@ -944,7 +950,7 @@ impl<H: crate::registry::PlayerLike + crate::registry::MetadataLike> Machine<H> 
                         }
                         p.update(dt, cx.measure, ps, H::metadata(cx))
                     }
-                    Panel::More(p) => p.update_with_quality(dt, cx.measure, ps, H::screen_inputs(cx).preference::<plx_plex::plex::session::QualityPref>()),
+                    Panel::More(p) => p.update_with_quality(dt, cx.measure, ps, checked_quality(ps, H::screen_inputs(cx).preference::<plx_plex::plex::session::QualityPref>())),
                     Panel::Timing(p) => p.update(dt),
                 }
                 // The transport must not auto-hide out from under a panel a viewer is reading —

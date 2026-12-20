@@ -277,8 +277,9 @@ pub enum Recovery {
     /// *Play automatically*: the same request resolved under Direct Play **Auto**, which is also written as the
     /// viewer's preference (the app's write: the Force or Disabled that made the play fail would fail the next one).
     PlayAutomatically,
-    /// A rung of *Change quality*: the same request at this rung, which is also the viewer's saved ceiling (the
-    /// app's write, ahead of the retry: the resolve reads it).
+    /// A rung of *Change quality*: the same request at this rung, which is also the failed title's own pick (the
+    /// app's write, ahead of the retry: the resolve reads it). Plyńuvio: the title's, never Settings' default
+    /// (`route::set_quality_for_retry`).
     PickQuality(crate::route::Quality),
     /// A pick of *Audio & Subtitles*: the same request playing this pair, which the session holds until a landing
     /// consumes it ([`crate::route::hold_pick_for_retry`]), so a refused or cancelled retry still keeps it for

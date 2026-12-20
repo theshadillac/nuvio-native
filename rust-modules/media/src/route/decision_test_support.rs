@@ -101,6 +101,9 @@ pub(super) fn fresh_registry(ps: &mut PlaybackSession) -> plx_base::testlock::Se
     // land a route explicitly.
     reset_session(ps);
     restore_quality(Quality::Original);
+    // Plyńuvio: a title's own pick is published beside the default; a previous case's must not
+    // decide this one's `quality()`.
+    if TITLE_QUALITY.get().is_some() { TITLE_QUALITY.set(None); }
     restore_direct_play_mode(DirectPlayMode::Auto);
     // Issue #266: `ResolveEnv::snapshot` reads the enhancement preference from a global, so a
     // test that set it must not leak an enhanced resolve into the next one.

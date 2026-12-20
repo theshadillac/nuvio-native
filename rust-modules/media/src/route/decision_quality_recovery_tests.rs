@@ -2976,3 +2976,61 @@ fn a_panicking_encoder_cleanup_check_releases_its_claim() {
     assert_eq!(retry.len(), 1, "the record is claimable again after the panic, so a later check runs");
     assert!(retry[0].stop_needed, "no verdict was published, so the stop is still owed");
 }
+
+/// **Plyńuvio: a quality pick made while a title plays is that title's, never the new default.**
+/// The owner's report (v1.2.0): a 1080p · 8 Mbps pick, made on the player's ⋯ menu or the failure
+/// screen around one failed episode, was saved as the profile's Quality setting, so every Plex
+/// title after it was re-encoded to 1080p. Settings is the default; a pick in the player or on the
+/// failure screen moves only the title it was made on.
+#[test]
+#[cfg(feature = "devtriggers")]
+fn a_player_quality_pick_belongs_to_its_title_and_leaves_the_settings_default_alone() {
+    let mut ps = crate::route::PlaybackSession::IDLE;
+    let _g = fresh_registry(&mut ps);
+    restore_quality(Quality::Original);
+    ps.install_backends(plx_playback_contract::BackendSet::BOTH);
+    let sid = ServerId::UNSET;
+    let _ = enter_title(&mut ps, sid, "rk-title", false);
+    apply_plan(&mut ps, Plan {
+        url: "http://fixture.invalid/library/parts/1/file.mkv".into(),
+        src_measure: (8_900, 1_920, 1_080),
+        ..Default::default()
+    }, "rk-title");
+    assert!(set_quality(&mut ps, Quality::P1080), "the pick is taken");
+    assert_eq!(quality(), Quality::P1080, "the title on screen plays at the pick");
+    assert_eq!(title_quality(&ps), Some(Quality::P1080), "and the player's Quality page checks it");
+    assert_eq!(default_quality(), Quality::Original,
+        "Settings' Quality is still the default: the pick was the title's");
+
+    // The same title again (a retry, a resume, a rebuild) keeps its pick.
+    let _ = enter_title(&mut ps, sid, "rk-title", false);
+    assert_eq!(quality(), Quality::P1080);
+    // A trailer preview between plays at the default and leaves the pick for its title.
+    let _ = enter_title(&mut ps, sid, "rk-trailer", true);
+    assert_eq!(quality(), Quality::Original, "a preview is not the title the pick was made on");
+    let _ = enter_title(&mut ps, sid, "rk-title", false);
+    assert_eq!(quality(), Quality::P1080, "the pick waited for its title");
+
+    // Another title starts at Settings' default, and the pick has ended.
+    let _ = enter_title(&mut ps, sid, "rk-next-episode", false);
+    assert_eq!(quality(), Quality::Original, "the next title plays at the default");
+    assert_eq!(title_quality(&ps), None);
+    let _ = enter_title(&mut ps, sid, "rk-title", false);
+    assert_eq!(quality(), Quality::Original, "the pick ended when another title played");
+
+    // The failure screen's pick is the failed title's too: kept for its retry, never the default.
+    set_quality_for_retry(&mut ps, Quality::P720);
+    assert_eq!(default_quality(), Quality::Original, "a pick on the failure screen is the title's too");
+    let _ = enter_title(&mut ps, sid, "rk-title", false);
+    assert_eq!(quality(), Quality::P720, "the retry of the same title plays at it");
+
+    // A request the route refuses leaves the title on screen with its own pick.
+    let entered = enter_title(&mut ps, sid, "rk-other", false);
+    assert_eq!(quality(), Quality::Original);
+    restore_title(&mut ps, entered);
+    assert_eq!(quality(), Quality::P720, "a refused request moved nothing");
+
+    crate::player::reset_route_requests_for_test(&ps);
+    restore_title(&mut ps, (None, None));
+    restore_quality(Quality::Original);
+}

@@ -660,6 +660,9 @@ fn parse_playback_quality(value: &str) -> Option<plx_plex::plex::session::Playba
 /// leaves the value behind — on the `debug` flavour's own session, never the install you watch
 /// with, and `tests/run.py` writes `plxnative-quality` on every server case, so the next boot
 /// overrides whatever this left. Both halves are load-bearing; neither alone would make it safe.
+///
+/// Plyńuvio: no longer. A pick while a title plays is that title's own (`route::title_quality`) and
+/// writes no preference, so a script's switches end with the title they were made on.
 fn parse_quality_switch_script(
     raw: &str,
 ) -> Option<(u32, Vec<plx_plex::plex::session::PlaybackQuality>)> {

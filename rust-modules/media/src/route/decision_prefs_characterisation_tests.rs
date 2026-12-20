@@ -39,6 +39,13 @@ use plx_plex::plex::AudioEnhancements;
 use plx_telemetry::diag::schema::{DiagEvent, Feature};
 use std::sync::mpsc;
 
+/// An Optimistic quality write through the door — the path the player's quality pick took until
+/// Plyńuvio made that pick the playing title's (`route::decision::persist_quality_choice`). The door
+/// still takes a quality-typed Optimistic write, and these cases keep characterising it.
+pub(super) fn optimistic_quality(q: Quality) {
+    choose::<QualityPref>(q, How::Optimistic(None));
+}
+
 /// Put every cell this file moves back, whatever the outcome. Declared AFTER the `serial()` guard so
 /// it drops first (`restore_*` assert the lock is held).
 pub(super) struct Restore {
@@ -458,7 +465,7 @@ fn optimistic_tone_enhancements_and_quality_publish_before_the_write() {
     session::with_io_for_test(|| {
         crate::player::set_subtitle_tone(SubtitleTone::Grey);
         crate::player::set_audio_enhancements(boost);
-        set_quality_for_retry(Quality::P720);
+        optimistic_quality(Quality::P720);
         assert_eq!(crate::player::subtitle_tone(), SubtitleTone::Grey);
         assert_eq!(crate::player::audio_enhancements(), boost);
         assert_eq!(quality(), Quality::P720);
@@ -530,7 +537,7 @@ fn tone_enhancements_and_quality_failures_keep_the_value_and_log_the_door_line()
 
     crate::player::set_subtitle_tone(SubtitleTone::Grey);
     crate::player::set_audio_enhancements(boost);
-    set_quality_for_retry(Quality::P720);
+    optimistic_quality(Quality::P720);
     plx_base::storage_worker::drain_for_test();
 
     assert_eq!(crate::player::subtitle_tone(), SubtitleTone::Grey);
@@ -604,7 +611,7 @@ fn optimistic_tone_enhancements_and_quality_never_republish_over_a_newer_pick() 
     session::with_io_for_test(|| {
         crate::player::set_subtitle_tone(SubtitleTone::Grey);
         crate::player::set_audio_enhancements(boost);
-        set_quality_for_retry(Quality::P720);
+        optimistic_quality(Quality::P720);
         crate::player::restore_subtitle_tone(SubtitleTone::Silver); // newer picks
         crate::player::restore_audio_enhancements(AudioEnhancements::NONE);
         restore_quality(Quality::P480);
@@ -665,6 +672,7 @@ fn an_unchanged_enhancements_pick_is_not_written() {
 
 /// **The player's quality pick: `Some(q)` already the profile's own means no write; no value of its
 /// own plus a pick of Original writes `Some(Original)`** (the fallback is replaced by an explicit choice).
+/// Plyńuvio: driven through [`optimistic_quality`], the door's write the player's pick no longer takes.
 #[test]
 fn the_players_quality_pick_skips_only_a_stored_equal_rung() {
     let _g = plx_base::testlock::serial();
@@ -674,12 +682,12 @@ fn the_players_quality_pick_skips_only_a_stored_equal_rung() {
     defaults();
     assert_eq!(picked::<QualityPref>(), None);
 
-    assert!(writes(|| set_quality_for_retry(Quality::Original)), "None + Original is a change");
+    assert!(writes(|| optimistic_quality(Quality::Original)), "None + Original is a change");
     assert_eq!(picked::<QualityPref>(), Some(Quality::Original));
-    assert!(!writes(|| set_quality_for_retry(Quality::Original)), "Some(Original) + Original is not");
-    assert!(writes(|| set_quality_for_retry(Quality::P720)));
+    assert!(!writes(|| optimistic_quality(Quality::Original)), "Some(Original) + Original is not");
+    assert!(writes(|| optimistic_quality(Quality::P720)));
     assert_eq!(picked::<QualityPref>(), Some(Quality::P720));
-    assert!(!writes(|| set_quality_for_retry(Quality::P720)));
+    assert!(!writes(|| optimistic_quality(Quality::P720)));
     assert_eq!(quality(), Quality::P720, "and the live value is the pick either way");
 }
 

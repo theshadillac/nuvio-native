@@ -207,6 +207,18 @@ impl Packed for Quality {
     }
 }
 
+/// Plyńuvio: a title's own quality pick, or none. `0` is none (the seed: no title has a pick), any
+/// other value is the rung's index plus one, through [`Quality`]'s own packing.
+impl Packed for Option<Quality> {
+    const SEED: u16 = 0;
+    fn to_bits(self) -> u16 {
+        self.map_or(0, |q| q.to_bits() + 1)
+    }
+    fn from_bits(b: u16) -> Self {
+        b.checked_sub(1).map(Quality::from_bits)
+    }
+}
+
 /// An in-memory index back to a rung — out of range is `Original`, never a neighbouring rung.
 pub(super) fn quality_from_index(i: u8) -> Quality {
     QUALITY_LADDER.get(i as usize).copied().unwrap_or(Quality::Original)
@@ -302,8 +314,20 @@ live_cell!(
     /// The seated profile's current quality pick. An atomic rather than a field on `Session` because it
     /// OUTLIVES a playback (it is a preference, not session state) and because `appkit::more_menu`
     /// reads it to draw the checkmark while `ResolveEnv::snapshot` reads it to hand the worker a
-    /// copy.
+    /// copy. Plyńuvio: Settings' default only; a title's own pick is [`TITLE_QUALITY`], which wins
+    /// over it for that title (the checkmark and [`quality`] read both).
     pub(super) QUALITY: Quality, "the playback quality ceiling"
+);
+live_cell!(
+    /// Plyńuvio: **the quality the viewer picked for the title being played**, on the player's `…`
+    /// menu or the failure screen; `None` while that title plays at [`QUALITY`] (Settings' default).
+    /// A pick moves this title only, never the default (the owner's rule: "Default should stay
+    /// default. A change in a title should apply to that title or Episode"). The main thread
+    /// publishes it from `PlaybackSession`'s record of which title the pick belongs to
+    /// (`route::decision`'s `enter_title`/`pick_title_quality`), so every reader of [`quality`]
+    /// (the resolve's `ResolveEnv` copy, the route decisions, the report) sees the playing title's
+    /// value without a lock.
+    pub(super) TITLE_QUALITY: Option<Quality>, "the playing title's own quality pick"
 );
 
 // ---- the rows -------------------------------------------------------------------------------
@@ -1093,7 +1117,13 @@ pub fn overlay_gain_for(source_hdr: bool, transcoding: bool, remux: bool, pick: 
 
 /// The selected ceiling. Safe from any thread; the resolve worker gets a COPY through
 /// `ResolveEnv` rather than reading this, per that struct's own rule.
-pub fn quality() -> Quality { QualityPref::live() }
+///
+/// Plyńuvio: the PLAYING title's ceiling — its own pick when the viewer made one
+/// ([`TITLE_QUALITY`]), else Settings' default ([`default_quality`]).
+pub fn quality() -> Quality { TITLE_QUALITY.get().unwrap_or_else(QualityPref::live) }
+/// Plyńuvio: **Settings' Quality**, the seated profile's default every title starts at. What the
+/// Settings row shows and the profile publication carries; a title's own pick never moves it.
+pub fn default_quality() -> Quality { QualityPref::live() }
 /// Restore the persisted preference without writing it back. The distinction matters for legacy
 /// sessions: their missing field resolves to Original but remains missing until the user makes an
 /// explicit choice, so a future Auto-ready build still cannot reinterpret that old install.

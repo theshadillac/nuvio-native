@@ -16,7 +16,6 @@
 
 use plx_playback_contract::subtitle::SIDE_READER_CLOCK_ONLY;
 use plx_plex::plex::ServerId;
-use plx_plex::plex::session::QualityPref;
 use plx_data::pms::PmsMovie;
 use std::os::raw::c_char;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -443,6 +442,12 @@ pub struct PlaybackSession {
     /// first play and on a plan that never resolved, which resolves to no client at all rather than
     /// to slot 0.
     cur_sid: ServerId,
+    /// Plyńuvio: **the viewer's quality pick and the title it belongs to** — the player's `…` menu or
+    /// the failure screen ([`set_quality`], [`set_quality_for_retry`]). It holds through every
+    /// request for that same title (a seek's rebuild, a retry, a resume, a trailer preview between)
+    /// and ends when a request for another title starts ([`enter_title`]), so the next title plays
+    /// at Settings' default. [`TITLE_QUALITY`] is its lock-free publication, which [`quality`] reads.
+    title_quality: Option<TitleQuality>,
     /// current audio track carried by any TRANSCODE of the current item, and — on the Original
     /// family — the direct-played/remuxed track's own facts (codec, channels, loudness capability,
     /// immersive), when known. `None` means "server default, facts unknown" and every reader fails
@@ -2153,6 +2158,7 @@ impl PlaybackSession {
         cur_rk: String::new(),
         cur_media_index: 0,
         cur_sid: ServerId::UNSET,
+        title_quality: None,
         cur_audio: None,
         source_selection: None,
         server_selection: None,
@@ -2281,6 +2287,7 @@ impl PlaybackSession {
             cur_rk,
             cur_media_index,
             cur_sid,
+            title_quality,
             cur_audio,
             source_selection,
             server_selection,
@@ -2390,6 +2397,7 @@ impl PlaybackSession {
             cur_rk: cur_rk.clone(),
             cur_media_index: *cur_media_index,
             cur_sid: *cur_sid,
+            title_quality: title_quality.clone(),
             cur_audio: cur_audio.clone(),
             source_selection: *source_selection,
             server_selection: *server_selection,
@@ -10602,27 +10610,84 @@ pub fn audio_decoded_in_app(ps: &PlaybackSession, codec: &str, channels: i64, sa
 /// This is a USER-initiated switch, and it is not the adaptive one: nothing here measures a link
 /// or changes a rung on its own. `PlaybackSession::cur_ceiling`'s doc has the other half — a SEEK still
 /// rebuilds from the stored ceiling, so only an explicit pick can move it mid-film.
-fn persist_quality_choice(q: Quality) -> Quality {
+///
+/// Plyńuvio: **the pick is the playing title's, not the profile's.** Upstream saved it as the
+/// Settings value ("the viewer's saved ceiling"), so one pick around one bad file re-encoded every
+/// title after it, with nothing in the player to say why. It is kept on the session for the title
+/// it was made on ([`pick_title_quality`]) and published to [`quality`]'s readers; Settings'
+/// default ([`default_quality`]) is written only by the Settings row.
+fn persist_quality_choice(ps: &mut PlaybackSession, q: Quality) -> Quality {
     let q = supported_quality(q);
     crate::player::report::note_quality_selected_for(playback_trace_generation(), q);
-    // The picker's checkmark moves on the door's own `invalidate`, and on nothing else — a settled
-    // popover presents no frames, so without it the row would still read as the old rung until the
-    // next keypress. The persist is the door's FIFO read-modify-write under the session lock, so it
-    // cannot overwrite a roster refresh, a profile switch, or another profile's recents.
-    choose::<QualityPref>(q, How::Optimistic(None));
+    // The picker's checkmark reads the session's pick ([`title_quality`]); the app presents the
+    // frame that redraws it (`app::playback::apply_more_action`), since a settled popover presents none.
+    pick_title_quality(ps, q);
     q
 }
 
-/// Persist a quality choice made from the terminal failure screen, without trying to mutate the
-/// dead live route.  The caller starts a fresh resolve immediately; [`ResolveEnv`] will consume
-/// this preference there.
-pub fn set_quality_for_retry(q: Quality) {
-    let _ = persist_quality_choice(q);
+/// Keep a quality choice made from the terminal failure screen for the failed title, without
+/// trying to mutate the dead live route. The caller starts a fresh resolve of the same title
+/// immediately; [`ResolveEnv`] consumes the pick there through [`quality`].
+pub fn set_quality_for_retry(ps: &mut PlaybackSession, q: Quality) {
+    let _ = persist_quality_choice(ps, q);
+}
+
+/// Plyńuvio: one title's quality pick (see [`PlaybackSession::title_quality`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct TitleQuality {
+    sid: ServerId,
+    rk: String,
+    quality: Quality,
+}
+
+/// The title a pick made now belongs to: the request on screen, else the playing plan's item (a
+/// fixture's install, which no request names).
+fn title_key(ps: &PlaybackSession) -> (ServerId, String) {
+    ps.request.as_ref().map_or_else(|| (ps.cur_sid, ps.cur_rk.clone()), |request| (request.sid, request.rk.clone()))
+}
+
+/// Record `q` as the playing title's pick and publish it. MAIN THREAD (it writes the session).
+fn pick_title_quality(ps: &mut PlaybackSession, q: Quality) {
+    let (sid, rk) = title_key(ps);
+    ps.title_quality = Some(TitleQuality { sid, rk, quality: q });
+    TITLE_QUALITY.set(Some(q));
+}
+
+/// Plyńuvio: **a request for `sid`/`rk` is about to resolve** — the point a title's pick ends or
+/// carries on. A request for the title the pick was made on keeps it (a retry, a resume, a rebuild);
+/// one for another title ends it, so that title plays at Settings' default. A trailer preview
+/// neither keeps nor ends it: the preview plays at the default and the pick waits for its own title.
+/// Returns what was in force before, for [`restore_title`] when the request is refused.
+fn enter_title(ps: &mut PlaybackSession, sid: ServerId, rk: &str, preview: bool) -> (Option<TitleQuality>, Option<Quality>) {
+    let before = (ps.title_quality.clone(), TITLE_QUALITY.get());
+    if !preview && ps.title_quality.as_ref().is_some_and(|pick| pick.sid != sid || pick.rk != rk) {
+        ps.title_quality = None;
+    }
+    let in_force = if preview { None } else { ps.title_quality.as_ref().map(|pick| pick.quality) };
+    if TITLE_QUALITY.get() != in_force {
+        TITLE_QUALITY.set(in_force);
+    }
+    before
+}
+
+/// Put back what [`enter_title`] found, for a request the route refused (the title on screen plays on).
+fn restore_title(ps: &mut PlaybackSession, (pick, in_force): (Option<TitleQuality>, Option<Quality>)) {
+    ps.title_quality = pick;
+    if TITLE_QUALITY.get() != in_force {
+        TITLE_QUALITY.set(in_force);
+    }
+}
+
+/// Plyńuvio: **the quality the viewer picked for the title on screen**, `None` while it plays at
+/// Settings' default. What the player's Quality page checks ([`quality`] is the same value as the
+/// route reads it); a trailer preview has none.
+pub fn title_quality(ps: &PlaybackSession) -> Option<Quality> {
+    ps.title_quality.as_ref().filter(|_| !ps.preview).map(|pick| pick.quality)
 }
 
 pub fn set_quality(ps: &mut PlaybackSession, q: Quality) -> bool {
     if forced_direct_play(ps) {
-        let _ = persist_quality_choice(q);
+        let _ = persist_quality_choice(ps, q);
         return true;
     }
     if !ps.quality_pick_carriable() {
@@ -10637,7 +10702,7 @@ pub fn set_quality(ps: &mut PlaybackSession, q: Quality) -> bool {
     // Hold the explicit user-staging phase across persistence, Session projection changes and
     // pending-action publication. Re-selecting the current row remains a true no-op.
     let _edit = (!unchanged).then(|| begin_user_quality_boundary(q));
-    let q = persist_quality_choice(q);
+    let q = persist_quality_choice(ps, q);
     if unchanged {
         return true;
     }
@@ -12450,7 +12515,11 @@ fn request_play_with_queue(
     if part.is_empty() && rk.is_empty() && request.live.is_none() {
         return false;
     }
+    // Plyńuvio: the title's own quality pick carries on or ends here, before the request captures
+    // `quality()` as its desired contract.
+    let entered = enter_title(ps, sid, rk, request.preview);
     let Some(accepted_revision) = begin_playback_request() else {
+        restore_title(ps, entered);
         crate::player::log(
             "playback request: route transition still owns the player; refusing overlapping resolve",
         );
@@ -13531,6 +13600,9 @@ fn apply_plan(ps: &mut PlaybackSession, meta: &mut plx_data::stores::metadata::M
         // spends; what the previous landing merely held is superseded by this one (`None` below).
         let confirmed_pick_spends = std::mem::take(&mut s.confirmed_pick_spends);
         let reconfigure_pause_goal = s.reconfigure_pause_goal;
+        // Plyńuvio: a plan is not a new title. The viewer's pick for it, and which title it is,
+        // outlive the plan exactly as the request does ([`enter_title`] ends it, nothing here).
+        let title_quality = s.title_quality.take();
         *s = PlaybackSession {
             attempt_view: crate::player::attempt_view::AttemptView::EMPTY,
             // A new plan is not a new item or a torn-down engine: the readout's members live
@@ -13600,6 +13672,7 @@ fn apply_plan(ps: &mut PlaybackSession, meta: &mut plx_data::stores::metadata::M
             cur_rk: rk.to_string(),
             cur_media_index: plan.media_index,
             cur_sid: plan.sid,
+            title_quality,
             // The carried track, as `build_stream` froze it from the fetched stream. `None` = the
             // plan names the server default, or its track list was never fetched.
             cur_audio: plan.audio,

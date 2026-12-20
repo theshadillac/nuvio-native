@@ -119,7 +119,11 @@ pub(crate) fn apply_more_action(ps: &mut plx_media::route::PlaybackSession, pa: 
         // running stream. Not deferred either: `route::set_quality` re-asks the routing question
         // for the playback on screen and reloads only when the answer changed.
         plx_appkit::more_menu::Action::SetQuality(q) => {
-            apply_quality(ps, pa, bridge, q, present);
+            // Plyńuvio: the pick is the playing title's (`route::title_quality`), which no preference
+            // publication carries, so the frame that moves the Quality page's checkmark is asked for here.
+            if apply_quality(ps, pa, bridge, q, present) {
+                present.note_in_scope(plx_machine::present::Scope::Page, plx_machine::present::PresentEvent::Damage(plx_machine::present::Provenance::Input));
+            }
         }
         // A URI speed pick re-resolves the same source for a Feed-capable executor. The common
         // route request owns its new bounded episode; missing clock or pause evidence refuses
@@ -159,7 +163,8 @@ pub(super) fn apply_quality(
         return false;
     }
     // A terminal Engine never reaches pump's pending-retranscode arm, and a `/decision`
-    // refusal has no Engine at all.  Persist the pick first, then make a fresh playback
+    // refusal has no Engine at all.  Keep the pick first (Plyńuvio: as the title's own, not as
+    // Settings' default — `route::set_quality_for_retry`), then make a fresh playback
     // request at the same user-visible position.  Selecting the already-active rung is
     // therefore the promised plain Retry.
     //
@@ -201,7 +206,8 @@ pub(crate) enum Recovered {
 ///    pick on the session and answers the retry's overrides;
 /// 3. the recovery's preference write, ahead of the retry because the resolve reads it: Auto for *Play automatically*
 ///    (the one write door, `route::choose`, `How::Optimistic`: the live cell published ONCE and the seated profile's
-///    record saved behind it, which a failed save only logs) or the rung for a quality pick;
+///    record saved behind it, which a failed save only logs) or the rung for a quality pick (Plyńuvio: kept as the
+///    failed title's own pick, `route::set_quality_for_retry`, never as Settings' default);
 /// 4. the retry itself ([`retry_failed_playback`]).
 pub(crate) fn perform_recovery(
     ps: &mut plx_media::route::PlaybackSession,
@@ -240,7 +246,7 @@ pub(crate) fn perform_recovery_with(
         plx_media::route::choose::<plx_plex::plex::session::DirectPlayModePref>(mode, plx_media::route::How::Optimistic(None));
     }
     if let Recovery::PickQuality(quality) = recovery {
-        plx_media::route::set_quality_for_retry(quality);
+        plx_media::route::set_quality_for_retry(ps, quality);
     }
     accepted();
     if retry_failed_playback(ps, pa, meta, overrides) { Recovered::Started } else { Recovered::Kept }

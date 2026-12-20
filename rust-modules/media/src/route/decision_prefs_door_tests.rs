@@ -3,8 +3,10 @@
 //! characterisation file beside this one pins what `main` did; this one pins what the door does
 //! differently, on purpose, and nothing else. Delta 2 was reversed by the per-profile work: a
 //! player quality pick is a profile's own value now, so it is account data again (P-d3).
+//! Plyńuvio: the player's pick writes nothing now (it is the playing title's, `persist_quality_choice`);
+//! the quality cases drive the door's quality-typed Optimistic write directly (`optimistic_quality`).
 use super::prefs_characterisation_tests::{
-    defaults, picked, read, recv, sign_in, stored, writes, LogMark, Restore, Unwritable, TOKEN, WRITE_FAILED,
+    defaults, optimistic_quality, picked, read, recv, sign_in, stored, writes, LogMark, Restore, Unwritable, TOKEN, WRITE_FAILED,
 };
 use super::*;
 use plx_plex::plex::session::{
@@ -124,7 +126,7 @@ fn profile_write_queued_across_sign_out_is_dropped() {
     sign_in(&temp);
 
     let parked = Parked::new();
-    set_quality_for_retry(Quality::P720);
+    optimistic_quality(Quality::P720);
     session::revoke_cached_session();
     session::save(&signed_in);
     assert!(!session::cache_revoked(), "the proven sign-in ended the revocation");

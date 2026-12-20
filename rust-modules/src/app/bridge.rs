@@ -1950,7 +1950,7 @@ impl Bridge<'_> {
             under_posters: Some(plx_media::route::under_posters()),
             instant_dpad_seeking: Some(plx_media::route::instant_dpad_seeking()),
             remote_control: Some(plx_media::route::remote_control()),
-            playback_quality: Some(plx_media::route::quality()),
+            playback_quality: Some(plx_media::route::default_quality()), // Plyńuvio: Settings' default, never a title's own pick
             subtitle_size: Some(plx_media::route::subtitle_size()),
             subtitle_position: Some(plx_media::route::subtitle_position()),
             direct_play_mode: Some(plx_media::route::direct_play_mode()),
