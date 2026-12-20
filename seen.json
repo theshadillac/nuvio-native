@@ -4,23 +4,23 @@
   "fork": {
     "repo": "theshadillac/nuvio-native",
     "branch": "plynuvio",
-    "sha": "1b83db10c0be5658ac74db52a2e1551faeace73c",
-    "version": "1.2.0",
-    "checked": "2026-12-19"
+    "sha": "9af1463c2c1b2b6f9fc10bf7e17feabba0f9a6f5",
+    "version": "1.2.2",
+    "checked": "2026-12-20"
   },
   "upstreams": {
     "nuvio": {
       "repo": "Rofocale11/nuvio-native",
       "branch": "nuvio-native",
-      "reviewed_sha": "7f1c69134228b4861d8e94e7ce84850318f3450e",
-      "reviewed_on": "2026-12-19",
-      "latest_tag_seen": "v0.1.6"
+      "reviewed_sha": "8882fd8334f87f104c1ef3c982f993b8b223eb90",
+      "reviewed_on": "2026-12-20",
+      "latest_tag_seen": "v0.1.7"
     },
     "plyn": {
       "repo": "plyn-tv/plyn",
       "branch": "main",
-      "reviewed_sha": "7bbcf2494b4e9e19fa92dee7538515c1de768bce",
-      "reviewed_on": "2026-12-19",
+      "reviewed_sha": "a31a71bc4756a4d8f6b1ae76e5a9750d1ff829d7",
+      "reviewed_on": "2026-12-20",
       "latest_tag_seen": "v0.10.1",
       "release_lines": {
         "release/v0.6": "ed2489e50d5e3a64e6ed665755fbd82091092a2f",
@@ -137,6 +137,29 @@
     "266d1fb094eaec85a71fd461d73c88ef9ec835a5": "held: table full (digest 2026-12-19)",
     "8d62c5aa9abaf396ab62bf551a86ff8bee513a60": "held: table full (digest 2026-12-19)",
     "00ba0b4d4b59b28819378cc51c65eaf9ca551d0f": "U39",
-    "7bbcf2494b4e9e19fa92dee7538515c1de768bce": "U40"
+    "7bbcf2494b4e9e19fa92dee7538515c1de768bce": "U40",
+    "1e7f25d4dad2caa28503b7deceab52eb6241a9ea": "U44",
+    "7e0a55b2c2a87fa30ad3c6878bcd624b62ad28a2": "U41",
+    "431a2588ea5c722edbab8de6cf4b998f4ab0444d": "routine",
+    "bcf60a3685230e860acc4475f3ce1ad231b1ce83": "U41",
+    "9834a77590f57ad0e8cced88914d93ce2d6a9e1e": "U41",
+    "40d09bd436bf8796cfd60674470069dcb7e8541e": "routine",
+    "f4afa36ee0c8f089aaadc635553980169cd33dff": "U45",
+    "69e3d693dd19519e03d4c16399b426eea12bcbac": "U42",
+    "ba02c6b2fd408f29c118c95e6dff76fdb15ee118": "U45",
+    "de250d1d2eb70f042a3d3a9a6adffff3418531b": "U06",
+    "6617eda82b1d8f09508b5e8dc4fa3855b9114835": "U46",
+    "636549fd480c596d27b3e2deaf4963e4a2374343": "U06",
+    "c8ac01651921acad9cd43aea7d3bec213209e187": "U43",
+    "a5c27f7302c5496c83df1f5c259f4752878f2f9b": "routine",
+    "8882fd8334f87f104c1ef3c982f993b8b223eb90": "routine",
+    "c8919e9a7ca8b9c108967d11685e80d15e3ee8b7": "routine",
+    "624c3641feecca9a22eb832205b531025b5f68d8": "U47",
+    "fdbaad69f681d2021bb6eecebd3165f927c9537f": "U47",
+    "9adabc14b3e826a7b85e12dc58254dc5c36e3115": "U51",
+    "92e781cba339d1a5ee67b8169617c9dd6b1aff44": "U34",
+    "5a87a85c7d4a658afba8e78c59056330fc33149a": "U50",
+    "91f6877ef8e90f62a90006bfef8b8cda1560c999": "U48",
+    "a31a71bc4756a4d8f6b1ae76e5a9750d1ff829d7": "U49"
   }
 }
