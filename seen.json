@@ -6,26 +6,27 @@
     "branch": "plynuvio",
     "sha": "9af1463c2c1b2b6f9fc10bf7e17feabba0f9a6f5",
     "version": "1.2.2",
-    "checked": "2026-12-20"
+    "checked": "2026-12-21"
   },
   "upstreams": {
     "nuvio": {
       "repo": "Rofocale11/nuvio-native",
       "branch": "nuvio-native",
       "reviewed_sha": "8882fd8334f87f104c1ef3c982f993b8b223eb90",
-      "reviewed_on": "2026-12-20",
+      "reviewed_on": "2026-12-21",
       "latest_tag_seen": "v0.1.7"
     },
     "plyn": {
       "repo": "plyn-tv/plyn",
       "branch": "main",
-      "reviewed_sha": "a31a71bc4756a4d8f6b1ae76e5a9750d1ff829d7",
-      "reviewed_on": "2026-12-20",
+      "reviewed_sha": "769847210ee0d8b5211a62bf275cf9fb80f8716a",
+      "reviewed_on": "2026-12-21",
       "latest_tag_seen": "v0.10.1",
       "release_lines": {
         "release/v0.6": "ed2489e50d5e3a64e6ed665755fbd82091092a2f",
         "release/v0.7": "863918a24ed0bd53d58a6f6761a36b34af90ca3b",
-        "release/v0.10": "3045083e0430423f05ad420fd455b355e8ce922d"
+        "release/v0.10": "3045083e0430423f05ad420fd455b355e8ce922d",
+        "release/v0.11": "8bbf418ba6834afff9f09b070104c3c754637a57"
       }
     }
   },
@@ -160,6 +161,22 @@
     "92e781cba339d1a5ee67b8169617c9dd6b1aff44": "U34",
     "5a87a85c7d4a658afba8e78c59056330fc33149a": "U50",
     "91f6877ef8e90f62a90006bfef8b8cda1560c999": "U48",
-    "a31a71bc4756a4d8f6b1ae76e5a9750d1ff829d7": "U49"
+    "a31a71bc4756a4d8f6b1ae76e5a9750d1ff829d7": "U49",
+    "b71e52cd92ef8b7a6937aecf9b6c9da58a79a2ae": "U52",
+    "e20eb97e1b53a84549d6bdd36af37d6506da5833": "U53",
+    "47d5ab52c776dc5b7b15623d3ac7e19e6f9b37b9": "U54",
+    "44f4f7772ee77cbd6d93f6746e72d2e1df534366": "U55",
+    "bbdf57a9489791b93516d6d69e6c13ec02647490": "U56",
+    "29413db9304e199cb0b5b3db92af37751802afde": "U57",
+    "c0794cecd8f8e7fe63d17fe3ddcfe4d58f0ccd60": "U50",
+    "7a1e463dcd88c7d6c6d4b9188e31ab481a573c3f": "U50",
+    "87d4be774969b6429f31fe4c3f4a7acead03877e": "U50",
+    "77e17b3e5848072fcf6045a49613851f95359614": "held: table full (digest 2026-12-21)",
+    "459475c90a24294cc15ca079b20c28be0510c712": "held: table full (digest 2026-12-21)",
+    "4498bcce7b1f868e5759cf4532f4b3e9f7e4c1a2": "held: table full (digest 2026-12-21)",
+    "5079ee7e687eaf55f9af199441e6fbc367242a37": "routine",
+    "8d3648fb4848bf21402c9a815204a3a3b5b97474": "routine",
+    "93844caccd7bc0b579e50f3d0513b5f6b1982039": "routine",
+    "769847210ee0d8b5211a62bf275cf9fb80f8716a": "routine"
   }
 }
