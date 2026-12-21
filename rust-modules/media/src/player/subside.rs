@@ -40,7 +40,7 @@ impl SideReaderJobPort for MediaSideReaderJob {
     fn request_subtitle(&self, ordinal: i32) { super::request_subtitle(ordinal) }
 
     fn clear_bitmaps(&self) {
-        super::SHARED.sub_bitmaps.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        super::SHARED.sub_bitmaps_lenient().clear();
     }
 }
 
