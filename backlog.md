@@ -28,8 +28,8 @@ The scout rewrites this section every run.
 
 - Nuvio Native: 60 commits waiting since Plyńuvio's base (9fd0a3b), none new today; latest release [v0.1.7](https://github.com/Rofocale11/nuvio-native/releases/tag/v0.1.7).
 - Trial merge today: conflicts in the same 12 files (ipkroot/ctl/control, pkg/appinfo.json, Cargo.toml, Cargo.lock, brand.json, legal.rs, app/bridge.rs, app/nuvio.rs, media/src/player/pump.rs, plex/session/prefs_tests.rs, ci/list-caps.ini, plex/src/plex/nuvio.rs).
-- Plyńuvio unchanged at 9af1463 (v1.2.2).
-- Płyń: new release line [release/v0.11](https://github.com/plyn-tv/plyn/tree/release/v0.11) cut 20 Dec (v0.11.0 notes written, rc.2 tagged, no v0.11.0 tag yet); latest release still v0.10.1. Nuvio Native is 87 Płyń commits behind.
+- Plyńuvio moved to 729afbe (still v1.2.2): U52 and U53 cherry-picked in.
+- Płyń released [v0.11.0](https://github.com/plyn-tv/plyn/blob/main/docs/release-notes/v0.11.0.md) (release/v0.11); Nuvio Native is 93 Płyń commits behind.
 
 ## New from the scout
 
