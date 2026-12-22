@@ -353,7 +353,7 @@ fn run_boots_the_fake_platform_through_init_then_open_and_returns_the_refusal() 
     assert_eq!(*SHELL.log.lock().unwrap(), ["init", "open"], "init, then open, and nothing after the refusal");
     let (title, placement, high_dpi) = SHELL.asked.lock().unwrap().clone().expect("open was asked for a window");
     // Fork Nuvio: the simulator window shows the product name; the device keeps the process name.
-    assert_eq!(title, "Plyńuvio", "the title a sim build asks for");
+    assert_eq!(title, "Shex", "the title a sim build asks for");
     // The placement is the platform's, now that boot.rs asks the platform for its window.
     assert_eq!(placement, Placement::Desktop, "the placement the platform stated");
     eprintln!("open was asked for: title {title:?}, {placement:?}, high_dpi {high_dpi}");

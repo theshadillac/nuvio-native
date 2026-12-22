@@ -26,27 +26,27 @@
     ],
     [
       "Płyń",
-      "Plyńuvio"
+      "Shex"
     ],
     [
       "PŁYŃ",
-      "PLYŃUVIO"
+      "SHEX"
     ],
     [
       "Plyn",
-      "Plyńuvio"
+      "Shex"
     ],
     [
       "PLYN",
-      "PLYŃUVIO"
+      "SHEX"
     ],
     [
       "PLXNATIVE",
-      "PLYŃUVIO"
+      "SHEX"
     ],
     [
       "PlxNative",
-      "Plyńuvio"
+      "Shex"
     ],
     [
       "plxnative.com/troubleshooting/#playback-reports-jail_missing_rtkmem",
@@ -109,75 +109,75 @@
       "sq": "Sa kërcen përpara lojtësi me një shtypje të Djathtas."
     },
     "settings.about.body": {
-      "en": "Version {version}\nBuild {build}\n\nPlyńuvio — a fork of Nuvio Native and Płyń (formerly PlxNative) under GPL-3.0-or-later\nUpstream © Gleb Linnik and contributors\n\ngithub.com/theshadillac/nuvio-native\n\nThis product uses the TMDB API but is not endorsed or certified by TMDB.\nwww.themoviedb.org\n\nPosters by BetterPosters (btttr.cc); Rotten Tomatoes scores come from that addon.\n\nPlyńuvio is independent and is not affiliated with Plex or LG.",
-      "es": "Versión {version}\nCompilación {build}\n\nPlyńuvio — una bifurcación de Płyń (GPL-3.0-or-later)\nCódigo original © Gleb Linnik y colaboradores\n\ngithub.com/theshadillac/nuvio-native\n\nThis product uses the TMDB API but is not endorsed or certified by TMDB.\nwww.themoviedb.org\n\nCarteles de BetterPosters (btttr.cc); las puntuaciones de Rotten Tomatoes provienen de ese addon.\n\nPlyńuvio es independiente y no está afiliada a Plex ni a LG.",
-      "be": "Версія {version}\nЗборка {build}\n\nPlyńuvio — форк Płyń (GPL-3.0-or-later)\nАрыгінальны код © Gleb Linnik і ўдзельнікі праекта\n\ngithub.com/theshadillac/nuvio-native\n\nThis product uses the TMDB API but is not endorsed or certified by TMDB.\nwww.themoviedb.org\n\nПостары ад BetterPosters (btttr.cc); ацэнкі Rotten Tomatoes пастаўляе гэты дадатак.\n\nPlyńuvio — незалежная праграма, не звязаная з Plex або LG.",
-      "ca": "Versió {version}\nBuild {build}\n\nPlyńuvio — una bifurcació de Płyń (GPL-3.0-or-later)\nCodi original © Gleb Linnik i col·laboradors\n\ngithub.com/theshadillac/nuvio-native\n\nThis product uses the TMDB API but is not endorsed or certified by TMDB.\nwww.themoviedb.org\n\nCartells de BetterPosters (btttr.cc); les puntuacions de Rotten Tomatoes provenen d'aquest addon.\n\nPlyńuvio és independent i no està afiliada a Plex ni a LG.",
-      "fr": "Version {version}\nBuild {build}\n\nPlyńuvio — un fork de Płyń (GPL-3.0-or-later)\nCode amont © Gleb Linnik et les contributeurs\n\ngithub.com/theshadillac/nuvio-native\n\nThis product uses the TMDB API but is not endorsed or certified by TMDB.\nwww.themoviedb.org\n\nAffiches par BetterPosters (btttr.cc) ; les notes Rotten Tomatoes proviennent de cet addon.\n\nPlyńuvio est indépendante et n'est affiliée ni à Plex ni à LG.",
-      "it": "Versione {version}\nBuild {build}\n\nPlyńuvio — un fork di Płyń (GPL-3.0-or-later)\nCodice originale © Gleb Linnik e collaboratori\n\ngithub.com/theshadillac/nuvio-native\n\nThis product uses the TMDB API but is not endorsed or certified by TMDB.\nwww.themoviedb.org\n\nLocandine di BetterPosters (btttr.cc); i punteggi Rotten Tomatoes provengono da questo addon.\n\nPlyńuvio è indipendente e non è affiliata a Plex o LG.",
-      "pt": "Versão {version}\nBuild {build}\n\nPlyńuvio — um fork do Płyń (GPL-3.0-or-later)\nCódigo original © Gleb Linnik e colaboradores\n\ngithub.com/theshadillac/nuvio-native\n\nThis product uses the TMDB API but is not endorsed or certified by TMDB.\nwww.themoviedb.org\n\nCartazes da BetterPosters (btttr.cc); as classificações Rotten Tomatoes vêm desse addon.\n\nA Plyńuvio é independente e não está afiliada à Plex nem à LG.",
-      "de": "Version {version}\nBuild {build}\n\nPlyńuvio — ein Fork von Płyń (GPL-3.0-or-later)\nUrsprünglicher Code © Gleb Linnik und Mitwirkende\n\ngithub.com/theshadillac/nuvio-native\n\nThis product uses the TMDB API but is not endorsed or certified by TMDB.\nwww.themoviedb.org\n\nPoster von BetterPosters (btttr.cc); die Rotten-Tomatoes-Werte stammen von diesem Addon.\n\nPlyńuvio ist unabhängig und weder mit Plex noch mit LG verbunden.",
-      "hu": "Verzió {version}\nBuild {build}\n\nPlyńuvio — a Płyń elágazása (GPL-3.0-or-later)\nEredeti kód © Gleb Linnik és közreműködők\n\ngithub.com/theshadillac/nuvio-native\n\nThis product uses the TMDB API but is not endorsed or certified by TMDB.\nwww.themoviedb.org\n\nPoszterek: BetterPosters (btttr.cc); a Rotten Tomatoes pontszámok ettől a kiegészítőtől származnak.\n\nA Plyńuvio független, és nem kapcsolódik a Plexhez vagy az LG-hez.",
-      "ru": "Версия {version}\nСборка {build}\n\nPlyńuvio — форк Płyń (GPL-3.0-or-later)\nОригинальный код © Gleb Linnik и участники проекта\n\ngithub.com/theshadillac/nuvio-native\n\nThis product uses the TMDB API but is not endorsed or certified by TMDB.\nwww.themoviedb.org\n\nПостеры от BetterPosters (btttr.cc); оценки Rotten Tomatoes предоставляет этот надстрой.\n\nPlyńuvio — независимое приложение, не связанное с Plex или LG.",
-      "pl": "Wersja {version}\nBuild {build}\n\nPlyńuvio — fork Płyń (GPL-3.0-or-later)\nOryginalny kod © Gleb Linnik i współtwórcy\n\ngithub.com/theshadillac/nuvio-native\n\nThis product uses the TMDB API but is not endorsed or certified by TMDB.\nwww.themoviedb.org\n\nPlakaty od BetterPosters (btttr.cc); oceny Rotten Tomatoes pochodzą z tego dodatku.\n\nPlyńuvio jest niezależna i nie jest powiązana z Plex ani LG.",
-      "nl": "Versie {version}\nBuild {build}\n\nPlyńuvio — een fork van Płyń (GPL-3.0-or-later)\nOorspronkelijke code © Gleb Linnik en bijdragers\n\ngithub.com/theshadillac/nuvio-native\n\nThis product uses the TMDB API but is not endorsed or certified by TMDB.\nwww.themoviedb.org\n\nPosters van BetterPosters (btttr.cc); Rotten Tomatoes-scores komen van die addon.\n\nPlyńuvio is onafhankelijk en niet verbonden met Plex of LG."
+      "en": "Version {version}\nBuild {build}\n\nShex — a fork of Nuvio Native and Płyń (formerly PlxNative) under GPL-3.0-or-later\nUpstream © Gleb Linnik and contributors\n\ngithub.com/theshadillac/nuvio-native\n\nThis product uses the TMDB API but is not endorsed or certified by TMDB.\nwww.themoviedb.org\n\nPosters by BetterPosters (btttr.cc); Rotten Tomatoes scores come from that addon.\n\nShex is independent and is not affiliated with Plex or LG.",
+      "es": "Versión {version}\nCompilación {build}\n\nShex — una bifurcación de Płyń (GPL-3.0-or-later)\nCódigo original © Gleb Linnik y colaboradores\n\ngithub.com/theshadillac/nuvio-native\n\nThis product uses the TMDB API but is not endorsed or certified by TMDB.\nwww.themoviedb.org\n\nCarteles de BetterPosters (btttr.cc); las puntuaciones de Rotten Tomatoes provienen de ese addon.\n\nShex es independiente y no está afiliada a Plex ni a LG.",
+      "be": "Версія {version}\nЗборка {build}\n\nShex — форк Płyń (GPL-3.0-or-later)\nАрыгінальны код © Gleb Linnik і ўдзельнікі праекта\n\ngithub.com/theshadillac/nuvio-native\n\nThis product uses the TMDB API but is not endorsed or certified by TMDB.\nwww.themoviedb.org\n\nПостары ад BetterPosters (btttr.cc); ацэнкі Rotten Tomatoes пастаўляе гэты дадатак.\n\nShex — незалежная праграма, не звязаная з Plex або LG.",
+      "ca": "Versió {version}\nBuild {build}\n\nShex — una bifurcació de Płyń (GPL-3.0-or-later)\nCodi original © Gleb Linnik i col·laboradors\n\ngithub.com/theshadillac/nuvio-native\n\nThis product uses the TMDB API but is not endorsed or certified by TMDB.\nwww.themoviedb.org\n\nCartells de BetterPosters (btttr.cc); les puntuacions de Rotten Tomatoes provenen d'aquest addon.\n\nShex és independent i no està afiliada a Plex ni a LG.",
+      "fr": "Version {version}\nBuild {build}\n\nShex — un fork de Płyń (GPL-3.0-or-later)\nCode amont © Gleb Linnik et les contributeurs\n\ngithub.com/theshadillac/nuvio-native\n\nThis product uses the TMDB API but is not endorsed or certified by TMDB.\nwww.themoviedb.org\n\nAffiches par BetterPosters (btttr.cc) ; les notes Rotten Tomatoes proviennent de cet addon.\n\nShex est indépendante et n'est affiliée ni à Plex ni à LG.",
+      "it": "Versione {version}\nBuild {build}\n\nShex — un fork di Płyń (GPL-3.0-or-later)\nCodice originale © Gleb Linnik e collaboratori\n\ngithub.com/theshadillac/nuvio-native\n\nThis product uses the TMDB API but is not endorsed or certified by TMDB.\nwww.themoviedb.org\n\nLocandine di BetterPosters (btttr.cc); i punteggi Rotten Tomatoes provengono da questo addon.\n\nShex è indipendente e non è affiliata a Plex o LG.",
+      "pt": "Versão {version}\nBuild {build}\n\nShex — um fork do Płyń (GPL-3.0-or-later)\nCódigo original © Gleb Linnik e colaboradores\n\ngithub.com/theshadillac/nuvio-native\n\nThis product uses the TMDB API but is not endorsed or certified by TMDB.\nwww.themoviedb.org\n\nCartazes da BetterPosters (btttr.cc); as classificações Rotten Tomatoes vêm desse addon.\n\nA Shex é independente e não está afiliada à Plex nem à LG.",
+      "de": "Version {version}\nBuild {build}\n\nShex — ein Fork von Płyń (GPL-3.0-or-later)\nUrsprünglicher Code © Gleb Linnik und Mitwirkende\n\ngithub.com/theshadillac/nuvio-native\n\nThis product uses the TMDB API but is not endorsed or certified by TMDB.\nwww.themoviedb.org\n\nPoster von BetterPosters (btttr.cc); die Rotten-Tomatoes-Werte stammen von diesem Addon.\n\nShex ist unabhängig und weder mit Plex noch mit LG verbunden.",
+      "hu": "Verzió {version}\nBuild {build}\n\nShex — a Płyń elágazása (GPL-3.0-or-later)\nEredeti kód © Gleb Linnik és közreműködők\n\ngithub.com/theshadillac/nuvio-native\n\nThis product uses the TMDB API but is not endorsed or certified by TMDB.\nwww.themoviedb.org\n\nPoszterek: BetterPosters (btttr.cc); a Rotten Tomatoes pontszámok ettől a kiegészítőtől származnak.\n\nA Shex független, és nem kapcsolódik a Plexhez vagy az LG-hez.",
+      "ru": "Версия {version}\nСборка {build}\n\nShex — форк Płyń (GPL-3.0-or-later)\nОригинальный код © Gleb Linnik и участники проекта\n\ngithub.com/theshadillac/nuvio-native\n\nThis product uses the TMDB API but is not endorsed or certified by TMDB.\nwww.themoviedb.org\n\nПостеры от BetterPosters (btttr.cc); оценки Rotten Tomatoes предоставляет этот надстрой.\n\nShex — независимое приложение, не связанное с Plex или LG.",
+      "pl": "Wersja {version}\nBuild {build}\n\nShex — fork Płyń (GPL-3.0-or-later)\nOryginalny kod © Gleb Linnik i współtwórcy\n\ngithub.com/theshadillac/nuvio-native\n\nThis product uses the TMDB API but is not endorsed or certified by TMDB.\nwww.themoviedb.org\n\nPlakaty od BetterPosters (btttr.cc); oceny Rotten Tomatoes pochodzą z tego dodatku.\n\nShex jest niezależna i nie jest powiązana z Plex ani LG.",
+      "nl": "Versie {version}\nBuild {build}\n\nShex — een fork van Płyń (GPL-3.0-or-later)\nOorspronkelijke code © Gleb Linnik en bijdragers\n\ngithub.com/theshadillac/nuvio-native\n\nThis product uses the TMDB API but is not endorsed or certified by TMDB.\nwww.themoviedb.org\n\nPosters van BetterPosters (btttr.cc); Rotten Tomatoes-scores komen van die addon.\n\nShex is onafhankelijk en niet verbonden met Plex of LG."
     },
     "settings.legal.privacy.responsible_body": {
-      "en": "Plyńuvio contributors are responsible only for data this app stores locally and for optional reports you choose to share. Upstream PlxNative is © Gleb Linnik and contributors.",
-      "es": "Los colaboradores de Plyńuvio son responsables solo de los datos que esta app guarda localmente y de los informes opcionales que decides compartir. PlxNative, el proyecto original, es © Gleb Linnik y colaboradores.",
-      "be": "Удзельнікі Plyńuvio адказваюць толькі за даныя, якія гэта праграма захоўвае лакальна, і за неабавязковыя справаздачы, якія вы вырашылі даслаць. Арыгінальны PlxNative © Gleb Linnik і ўдзельнікі.",
-      "ca": "Els col·laboradors de Plyńuvio són responsables només de les dades que aquesta app desa localment i dels informes opcionals que decideix compartir. El PlxNative original és © Gleb Linnik i col·laboradors.",
-      "fr": "Les contributeurs de Plyńuvio sont responsables uniquement des données que cette app stocke localement et des rapports facultatifs que vous choisissez de partager. PlxNative, le projet d'origine, est © Gleb Linnik et contributeurs.",
-      "it": "I contributori di Plyńuvio sono responsabili solo dei dati che questa app memorizza localmente e delle segnalazioni opzionali che scegli di condividere. Il PlxNative originale è © Gleb Linnik e collaboratori.",
-      "pt": "Os colaboradores da Plyńuvio são responsáveis apenas pelos dados que esta app guarda localmente e pelos relatórios opcionais que decidir partilhar. O PlxNative original é © Gleb Linnik e colaboradores.",
-      "de": "Die Mitwirkenden von Plyńuvio sind nur für die lokal gespeicherten Daten und für optional geteilte Berichte verantwortlich. Das ursprüngliche PlxNative ist © Gleb Linnik und Mitwirkende.",
-      "hu": "A Plyńuvio közreműködői csak azért az adatért felelnek, amelyet ez az alkalmazás helyben tárol, és azokért az opcionális jelentésekért, amelyeket Ön megosztani dönt. Az eredeti PlxNative © Gleb Linnik és közreműködők.",
-      "ru": "Участники Plyńuvio отвечают только за данные, которые приложение хранит локально, и за дополнительные отчёты, которые вы решаете отправить. Оригинальный PlxNative © Gleb Linnik и участники.",
-      "pl": "Współtwórcy Plyńuvio odpowiadają tylko za dane przechowywane lokalnie przez tę aplikację oraz za opcjonalne raporty, które zdecydujesz się udostępnić. Oryginalny PlxNative to © Gleb Linnik i współtwórcy.",
-      "nl": "De bijdragers van Plyńuvio zijn alleen verantwoordelijk voor de gegevens die deze app lokaal opslaat en voor de optionele rapporten die je besluit te delen. Het oorspronkelijke PlxNative is © Gleb Linnik en bijdragers."
+      "en": "Shex contributors are responsible only for data this app stores locally and for optional reports you choose to share. Upstream PlxNative is © Gleb Linnik and contributors.",
+      "es": "Los colaboradores de Shex son responsables solo de los datos que esta app guarda localmente y de los informes opcionales que decides compartir. PlxNative, el proyecto original, es © Gleb Linnik y colaboradores.",
+      "be": "Удзельнікі Shex адказваюць толькі за даныя, якія гэта праграма захоўвае лакальна, і за неабавязковыя справаздачы, якія вы вырашылі даслаць. Арыгінальны PlxNative © Gleb Linnik і ўдзельнікі.",
+      "ca": "Els col·laboradors de Shex són responsables només de les dades que aquesta app desa localment i dels informes opcionals que decideix compartir. El PlxNative original és © Gleb Linnik i col·laboradors.",
+      "fr": "Les contributeurs de Shex sont responsables uniquement des données que cette app stocke localement et des rapports facultatifs que vous choisissez de partager. PlxNative, le projet d'origine, est © Gleb Linnik et contributeurs.",
+      "it": "I contributori di Shex sono responsabili solo dei dati che questa app memorizza localmente e delle segnalazioni opzionali che scegli di condividere. Il PlxNative originale è © Gleb Linnik e collaboratori.",
+      "pt": "Os colaboradores da Shex são responsáveis apenas pelos dados que esta app guarda localmente e pelos relatórios opcionais que decidir partilhar. O PlxNative original é © Gleb Linnik e colaboradores.",
+      "de": "Die Mitwirkenden von Shex sind nur für die lokal gespeicherten Daten und für optional geteilte Berichte verantwortlich. Das ursprüngliche PlxNative ist © Gleb Linnik und Mitwirkende.",
+      "hu": "A Shex közreműködői csak azért az adatért felelnek, amelyet ez az alkalmazás helyben tárol, és azokért az opcionális jelentésekért, amelyeket Ön megosztani dönt. Az eredeti PlxNative © Gleb Linnik és közreműködők.",
+      "ru": "Участники Shex отвечают только за данные, которые приложение хранит локально, и за дополнительные отчёты, которые вы решаете отправить. Оригинальный PlxNative © Gleb Linnik и участники.",
+      "pl": "Współtwórcy Shex odpowiadają tylko za dane przechowywane lokalnie przez tę aplikację oraz za opcjonalne raporty, które zdecydujesz się udostępnić. Oryginalny PlxNative to © Gleb Linnik i współtwórcy.",
+      "nl": "De bijdragers van Shex zijn alleen verantwoordelijk voor de gegevens die deze app lokaal opslaat en voor de optionele rapporten die je besluit te delen. Het oorspronkelijke PlxNative is © Gleb Linnik en bijdragers."
     },
     "settings.legal.privacy.plex_body": {
-      "en": "Plyńuvio uses your Nuvio account and the Stremio addons you configure. Metadata and artwork come from TMDB and BetterPosters. With a Plex token on this television, it also asks plex.tv for the Plex servers on your account and plays from them; Plex handles that data under its own privacy policy. Your account providers handle the data sent to them; this app's developer does not receive it.",
-      "es": "Plyńuvio usa tu cuenta de Nuvio y los addons de Stremio que configuras. Los metadatos y las carátulas proceden de TMDB y BetterPosters. Tu proveedor de cuenta gestiona los datos que recibe; el desarrollador de esta app no los recibe.",
-      "be": "Plyńuvio выкарыстоўвае ваш уліковы запіс Nuvio і дадатак Stremio, якія вы наладзілі. Метаданыя і малюнкі паступаюць ад TMDB і BetterPosters. Ваш правайдэр уліковага запісу апрацоўвае даныя, якія яму адпраўляюцца; распрацоўшчык гэтай праграмы іх не атрымлівае.",
-      "ca": "Plyńuvio utilitza el teu compte de Nuvio i els addons d'Stremio que configures. Les dades i les imatges provenen de TMDB i BetterPosters. El proveïdor del teu compte gestiona les dades que rep; el desenvolupador d'aquesta app no les rep.",
-      "fr": "Plyńuvio utilise votre compte Nuvio et les addons Stremio que vous configurez. Les métadonnées et les images proviennent de TMDB et BetterPosters. Votre fournisseur de compte traite les données qu'il reçoit ; le développeur de cette app ne les reçoit pas.",
-      "it": "Plyńuvio usa il tuo account Nuvio e gli addon Stremio che configuri. Metadati e immagini provengono da TMDB e BetterPosters. Il tuo fornitore dell'account gestisce i dati che riceve; lo sviluppatore di questa app non li riceve.",
-      "pt": "A Plyńuvio usa a sua conta Nuvio e os addons Stremio que configura. Os metadados e as imagens vêm da TMDB e da BetterPosters. O seu provedor de conta trata os dados que recebe; o desenvolvedor desta app não os recebe.",
-      "de": "Plyńuvio verwendet dein Nuvio-Konto und die Stremio-Addons, die du einrichtest. Metadaten und Bilder stammen von TMDB und BetterPosters. Dein Kontoprovider verarbeitet die an ihn gesendeten Daten; der Entwickler dieser App erhält sie nicht.",
-      "hu": "A Plyńuvio a Nuvio-fiókodat és a beállított Stremio-kiegészítőket használja. A metaadatok és képek a TMDB-ről és a BetterPostersről származnak. A fiókod szolgáltatója kezeli a neki küldött adatokat; az alkalmazás fejlesztője nem kapja meg őket.",
-      "ru": "Plyńuvio использует вашу учётную запись Nuvio и настроенные вами надстройки Stremio. Метаданные и изображения поступают от TMDB и BetterPosters. Поставщик вашей учётной записи обрабатывает отправленные ему данные; разработчик этого приложения их не получает.",
-      "pl": "Plyńuvio korzysta z Twojego konta Nuvio i skonfigurowanych dodatków Stremio. Metadane i grafiki pochodzą z TMDB i BetterPosters. Dostawca Twojego konta przetwarza wysyłane do niego dane; twórca tej aplikacji ich nie otrzymuje.",
-      "nl": "Plyńuvio gebruikt je Nuvio-account en de Stremio-addons die je instelt. Metagegevens en afbeeldingen komen van TMDB en BetterPosters. Je accountprovider verwerkt de gegevens die het ontvangt; de ontwikkelaar van deze app ontvangt ze niet."
+      "en": "Shex uses your Nuvio account and the Stremio addons you configure. Metadata and artwork come from TMDB and BetterPosters. With a Plex token on this television, it also asks plex.tv for the Plex servers on your account and plays from them; Plex handles that data under its own privacy policy. Your account providers handle the data sent to them; this app's developer does not receive it.",
+      "es": "Shex usa tu cuenta de Nuvio y los addons de Stremio que configuras. Los metadatos y las carátulas proceden de TMDB y BetterPosters. Tu proveedor de cuenta gestiona los datos que recibe; el desarrollador de esta app no los recibe.",
+      "be": "Shex выкарыстоўвае ваш уліковы запіс Nuvio і дадатак Stremio, якія вы наладзілі. Метаданыя і малюнкі паступаюць ад TMDB і BetterPosters. Ваш правайдэр уліковага запісу апрацоўвае даныя, якія яму адпраўляюцца; распрацоўшчык гэтай праграмы іх не атрымлівае.",
+      "ca": "Shex utilitza el teu compte de Nuvio i els addons d'Stremio que configures. Les dades i les imatges provenen de TMDB i BetterPosters. El proveïdor del teu compte gestiona les dades que rep; el desenvolupador d'aquesta app no les rep.",
+      "fr": "Shex utilise votre compte Nuvio et les addons Stremio que vous configurez. Les métadonnées et les images proviennent de TMDB et BetterPosters. Votre fournisseur de compte traite les données qu'il reçoit ; le développeur de cette app ne les reçoit pas.",
+      "it": "Shex usa il tuo account Nuvio e gli addon Stremio che configuri. Metadati e immagini provengono da TMDB e BetterPosters. Il tuo fornitore dell'account gestisce i dati che riceve; lo sviluppatore di questa app non li riceve.",
+      "pt": "A Shex usa a sua conta Nuvio e os addons Stremio que configura. Os metadados e as imagens vêm da TMDB e da BetterPosters. O seu provedor de conta trata os dados que recebe; o desenvolvedor desta app não os recebe.",
+      "de": "Shex verwendet dein Nuvio-Konto und die Stremio-Addons, die du einrichtest. Metadaten und Bilder stammen von TMDB und BetterPosters. Dein Kontoprovider verarbeitet die an ihn gesendeten Daten; der Entwickler dieser App erhält sie nicht.",
+      "hu": "A Shex a Nuvio-fiókodat és a beállított Stremio-kiegészítőket használja. A metaadatok és képek a TMDB-ről és a BetterPostersről származnak. A fiókod szolgáltatója kezeli a neki küldött adatokat; az alkalmazás fejlesztője nem kapja meg őket.",
+      "ru": "Shex использует вашу учётную запись Nuvio и настроенные вами надстройки Stremio. Метаданные и изображения поступают от TMDB и BetterPosters. Поставщик вашей учётной записи обрабатывает отправленные ему данные; разработчик этого приложения их не получает.",
+      "pl": "Shex korzysta z Twojego konta Nuvio i skonfigurowanych dodatków Stremio. Metadane i grafiki pochodzą z TMDB i BetterPosters. Dostawca Twojego konta przetwarza wysyłane do niego dane; twórca tej aplikacji ich nie otrzymuje.",
+      "nl": "Shex gebruikt je Nuvio-account en de Stremio-addons die je instelt. Metagegevens en afbeeldingen komen van TMDB en BetterPosters. Je accountprovider verwerkt de gegevens die het ontvangt; de ontwikkelaar van deze app ontvangt ze niet."
     },
     "settings.legal.privacy.servers_body": {
-      "en": "To browse and play streams, Plyńuvio talks to the addons you configured. Those addon operators handle the requests; this app's developer does not receive them.",
-      "es": "Para explorar y reproducir flujos, Plyńuvio se comunica con los addons que configuraste. Sus operadores gestionan las solicitudes; el desarrollador de esta app no las recibe.",
-      "be": "Каб праглядаць і прайграваць патоку, Plyńuvio звяртаецца да дадаткаў, якія вы наладзілі. Іх аператары апрацоўваюць запыты; распрацоўшчык гэтай праграмы іх не атрымлівае.",
-      "ca": "Per explorar i reproduir fluxos, Plyńuvio es comunica amb els addons que has configurat. Els seus operadors gestionen les peticions; el desenvolupador d'aquesta app no les rep.",
-      "fr": "Pour parcourir et lire des flux, Plyńuvio communique avec les addons que vous avez configurés. Leurs opérateurs traitent les requêtes ; le développeur de cette app ne les reçoit pas.",
-      "it": "Per esplorare e riprodurre flussi, Plyńuvio comunica con gli addon che hai configurato. I loro operatori gestiscono le richieste; lo sviluppatore di questa app non le riceve.",
-      "pt": "Para navegar e reproduzir fluxos, a Plyńuvio comunica-se com os addons que configurou. Os seus operadores tratam os pedidos; o desenvolvedor desta app não os recebe.",
-      "de": "Um Streams zu durchsuchen und abzuspielen, kommuniziert Plyńuvio mit den von dir eingerichteten Addons. Die Betreiber verarbeiten die Anfragen; der Entwickler dieser App erhält sie nicht.",
-      "hu": "A streamek böngészéséhez és lejátszásához a Plyńuvio a beállított kiegészítőkkel kommunikál. Azok üzemeltetői kezelik a kéréseket; az alkalmazás fejlesztője nem kapja meg őket.",
-      "ru": "Для просмотра и воспроизведения потоков Plyńuvio обращается к настроенным вами надстройкам. Их операторы обрабатывают запросы; разработчик этого приложения их не получает.",
-      "pl": "Aby przeglądać i odtwarzać strumienie, Plyńuvio komunikuje się ze skonfiguranymi dodatkami. Ich operatorzy obsługują żądania; twórca tej aplikacji ich nie otrzymuje.",
-      "nl": "Om streams te doorzoeken en af te spelen communiceert Plyńuvio met de addons die je hebt ingesteld. Hun exploitanten verwerken de verzoeken; de ontwikkelaar van deze app ontvangt ze niet."
+      "en": "To browse and play streams, Shex talks to the addons you configured. Those addon operators handle the requests; this app's developer does not receive them.",
+      "es": "Para explorar y reproducir flujos, Shex se comunica con los addons que configuraste. Sus operadores gestionan las solicitudes; el desarrollador de esta app no las recibe.",
+      "be": "Каб праглядаць і прайграваць патоку, Shex звяртаецца да дадаткаў, якія вы наладзілі. Іх аператары апрацоўваюць запыты; распрацоўшчык гэтай праграмы іх не атрымлівае.",
+      "ca": "Per explorar i reproduir fluxos, Shex es comunica amb els addons que has configurat. Els seus operadors gestionen les peticions; el desenvolupador d'aquesta app no les rep.",
+      "fr": "Pour parcourir et lire des flux, Shex communique avec les addons que vous avez configurés. Leurs opérateurs traitent les requêtes ; le développeur de cette app ne les reçoit pas.",
+      "it": "Per esplorare e riprodurre flussi, Shex comunica con gli addon che hai configurato. I loro operatori gestiscono le richieste; lo sviluppatore di questa app non le riceve.",
+      "pt": "Para navegar e reproduzir fluxos, a Shex comunica-se com os addons que configurou. Os seus operadores tratam os pedidos; o desenvolvedor desta app não os recebe.",
+      "de": "Um Streams zu durchsuchen und abzuspielen, kommuniziert Shex mit den von dir eingerichteten Addons. Die Betreiber verarbeiten die Anfragen; der Entwickler dieser App erhält sie nicht.",
+      "hu": "A streamek böngészéséhez és lejátszásához a Shex a beállított kiegészítőkkel kommunikál. Azok üzemeltetői kezelik a kéréseket; az alkalmazás fejlesztője nem kapja meg őket.",
+      "ru": "Для просмотра и воспроизведения потоков Shex обращается к настроенным вами надстройкам. Их операторы обрабатывают запросы; разработчик этого приложения их не получает.",
+      "pl": "Aby przeglądać i odtwarzać strumienie, Shex komunikuje się ze skonfiguranymi dodatkami. Ich operatorzy obsługują żądania; twórca tej aplikacji ich nie otrzymuje.",
+      "nl": "Om streams te doorzoeken en af te spelen communiceert Shex met de addons die je hebt ingesteld. Hun exploitanten verwerken de verzoeken; de ontwikkelaar van deze app ontvangt ze niet."
     },
     "settings.legal.privacy.contact_body": "Privacy questions: github.com/theshadillac/nuvio-native/issues",
     "settings.legal.trademarks.body": {
-      "en": "TMDB and the TMDB logo are trademarks of The Movie Database. BetterPosters is a third-party Stremio addon. LG and webOS are trademarks of LG Electronics Inc.\n\nPlyńuvio is an independent, unofficial fork of PlxNative (GPL-3.0-or-later, © Gleb Linnik and contributors). It is not affiliated with, endorsed by or sponsored by Plex, Inc., LG Electronics Inc. or The Movie Database.",
-      "es": "TMDB y el logo de TMDB son marcas de The Movie Database. BetterPosters es un addon de Stremio de terceros. LG y webOS son marcas de LG Electronics Inc.\n\nPlyńuvio es una bifurcación independiente y no oficial de PlxNative (GPL-3.0-or-later, © Gleb Linnik y colaboradores). No está afiliada a, respaldada por ni patrocinada por Plex, Inc., LG Electronics Inc. ni The Movie Database.",
-      "be": "TMDB і лагатып TMDB з'яўляюцца гандлёвымі маркамі The Movie Database. BetterPosters — старонні дадатак Stremio. LG і webOS з'яўляюцца гандлёвымі маркамі LG Electronics Inc.\n\nPlyńuvio — незалежны неафіцыйны форк PlxNative (GPL-3.0-or-later, © Gleb Linnik і ўдзельнікі). Ён не звязаны з Plex, Inc., LG Electronics Inc. або The Movie Database і не падтрымліваецца імі.",
-      "ca": "TMDB i el logotip de TMDB són marques de The Movie Database. BetterPosters és un addon de Stremio de tercers. LG i webOS són marques de LG Electronics Inc.\n\nPlyńuvio és una bifurcació independent i no oficial de PlxNative (GPL-3.0-or-later, © Gleb Linnik i col·laboradors). No està afiliada a, avalada ni patrocinada per Plex, Inc., LG Electronics Inc. ni The Movie Database.",
-      "fr": "TMDB et le logo TMDB sont des marques de The Movie Database. BetterPosters est un addon Stremio tiers. LG et webOS sont des marques de LG Electronics Inc.\n\nPlyńuvio est un fork indépendant et non officiel de PlxNative (GPL-3.0-or-later, © Gleb Linnik et contributeurs). Il n'est affilié à, approuvé ni sponsorisé par Plex, Inc., LG Electronics Inc. ou The Movie Database.",
-      "it": "TMDB e il logo TMDB sono marchi di The Movie Database. BetterPosters è un addon Stremio di terze parti. LG e webOS sono marchi di LG Electronics Inc.\n\nPlyńuvio è un fork indipendente e non ufficiale di PlxNative (GPL-3.0-or-later, © Gleb Linnik e collaboratori). Non è affiliata a, approvata né sponsorizzata da Plex, Inc., LG Electronics Inc. o The Movie Database.",
-      "pt": "A TMDB e o logótipo TMDB são marcas da The Movie Database. A BetterPosters é um addon Stremio de terceiros. A LG e a webOS são marcas da LG Electronics Inc.\n\nA Plyńuvio é um fork independente e não oficial do PlxNative (GPL-3.0-or-later, © Gleb Linnik e colaboradores). Não está afiliada à Plex, Inc., à LG Electronics Inc. nem à The Movie Database, não sendo por elas aprovada nem patrocinada.",
-      "de": "TMDB und das TMDB-Logo sind Marken von The Movie Database. BetterPosters ist ein Addon von Drittanbietern für Stremio. LG und webOS sind Marken von LG Electronics Inc.\n\nPlyńuvio ist ein unabhängiger, inoffizieller Fork von PlxNative (GPL-3.0-or-later, © Gleb Linnik und Mitwirkende). Er ist weder mit Plex, Inc., LG Electronics Inc. oder The Movie Database verbunden noch von ihnen unterstützt oder gesponsert.",
-      "hu": "A TMDB és a TMDB logó a The Movie Database védjegyei. A BetterPosters egy harmadik féltől származó Stremio-kiegészítő. Az LG és a webOS az LG Electronics Inc. védjegyei.\n\nA Plyńuvio a PlxNative független, nem hivatalos elágazása (GPL-3.0-or-later, © Gleb Linnik és közreműködők). Nem kapcsolódik a Plex, Inc.-hez, az LG Electronics Inc.-hez vagy a The Movie Database-hez, és nem is támogatják, illetve szponzorálják.",
-      "ru": "TMDB и логотип TMDB являются товарными знаками The Movie Database. BetterPosters — сторонняя надстройка Stremio. LG и webOS являются товарными знаками LG Electronics Inc.\n\nPlyńuvio — независимый неофициальный форк PlxNative (GPL-3.0-or-later, © Gleb Linnik и участники). Он не связан с Plex, Inc., LG Electronics Inc. или The Movie Database и не одобрен ими.",
-      "pl": "TMDB i logo TMDB są znakami towarowymi The Movie Database. BetterPosters to zewnętrzny dodatek Stremio. LG i webOS są znakami towarowymi LG Electronics Inc.\n\nPlyńuvio jest niezależnym, nieoficjalnym forkiem PlxNative (GPL-3.0-or-later, © Gleb Linnik i współtwórcy). Nie jest powiązana z Plex, Inc., LG Electronics Inc. ani The Movie Database, nie jest przez nie popierana ani sponsorowana.",
-      "nl": "TMDB en het TMDB-logo zijn handelsmerken van The Movie Database. BetterPosters is een addon van een derde partij voor Stremio. LG en webOS zijn handelsmerken van LG Electronics Inc.\n\nPlyńuvio is een onafhankelijke, officieuze fork van PlxNative (GPL-3.0-or-later, © Gleb Linnik en bijdragers). Het is niet verbonden met, goedgekeurd door of gesponsord door Plex, Inc., LG Electronics Inc. of The Movie Database."
+      "en": "TMDB and the TMDB logo are trademarks of The Movie Database. BetterPosters is a third-party Stremio addon. LG and webOS are trademarks of LG Electronics Inc.\n\nShex is an independent, unofficial fork of PlxNative (GPL-3.0-or-later, © Gleb Linnik and contributors). It is not affiliated with, endorsed by or sponsored by Plex, Inc., LG Electronics Inc. or The Movie Database.",
+      "es": "TMDB y el logo de TMDB son marcas de The Movie Database. BetterPosters es un addon de Stremio de terceros. LG y webOS son marcas de LG Electronics Inc.\n\nShex es una bifurcación independiente y no oficial de PlxNative (GPL-3.0-or-later, © Gleb Linnik y colaboradores). No está afiliada a, respaldada por ni patrocinada por Plex, Inc., LG Electronics Inc. ni The Movie Database.",
+      "be": "TMDB і лагатып TMDB з'яўляюцца гандлёвымі маркамі The Movie Database. BetterPosters — старонні дадатак Stremio. LG і webOS з'яўляюцца гандлёвымі маркамі LG Electronics Inc.\n\nShex — незалежны неафіцыйны форк PlxNative (GPL-3.0-or-later, © Gleb Linnik і ўдзельнікі). Ён не звязаны з Plex, Inc., LG Electronics Inc. або The Movie Database і не падтрымліваецца імі.",
+      "ca": "TMDB i el logotip de TMDB són marques de The Movie Database. BetterPosters és un addon de Stremio de tercers. LG i webOS són marques de LG Electronics Inc.\n\nShex és una bifurcació independent i no oficial de PlxNative (GPL-3.0-or-later, © Gleb Linnik i col·laboradors). No està afiliada a, avalada ni patrocinada per Plex, Inc., LG Electronics Inc. ni The Movie Database.",
+      "fr": "TMDB et le logo TMDB sont des marques de The Movie Database. BetterPosters est un addon Stremio tiers. LG et webOS sont des marques de LG Electronics Inc.\n\nShex est un fork indépendant et non officiel de PlxNative (GPL-3.0-or-later, © Gleb Linnik et contributeurs). Il n'est affilié à, approuvé ni sponsorisé par Plex, Inc., LG Electronics Inc. ou The Movie Database.",
+      "it": "TMDB e il logo TMDB sono marchi di The Movie Database. BetterPosters è un addon Stremio di terze parti. LG e webOS sono marchi di LG Electronics Inc.\n\nShex è un fork indipendente e non ufficiale di PlxNative (GPL-3.0-or-later, © Gleb Linnik e collaboratori). Non è affiliata a, approvata né sponsorizzata da Plex, Inc., LG Electronics Inc. o The Movie Database.",
+      "pt": "A TMDB e o logótipo TMDB são marcas da The Movie Database. A BetterPosters é um addon Stremio de terceiros. A LG e a webOS são marcas da LG Electronics Inc.\n\nA Shex é um fork independente e não oficial do PlxNative (GPL-3.0-or-later, © Gleb Linnik e colaboradores). Não está afiliada à Plex, Inc., à LG Electronics Inc. nem à The Movie Database, não sendo por elas aprovada nem patrocinada.",
+      "de": "TMDB und das TMDB-Logo sind Marken von The Movie Database. BetterPosters ist ein Addon von Drittanbietern für Stremio. LG und webOS sind Marken von LG Electronics Inc.\n\nShex ist ein unabhängiger, inoffizieller Fork von PlxNative (GPL-3.0-or-later, © Gleb Linnik und Mitwirkende). Er ist weder mit Plex, Inc., LG Electronics Inc. oder The Movie Database verbunden noch von ihnen unterstützt oder gesponsert.",
+      "hu": "A TMDB és a TMDB logó a The Movie Database védjegyei. A BetterPosters egy harmadik féltől származó Stremio-kiegészítő. Az LG és a webOS az LG Electronics Inc. védjegyei.\n\nA Shex a PlxNative független, nem hivatalos elágazása (GPL-3.0-or-later, © Gleb Linnik és közreműködők). Nem kapcsolódik a Plex, Inc.-hez, az LG Electronics Inc.-hez vagy a The Movie Database-hez, és nem is támogatják, illetve szponzorálják.",
+      "ru": "TMDB и логотип TMDB являются товарными знаками The Movie Database. BetterPosters — сторонняя надстройка Stremio. LG и webOS являются товарными знаками LG Electronics Inc.\n\nShex — независимый неофициальный форк PlxNative (GPL-3.0-or-later, © Gleb Linnik и участники). Он не связан с Plex, Inc., LG Electronics Inc. или The Movie Database и не одобрен ими.",
+      "pl": "TMDB i logo TMDB są znakami towarowymi The Movie Database. BetterPosters to zewnętrzny dodatek Stremio. LG i webOS są znakami towarowymi LG Electronics Inc.\n\nShex jest niezależnym, nieoficjalnym forkiem PlxNative (GPL-3.0-or-later, © Gleb Linnik i współtwórcy). Nie jest powiązana z Plex, Inc., LG Electronics Inc. ani The Movie Database, nie jest przez nie popierana ani sponsorowana.",
+      "nl": "TMDB en het TMDB-logo zijn handelsmerken van The Movie Database. BetterPosters is een addon van een derde partij voor Stremio. LG en webOS zijn handelsmerken van LG Electronics Inc.\n\nShex is een onafhankelijke, officieuze fork van PlxNative (GPL-3.0-or-later, © Gleb Linnik en bijdragers). Het is niet verbonden met, goedgekeurd door of gesponsord door Plex, Inc., LG Electronics Inc. of The Movie Database."
     },
     "settings.legal.contact.body": {
       "en": "Privacy questions may be opened as an issue at github.com/theshadillac/nuvio-native/issues.\n\nSecurity vulnerabilities may be reported privately through GitHub Security Advisories for theshadillac/nuvio-native. Please do not include account tokens, addon URLs or personal media information in a report.",
@@ -194,32 +194,32 @@
       "nl": "Privacyvragen kunnen als issue worden geopend op github.com/theshadillac/nuvio-native/issues.\n\nBeveiligingskwetsbaarheden kunnen privé worden gemeld via GitHub Security Advisories voor theshadillac/nuvio-native. Neem geen accounttokens, addon-URL's of persoonlijke informatie op in een rapport."
     },
     "settings.legal.opensource.body": {
-      "en": "Plyńuvio is a fork of Nuvio Native, itself a fork of PlxNative, licensed GPL-3.0-or-later. Upstream copyright (c) 2026 Gleb Linnik and contributors is preserved; fork changes are © Nuvio Native and Plyńuvio contributors. You may modify and redistribute under these terms. There is no warranty, to the extent permitted by law.\n\nThird-party components retain their own licences. The package includes THIRD-PARTY-NOTICES.md and licence texts for the Rust runtime and crates, FFmpeg, Sentry Native, libunwind, NanoSVG, fonts and icons.",
-      "es": "Plyńuvio es una bifurcación de PlxNative, licenciada bajo GPL-3.0-or-later. Se conserva el copyright original (c) 2026 de Gleb Linnik y colaboradores; los cambios del fork son © colaboradores de Plyńuvio. Puedes modificarla y redistribuirla con estos términos. No hay garantía, en la medida permitida por la ley.\n\nLos componentes de terceros conservan sus propias licencias. El paquete incluye THIRD-PARTY-NOTICES.md y los textos de licencia del entorno y crates de Rust, FFmpeg, Sentry Native, libunwind, NanoSVG, fuentes e iconos.",
-      "be": "Plyńuvio — форк PlxNative пад ліцэнзіяй GPL-3.0-or-later. Арыгінальнае аўтарскае права (c) 2026 Gleb Linnik і ўдзельнікі захавана; змены форка © удзельнікі Plyńuvio. Вы можаце змяняць і распаўсюджваць яго на гэтых умовах. Гарантыі няма, наколькі гэта дазволена законам.\n\nСтароннія кампаненты захоўваюць уласныя ліцэнзіі. Пакет змяшчае THIRD-PARTY-NOTICES.md і тэксты ліцэнзій для Rust, FFmpeg, Sentry Native, libunwind, NanoSVG, шрыфтоў і іконкаў.",
-      "ca": "Plyńuvio és una bifurcació de PlxNative, amb llicència GPL-3.0-or-later. Es conserva el copyright original (c) 2026 de Gleb Linnik i col·laboradors; els canvis del fork són © col·laboradors de Plyńuvio. Pots modificar-la i redistribuir-la amb aquests termes. No hi ha garantia, en la mesura permesa per la llei.\n\nEls components de tercers conserven les seves llicències. El paquet inclou THIRD-PARTY-NOTICES.md i els textos de llicència de Rust, FFmpeg, Sentry Native, libunwind, NanoSVG, fonts i icones.",
-      "fr": "Plyńuvio est un fork de PlxNative, sous licence GPL-3.0-or-later. Le copyright amont (c) 2026 Gleb Linnik et contributeurs est conservé ; les modifications du fork sont © contributeurs de Plyńuvio. Vous pouvez le modifier et le redistribuer selon ces termes. Aucune garantie n'est fournie, dans la mesure permise par la loi.\n\nLes composants tiers conservent leurs propres licences. Le paquet inclut THIRD-PARTY-NOTICES.md et les textes de licence de Rust, FFmpeg, Sentry Native, libunwind, NanoSVG, des polices et des icônes.",
-      "it": "Plyńuvio è un fork di PlxNative, con licenza GPL-3.0-or-later. Il copyright originale (c) 2026 Gleb Linnik e collaboratori è preservato; le modifiche del fork sono © contributori di Plyńuvio. Puoi modificarlo e redistribuirlo secondo questi termini. Non c'è garanzia, entro i limiti consentiti dalla legge.\n\nI componenti di terze parti mantengono le proprie licenze. Il pacchetto include THIRD-PARTY-NOTICES.md e i testi di licenza di Rust, FFmpeg, Sentry Native, libunwind, NanoSVG, font e icone.",
-      "pt": "A Plyńuvio é um fork do PlxNative, licenciado sob GPL-3.0-or-later. O copyright original (c) 2026 Gleb Linnik e colaboradores é preservado; as alterações do fork são © colaboradores da Plyńuvio. Pode modificá-lo e redistribuí-lo sob estes termos. Não há garantia, na medida permitida por lei.\n\nOs componentes de terceiros mantêm as suas próprias licenças. O pacote inclui THIRD-PARTY-NOTICES.md e os textos de licença do Rust, FFmpeg, Sentry Native, libunwind, NanoSVG, fontes e ícones.",
-      "de": "Plyńuvio ist ein Fork von PlxNative unter GPL-3.0-or-later. Das ursprüngliche Urheberrecht (c) 2026 Gleb Linnik und Mitwirkende bleibt erhalten; die Änderungen des Forks sind © Mitwirkende von Plyńuvio. Du darfst es unter diesen Bedingungen ändern und weiterverbreiten. Es gibt keine Gewähr, soweit gesetzlich zulässig.\n\nKomponenten von Drittanbietern behalten ihre eigenen Lizenzen. Das Paket enthält THIRD-PARTY-NOTICES.md sowie Lizenztexte für Rust, FFmpeg, Sentry Native, libunwind, NanoSVG, Schriften und Symbole.",
-      "hu": "A Plyńuvio a PlxNative GPL-3.0-or-later licenciájú elágazása. Az eredeti szerzői jog (c) 2026 Gleb Linnik és közreműködők megmarad; az elágazás módosításai © a Plyńuvio közreműködői. E feltételek mellett módosíthatja és terjesztheti. A jogszabályok által lehetővé tett mértékben nincs garancia.\n\nA harmadik féltől származó összetevők saját licenceiket tartják meg. A csomag tartalmazza a THIRD-PARTY-NOTICES.md-t és a Rust, FFmpeg, Sentry Native, libunwind, NanoSVG, betűkészletek és ikonok licencszövegeit.",
-      "ru": "Plyńuvio — форк PlxNative под лицензией GPL-3.0-or-later. Оригинальное авторское право (c) 2026 Gleb Linnik и участники сохранено; изменения форка © участники Plyńuvio. Вы можете изменять и распространять его на этих условиях. Гарантий нет, насколько это допускает закон.\n\nСторонние компоненты сохраняют свои лицензии. Пакет содержит THIRD-PARTY-NOTICES.md и тексты лицензий Rust, FFmpeg, Sentry Native, libunwind, NanoSVG, шрифтов и иконок.",
-      "pl": "Plyńuvio to fork PlxNative na licencji GPL-3.0-or-later. Oryginalne prawa autorskie (c) 2026 Gleb Linnik i współtwórcy zostają zachowane; zmiany w forku są © współtwórców Plyńuvio. Możesz go modyfikować i rozpowszechniać na tych warunkach. Nie ma gwarancji, w zakresie dozwolonym przez prawo.\n\nKomponenty stron trzecich zachowują własne licencje. Pakiet zawiera THIRD-PARTY-NOTICES.md oraz teksty licencji Rust, FFmpeg, Sentry Native, libunwind, NanoSVG, czcionek i ikon.",
-      "nl": "Plyńuvio is een fork van PlxNative onder GPL-3.0-or-later. Het oorspronkelijke auteursrecht (c) 2026 Gleb Linnik en bijdragers blijft behouden; de wijzigingen in de fork zijn © bijdragers van Plyńuvio. Je mag het onder deze voorwaarden wijzigen en verspreiden. Er is geen garantie, voor zover de wet dit toestaat.\n\nOnderdelen van derden behouden hun eigen licenties. Het pakket bevat THIRD-PARTY-NOTICES.md en de licentieteksten voor Rust, FFmpeg, Sentry Native, libunwind, NanoSVG, lettertypen en pictogrammen."
+      "en": "Shex is a fork of Nuvio Native, itself a fork of PlxNative, licensed GPL-3.0-or-later. Upstream copyright (c) 2026 Gleb Linnik and contributors is preserved; fork changes are © Nuvio Native and Shex contributors. You may modify and redistribute under these terms. There is no warranty, to the extent permitted by law.\n\nThird-party components retain their own licences. The package includes THIRD-PARTY-NOTICES.md and licence texts for the Rust runtime and crates, FFmpeg, Sentry Native, libunwind, NanoSVG, fonts and icons.",
+      "es": "Shex es una bifurcación de PlxNative, licenciada bajo GPL-3.0-or-later. Se conserva el copyright original (c) 2026 de Gleb Linnik y colaboradores; los cambios del fork son © colaboradores de Shex. Puedes modificarla y redistribuirla con estos términos. No hay garantía, en la medida permitida por la ley.\n\nLos componentes de terceros conservan sus propias licencias. El paquete incluye THIRD-PARTY-NOTICES.md y los textos de licencia del entorno y crates de Rust, FFmpeg, Sentry Native, libunwind, NanoSVG, fuentes e iconos.",
+      "be": "Shex — форк PlxNative пад ліцэнзіяй GPL-3.0-or-later. Арыгінальнае аўтарскае права (c) 2026 Gleb Linnik і ўдзельнікі захавана; змены форка © удзельнікі Shex. Вы можаце змяняць і распаўсюджваць яго на гэтых умовах. Гарантыі няма, наколькі гэта дазволена законам.\n\nСтароннія кампаненты захоўваюць уласныя ліцэнзіі. Пакет змяшчае THIRD-PARTY-NOTICES.md і тэксты ліцэнзій для Rust, FFmpeg, Sentry Native, libunwind, NanoSVG, шрыфтоў і іконкаў.",
+      "ca": "Shex és una bifurcació de PlxNative, amb llicència GPL-3.0-or-later. Es conserva el copyright original (c) 2026 de Gleb Linnik i col·laboradors; els canvis del fork són © col·laboradors de Shex. Pots modificar-la i redistribuir-la amb aquests termes. No hi ha garantia, en la mesura permesa per la llei.\n\nEls components de tercers conserven les seves llicències. El paquet inclou THIRD-PARTY-NOTICES.md i els textos de llicència de Rust, FFmpeg, Sentry Native, libunwind, NanoSVG, fonts i icones.",
+      "fr": "Shex est un fork de PlxNative, sous licence GPL-3.0-or-later. Le copyright amont (c) 2026 Gleb Linnik et contributeurs est conservé ; les modifications du fork sont © contributeurs de Shex. Vous pouvez le modifier et le redistribuer selon ces termes. Aucune garantie n'est fournie, dans la mesure permise par la loi.\n\nLes composants tiers conservent leurs propres licences. Le paquet inclut THIRD-PARTY-NOTICES.md et les textes de licence de Rust, FFmpeg, Sentry Native, libunwind, NanoSVG, des polices et des icônes.",
+      "it": "Shex è un fork di PlxNative, con licenza GPL-3.0-or-later. Il copyright originale (c) 2026 Gleb Linnik e collaboratori è preservato; le modifiche del fork sono © contributori di Shex. Puoi modificarlo e redistribuirlo secondo questi termini. Non c'è garanzia, entro i limiti consentiti dalla legge.\n\nI componenti di terze parti mantengono le proprie licenze. Il pacchetto include THIRD-PARTY-NOTICES.md e i testi di licenza di Rust, FFmpeg, Sentry Native, libunwind, NanoSVG, font e icone.",
+      "pt": "A Shex é um fork do PlxNative, licenciado sob GPL-3.0-or-later. O copyright original (c) 2026 Gleb Linnik e colaboradores é preservado; as alterações do fork são © colaboradores da Shex. Pode modificá-lo e redistribuí-lo sob estes termos. Não há garantia, na medida permitida por lei.\n\nOs componentes de terceiros mantêm as suas próprias licenças. O pacote inclui THIRD-PARTY-NOTICES.md e os textos de licença do Rust, FFmpeg, Sentry Native, libunwind, NanoSVG, fontes e ícones.",
+      "de": "Shex ist ein Fork von PlxNative unter GPL-3.0-or-later. Das ursprüngliche Urheberrecht (c) 2026 Gleb Linnik und Mitwirkende bleibt erhalten; die Änderungen des Forks sind © Mitwirkende von Shex. Du darfst es unter diesen Bedingungen ändern und weiterverbreiten. Es gibt keine Gewähr, soweit gesetzlich zulässig.\n\nKomponenten von Drittanbietern behalten ihre eigenen Lizenzen. Das Paket enthält THIRD-PARTY-NOTICES.md sowie Lizenztexte für Rust, FFmpeg, Sentry Native, libunwind, NanoSVG, Schriften und Symbole.",
+      "hu": "A Shex a PlxNative GPL-3.0-or-later licenciájú elágazása. Az eredeti szerzői jog (c) 2026 Gleb Linnik és közreműködők megmarad; az elágazás módosításai © a Shex közreműködői. E feltételek mellett módosíthatja és terjesztheti. A jogszabályok által lehetővé tett mértékben nincs garancia.\n\nA harmadik féltől származó összetevők saját licenceiket tartják meg. A csomag tartalmazza a THIRD-PARTY-NOTICES.md-t és a Rust, FFmpeg, Sentry Native, libunwind, NanoSVG, betűkészletek és ikonok licencszövegeit.",
+      "ru": "Shex — форк PlxNative под лицензией GPL-3.0-or-later. Оригинальное авторское право (c) 2026 Gleb Linnik и участники сохранено; изменения форка © участники Shex. Вы можете изменять и распространять его на этих условиях. Гарантий нет, насколько это допускает закон.\n\nСторонние компоненты сохраняют свои лицензии. Пакет содержит THIRD-PARTY-NOTICES.md и тексты лицензий Rust, FFmpeg, Sentry Native, libunwind, NanoSVG, шрифтов и иконок.",
+      "pl": "Shex to fork PlxNative na licencji GPL-3.0-or-later. Oryginalne prawa autorskie (c) 2026 Gleb Linnik i współtwórcy zostają zachowane; zmiany w forku są © współtwórców Shex. Możesz go modyfikować i rozpowszechniać na tych warunkach. Nie ma gwarancji, w zakresie dozwolonym przez prawo.\n\nKomponenty stron trzecich zachowują własne licencje. Pakiet zawiera THIRD-PARTY-NOTICES.md oraz teksty licencji Rust, FFmpeg, Sentry Native, libunwind, NanoSVG, czcionek i ikon.",
+      "nl": "Shex is een fork van PlxNative onder GPL-3.0-or-later. Het oorspronkelijke auteursrecht (c) 2026 Gleb Linnik en bijdragers blijft behouden; de wijzigingen in de fork zijn © bijdragers van Shex. Je mag het onder deze voorwaarden wijzigen en verspreiden. Er is geen garantie, voor zover de wet dit toestaat.\n\nOnderdelen van derden behouden hun eigen licenties. Het pakket bevat THIRD-PARTY-NOTICES.md en de licentieteksten voor Rust, FFmpeg, Sentry Native, libunwind, NanoSVG, lettertypen en pictogrammen."
     },
     "settings.consent.delete_scope": {
-      "en": "This signs out and removes Plyńuvio data stored on this television. It does not delete data already sent to your Nuvio account, Sentry or PostHog.",
-      "es": "Esto cierra la sesión y elimina los datos de Plyńuvio guardados en este televisor. No elimina los datos ya enviados a tu cuenta de Nuvio, Sentry o PostHog.",
-      "be": "Гэта выведе з уліковага запісу і выдаліць даныя Plyńuvio на гэтым тэлевізары. Яно не выдаляе даныя, ужо дасланыя ў ваш уліковы запіс Nuvio, Sentry або PostHog.",
-      "ca": "Això tanca la sessió i elimina les dades de Plyńuvio desades en aquest televisor. No elimina les dades ja enviades al teu compte de Nuvio, Sentry o PostHog.",
-      "fr": "Cela déconnecte et supprime les données de Plyńuvio stockées sur ce téléviseur. Cela ne supprime pas les données déjà envoyées à votre compte Nuvio, à Sentry ou à PostHog.",
-      "it": "Questo disconnette e rimuove i dati di Plyńuvio memorizzati su questa TV. Non elimina i dati già inviati al tuo account Nuvio, a Sentry o PostHog.",
-      "pt": "Isto termina a sessão e remove os dados da Plyńuvio guardados nesta televisão. Não elimina os dados já enviados para a sua conta Nuvio, Sentry ou PostHog.",
-      "de": "Dadurch wird abgemeldet und die auf diesem Fernseher gespeicherten Plyńuvio-Daten entfernt. Bereits an dein Nuvio-Konto, Sentry oder PostHog gesendete Daten werden nicht gelöscht.",
-      "hu": "Ez kijelentkeztet, és eltávolítja a Plyńuvio ezen a televízión tárolt adatait. Nem törli a Nuvio-fiókodhoz, a Sentryhez vagy a PostHoghoz már elküldött adatokat.",
-      "ru": "Это выход из учётной записи и удаление данных Plyńuvio на этом телевизоре. Данные, уже отправленные в вашу учётную запись Nuvio, Sentry или PostHog, не удаляются.",
-      "pl": "To wylogowuje i usuwa dane Plyńuvio przechowywane na tym telewizorze. Nie usuwa danych już wysłanych do Twojego konta Nuvio, Sentry ani PostHog.",
-      "nl": "Hiermee word je uitgelogd en worden de Plyńuvio-gegevens op deze tv verwijderd. Gegevens die al naar je Nuvio-account, Sentry of PostHog zijn verstuurd, worden niet verwijderd."
+      "en": "This signs out and removes Shex data stored on this television. It does not delete data already sent to your Nuvio account, Sentry or PostHog.",
+      "es": "Esto cierra la sesión y elimina los datos de Shex guardados en este televisor. No elimina los datos ya enviados a tu cuenta de Nuvio, Sentry o PostHog.",
+      "be": "Гэта выведе з уліковага запісу і выдаліць даныя Shex на гэтым тэлевізары. Яно не выдаляе даныя, ужо дасланыя ў ваш уліковы запіс Nuvio, Sentry або PostHog.",
+      "ca": "Això tanca la sessió i elimina les dades de Shex desades en aquest televisor. No elimina les dades ja enviades al teu compte de Nuvio, Sentry o PostHog.",
+      "fr": "Cela déconnecte et supprime les données de Shex stockées sur ce téléviseur. Cela ne supprime pas les données déjà envoyées à votre compte Nuvio, à Sentry ou à PostHog.",
+      "it": "Questo disconnette e rimuove i dati di Shex memorizzati su questa TV. Non elimina i dati già inviati al tuo account Nuvio, a Sentry o PostHog.",
+      "pt": "Isto termina a sessão e remove os dados da Shex guardados nesta televisão. Não elimina os dados já enviados para a sua conta Nuvio, Sentry ou PostHog.",
+      "de": "Dadurch wird abgemeldet und die auf diesem Fernseher gespeicherten Shex-Daten entfernt. Bereits an dein Nuvio-Konto, Sentry oder PostHog gesendete Daten werden nicht gelöscht.",
+      "hu": "Ez kijelentkeztet, és eltávolítja a Shex ezen a televízión tárolt adatait. Nem törli a Nuvio-fiókodhoz, a Sentryhez vagy a PostHoghoz már elküldött adatokat.",
+      "ru": "Это выход из учётной записи и удаление данных Shex на этом телевизоре. Данные, уже отправленные в вашу учётную запись Nuvio, Sentry или PostHog, не удаляются.",
+      "pl": "To wylogowuje i usuwa dane Shex przechowywane na tym telewizorze. Nie usuwa danych już wysłanych do Twojego konta Nuvio, Sentry ani PostHog.",
+      "nl": "Hiermee word je uitgelogd en worden de Shex-gegevens op deze tv verwijderd. Gegevens die al naar je Nuvio-account, Sentry of PostHog zijn verstuurd, worden niet verwijderd."
     },
     "browse.home.failed": {
       "en": "Can’t reach your addons",
@@ -296,7 +296,7 @@
   },
   "add": {
     "browse.release.in_theaters": {
-      "description": "Plyńuvio: the state of a Nuvio film released in theaters with no home release yet: its poster caption, its page's facts line and the stream picker's note.",
+      "description": "Shex: the state of a Nuvio film released in theaters with no home release yet: its poster caption, its page's facts line and the stream picker's note.",
       "en": "In theaters", "es": "En cines", "be": "In theaters",
       "ca": "In theaters", "fr": "Au cinéma", "it": "Al cinema",
       "pt": "Nos cinemas", "de": "Im Kino", "hu": "In theaters",
@@ -304,7 +304,7 @@
       "hr": "In theaters", "sq": "In theaters"
     },
     "browse.streams.not_out": {
-      "description": "Plyńuvio: stream picker note after the film's state (\"In theaters. ...\") when a film not out for home viewing has no streams: nothing streams until it is out. The same English copy in every language for now.",
+      "description": "Shex: stream picker note after the film's state (\"In theaters. ...\") when a film not out for home viewing has no streams: nothing streams until it is out. The same English copy in every language for now.",
       "en": "Nothing to stream until it's out for home viewing. Add it to your Watchlist to find it then.", "es": "Nothing to stream until it's out for home viewing. Add it to your Watchlist to find it then.", "be": "Nothing to stream until it's out for home viewing. Add it to your Watchlist to find it then.",
       "ca": "Nothing to stream until it's out for home viewing. Add it to your Watchlist to find it then.", "fr": "Nothing to stream until it's out for home viewing. Add it to your Watchlist to find it then.", "it": "Nothing to stream until it's out for home viewing. Add it to your Watchlist to find it then.",
       "pt": "Nothing to stream until it's out for home viewing. Add it to your Watchlist to find it then.", "de": "Nothing to stream until it's out for home viewing. Add it to your Watchlist to find it then.", "hu": "Nothing to stream until it's out for home viewing. Add it to your Watchlist to find it then.",
@@ -336,14 +336,14 @@
       "hr": "Sinkroniziraj dodatke", "sq": "Sync addons"
     },
     "settings.playback.skip_back": {
-      "description": "Plyńuvio: Settings > Playback > Player row: how far one press of Left jumps back in the player (Skip interval is now Skip forward).",
+      "description": "Shex: Settings > Playback > Player row: how far one press of Left jumps back in the player (Skip interval is now Skip forward).",
       "en": "Skip back", "es": "Saltar atrás", "be": "Пераход назад", "ca": "Salta enrere",
       "fr": "Saut arrière", "it": "Salto indietro", "pt": "Saltar para trás", "de": "Sprung zurück",
       "hu": "Ugrás vissza", "ru": "Перемотка назад", "pl": "Przeskok do tyłu", "nl": "Terug springen",
       "hr": "Skok natrag", "sq": "Kërce prapa"
     },
     "settings.playback.skip_back.copy": {
-      "description": "Plyńuvio: the sentence beside the Skip back row.",
+      "description": "Shex: the sentence beside the Skip back row.",
       "en": "How far one press of Left jumps back in the player.",
       "es": "Cuánto retrocede el reproductor con cada pulsación de Izquierda.",
       "be": "Наколькі адно націсканне Улева вяртае назад у прайгравальніку.",
@@ -360,23 +360,23 @@
       "sq": "Sa kërcen prapa lojtësi me një shtypje të Majtas."
     },
     "settings.account.exit": {
-      "description": "Profile menu row (Plyńuvio): close the app completely, as the remote's EXIT key does. Keep the product name Plyńuvio as is.",
-      "en": "Exit Plyńuvio", "es": "Salir de Plyńuvio", "be": "Выйсці з Plyńuvio",
-      "ca": "Surt de Plyńuvio", "fr": "Quitter Plyńuvio", "it": "Esci da Plyńuvio",
-      "pt": "Sair da Plyńuvio", "de": "Plyńuvio beenden", "hu": "Kilépés a Plyńuvióból",
-      "ru": "Выйти из Plyńuvio", "pl": "Zamknij Plyńuvio", "nl": "Plyńuvio afsluiten",
-      "hr": "Izađi iz Plyńuvia", "sq": "Dil nga Plyńuvio"
+      "description": "Profile menu row (Shex): close the app completely, as the remote's EXIT key does. Keep the product name Shex as is.",
+      "en": "Exit Shex", "es": "Salir de Shex", "be": "Выйсці з Shex",
+      "ca": "Surt de Shex", "fr": "Quitter Shex", "it": "Esci da Shex",
+      "pt": "Sair da Shex", "de": "Shex beenden", "hu": "Kilépés a Plyńuvióból",
+      "ru": "Выйти из Shex", "pl": "Zamknij Shex", "nl": "Shex afsluiten",
+      "hr": "Izađi iz Plyńuvia", "sq": "Dil nga Shex"
     },
     "settings.account.exit_question": {
-      "description": "Plyńuvio: the question BACK on Home asks before closing the app. Keep the product name Plyńuvio as is.",
-      "en": "Exit Plyńuvio?", "es": "¿Salir de Plyńuvio?", "be": "Выйсці з Plyńuvio?",
-      "ca": "Vols sortir de Plyńuvio?", "fr": "Quitter Plyńuvio ?", "it": "Uscire da Plyńuvio?",
-      "pt": "Sair da Plyńuvio?", "de": "Plyńuvio beenden?", "hu": "Kilépsz a Plyńuvióból?",
-      "ru": "Выйти из Plyńuvio?", "pl": "Zamknąć Plyńuvio?", "nl": "Plyńuvio afsluiten?",
-      "hr": "Izaći iz Plyńuvia?", "sq": "Të dalësh nga Plyńuvio?"
+      "description": "Shex: the question BACK on Home asks before closing the app. Keep the product name Shex as is.",
+      "en": "Exit Shex?", "es": "¿Salir de Shex?", "be": "Выйсці з Shex?",
+      "ca": "Vols sortir de Shex?", "fr": "Quitter Shex ?", "it": "Uscire da Shex?",
+      "pt": "Sair da Shex?", "de": "Shex beenden?", "hu": "Kilépsz a Plyńuvióból?",
+      "ru": "Выйти из Shex?", "pl": "Zamknąć Shex?", "nl": "Shex afsluiten?",
+      "hr": "Izaći iz Plyńuvia?", "sq": "Të dalësh nga Shex?"
     },
     "settings.account.exit_confirm": {
-      "description": "Plyńuvio: the answer to the exit question that closes the app (the other answer is Cancel).",
+      "description": "Shex: the answer to the exit question that closes the app (the other answer is Cancel).",
       "en": "Exit", "es": "Salir", "be": "Выйсці", "ca": "Surt", "fr": "Quitter", "it": "Esci",
       "pt": "Sair", "de": "Beenden", "hu": "Kilépés", "ru": "Выйти", "pl": "Zamknij", "nl": "Afsluiten",
       "hr": "Izađi", "sq": "Dil"
@@ -396,7 +396,7 @@
       "de": "Press again", "hu": "Press again", "ru": "Press again", "pl": "Press again", "nl": "Press again", "hr": "Press again", "sq": "Press again"
     },
     "nuvio.profiles.detail": {
-      "description": "Settings row sentence and page subtitle for Plyńuvio profile management: what the page is for. Switching profiles happens on the Who's watching picker, not here.",
+      "description": "Settings row sentence and page subtitle for Shex profile management: what the page is for. Switching profiles happens on the Who's watching picker, not here.",
       "en": "Add, rename and lock profiles", "es": "Añade, renombra y bloquea perfiles", "be": "Дадайце, перайначуйце і заблакуйце профілі",
       "ca": "Add, rename and lock profiles", "fr": "Add, rename and lock profiles", "it": "Add, rename and lock profiles", "pt": "Add, rename and lock profiles",
       "de": "Add, rename and lock profiles", "hu": "Add, rename and lock profiles", "ru": "Add, rename and lock profiles", "pl": "Add, rename and lock profiles", "nl": "Add, rename and lock profiles", "hr": "Add, rename and lock profiles", "sq": "Add, rename and lock profiles"
@@ -1040,7 +1040,7 @@
       "nl": "AC-3 5.1", "hr": "AC-3 5.1", "sq": "AC-3 5.1"
     },
     "browse.chrome.playlists": {
-      "description": "Plyńuvio: the Playlists tab: the name the top strip's playlist icon is read out by, and the title of its page, which lists the account's movie and TV playlists.",
+      "description": "Shex: the Playlists tab: the name the top strip's playlist icon is read out by, and the title of its page, which lists the account's movie and TV playlists.",
       "en": "Playlists",
       "es": "Listas de reproducción",
       "be": "Playlists",
@@ -1057,7 +1057,7 @@
       "sq": "Playlists"
     },
     "browse.playlist.kind": {
-      "description": "Plyńuvio: the facts line of a playlist's page before its item count is known.",
+      "description": "Shex: the facts line of a playlist's page before its item count is known.",
       "en": "Playlist",
       "es": "Lista de reproducción",
       "be": "Playlist",
@@ -1075,7 +1075,7 @@
     },
     "browse.playlist.meta": {
       "args": {"items": "str"},
-      "description": "Plyńuvio: the facts line of a playlist's page: {items} is its item count (\"12 items\").",
+      "description": "Shex: the facts line of a playlist's page: {items} is its item count (\"12 items\").",
       "en": "{items} · Playlist",
       "es": "{items} · Lista de reproducción",
       "be": "{items} · Playlist",
@@ -1092,7 +1092,7 @@
       "sq": "{items} · Playlist"
     },
     "browse.playlist.shuffle": {
-      "description": "Plyńuvio: the button on a playlist's page that plays the playlist in a random order.",
+      "description": "Shex: the button on a playlist's page that plays the playlist in a random order.",
       "en": "Shuffle",
       "es": "Aleatorio",
       "be": "Shuffle",
@@ -1109,7 +1109,7 @@
       "sq": "Shuffle"
     },
     "browse.playlists.empty": {
-      "description": "Plyńuvio: the Playlists tab when the account has no movie or TV playlists.",
+      "description": "Shex: the Playlists tab when the account has no movie or TV playlists.",
       "en": "No playlists yet",
       "es": "Aún no hay listas de reproducción",
       "be": "No playlists yet",
@@ -1126,7 +1126,7 @@
       "sq": "No playlists yet"
     },
     "browse.playlists.empty_hint": {
-      "description": "Plyńuvio: under the empty Playlists tab: where playlists come from.",
+      "description": "Shex: under the empty Playlists tab: where playlists come from.",
       "en": "Make a playlist of movies or shows in Plex, and it shows up here.",
       "es": "Crea una lista de películas o series en Plex y aparecerá aquí.",
       "be": "Make a playlist of movies or shows in Plex, and it shows up here.",
@@ -1143,7 +1143,7 @@
       "sq": "Make a playlist of movies or shows in Plex, and it shows up here."
     },
     "browse.playlists.no_server": {
-      "description": "Plyńuvio: the Playlists tab when the account's own media server cannot be reached.",
+      "description": "Shex: the Playlists tab when the account's own media server cannot be reached.",
       "en": "Playlists come from your own Plex server, which isn't connected right now.",
       "es": "Las listas vienen de tu propio servidor Plex, que ahora no está conectado.",
       "be": "Playlists come from your own Plex server, which isn't connected right now.",
@@ -1160,7 +1160,7 @@
       "sq": "Playlists come from your own Plex server, which isn't connected right now."
     },
     "widgets.next.item": {
-      "description": "Plyńuvio: the Up Next button that starts the next film of a playlist (an episode's says Next Episode).",
+      "description": "Shex: the Up Next button that starts the next film of a playlist (an episode's says Next Episode).",
       "en": "Play Next",
       "es": "Ver siguiente",
       "be": "Play Next",
@@ -1178,7 +1178,7 @@
     },
     "player.up_next.item_seconds_left": {
       "args": {"seconds": "i64"},
-      "description": "Plyńuvio: the Play Next button with whole seconds remaining on its countdown; {seconds} is the number.",
+      "description": "Shex: the Play Next button with whole seconds remaining on its countdown; {seconds} is the number.",
       "en": "Play Next · {seconds} s",
       "es": "Ver siguiente · {seconds} s",
       "be": "Play Next · {seconds} s",

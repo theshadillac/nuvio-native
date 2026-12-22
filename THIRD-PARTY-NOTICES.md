@@ -192,7 +192,7 @@ coordinates as Feather's `chevron-right` / `chevron-down` / `chevron-up`, re-exp
 at stroke width 3. Whether that constitutes derivation or independent authorship of trivial
 geometry was **not established**; they are credited here out of caution under the same notice.
 
-**Simple Icons** — the Plex chevron of Plyńuvio's source mark (`assets/icons/plex-mark.svg`)
+**Simple Icons** — the Plex chevron of Shex's source mark (`assets/icons/plex-mark.svg`)
 The path data is Simple Icons' `plex` icon, dedicated to the public domain under **CC0 1.0**. Plex is
 a trademark of Plex, Inc.; the mark only says that a title comes from a Plex server. The Nuvio source
 mark (`assets/marks/nuvio-mark-48.rgba`) is cut by `tools/mk-source-marks.py` from this package's own

@@ -42,8 +42,8 @@ decode — are named in the last section and are not counted as fork additions.
 - Settings > Playback has a P2P switch (on when the key is absent) and settings for the engine;
   no server-address row is needed. Settings > Addons lists installed addons and lets the viewer
   enable or disable them. Upstream's Playback engine row is hidden, not deleted, so older stored
-  preferences still read back. Plyńuvio lists upstream's Quality and Direct Play rows again: they
-  do nothing to a Nuvio stream, but Plyńuvio also plays Plex titles, where both decide what plays.
+  preferences still read back. Shex lists upstream's Quality and Direct Play rows again: they
+  do nothing to a Nuvio stream, but Shex also plays Plex titles, where both decide what plays.
   Settings' Quality is the default every title starts at; a pick on the player's Quality page or
   the failure screen is the playing title's own (kept through its retries and resumes, ended when
   another title plays) and never changes the default.
@@ -162,7 +162,7 @@ decode — are named in the last section and are not counted as fork additions.
 - Hold and selection menus, detail-page latency work, plot text on Home, a clear player logo and a
   dissolve flip are part of the fork's UI refinements.
 - Movie collection and franchise shelves remain on Home. The library header hosts the Catalogs
-  selector in place of upstream's fabricated Collections count and ellipsis menu. Plyńuvio gives a
+  selector in place of upstream's fabricated Collections count and ellipsis menu. Shex gives a
   Plex library upstream's "Collections ›" back (no count), before Recommended; a Nuvio library has
   no collections, so there the page is reached only by command, restored view or script.
 

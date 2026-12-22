@@ -1,6 +1,6 @@
 //! The **profile menu** — a registered `Style::Sheet` surface on the shared `ModalStack`, opened
 //! from the top-left profile chip. Switch Plex Home profile ("Change profile" → who's-watching),
-//! "Sign out", "Sign in", Settings, "Exit Plyńuvio" (this fork: the one in-app way to close the
+//! "Sign out", "Sign in", Settings, "Exit Shex" (this fork: the one in-app way to close the
 //! app), and — in a lab build — "Send diagnostics".
 //!
 //! **Navigation owns its lifetime, its phase, its input scope and its dim.** It was
@@ -726,7 +726,7 @@ impl AuthLike for MenuHost {
         let s = local(Session { account_token: "acct".into(), ..Default::default() });
         let acc = s.account(None);
         assert_eq!(rows_of(&acc, true).iter().map(|a| label(*a)).collect::<Vec<_>>(),
-            vec!["Settings", "Exit Plyńuvio", "Sign out"]);
+            vec!["Settings", "Exit Shex", "Sign out"]);
         assert_eq!(rows_of(&acc, false)[0], Action::ChangeProfile);
 
         let _serial = plx_base::testlock::serial();
@@ -848,7 +848,7 @@ impl AuthLike for MenuHost {
     fn signed_out_profile_menu_does_not_offer_playback_diagnostics() {
         let (name, rows) = menu(&Session::default(), None);
         assert_eq!(name, "Account");
-        assert_eq!(rows, vec!["Sign in", "Settings", "Exit Plyńuvio"]);
+        assert_eq!(rows, vec!["Sign in", "Settings", "Exit Shex"]);
     }
 
     /// THE BUG: a signed-in account with no Plex Home never gets a profile written, so the active
@@ -863,7 +863,7 @@ impl AuthLike for MenuHost {
         });
         let (name, rows) = menu(&s, Some(&UserRef::default()));
         assert_eq!(name, "Gleb");
-        assert_eq!(rows, vec!["Change profile", "Settings", "Exit Plyńuvio", "Sign out"]);
+        assert_eq!(rows, vec!["Change profile", "Settings", "Exit Shex", "Sign out"]);
     }
 
     /// A picked managed profile names the header even though the roster also could.
@@ -880,7 +880,7 @@ impl AuthLike for MenuHost {
         };
         let (name, rows) = menu(&s, Some(&active));
         assert_eq!(name, "Kid");
-        assert_eq!(rows, vec!["Change profile", "Settings", "Exit Plyńuvio", "Sign out"]);
+        assert_eq!(rows, vec!["Change profile", "Settings", "Exit Shex", "Sign out"]);
     }
 
     /// The roster hop looks for a NAMED entry, admin first: an admin tile that happens to carry an
@@ -906,7 +906,7 @@ impl AuthLike for MenuHost {
         });
         let (name, rows) = menu(&s, Some(&UserRef::default()));
         assert_eq!(name, "Account");
-        assert_eq!(rows, vec!["Change profile", "Settings", "Exit Plyńuvio", "Sign out"]);
+        assert_eq!(rows, vec!["Change profile", "Settings", "Exit Shex", "Sign out"]);
     }
 
     /// A server-only session (no plex.tv token) is still signed IN — it is streaming — but cannot
@@ -924,7 +924,7 @@ impl AuthLike for MenuHost {
         });
         let (name, rows) = menu(&s, None);
         assert_eq!(name, "Gleb");
-        assert_eq!(rows, vec!["Settings", "Exit Plyńuvio", "Sign out"]);
+        assert_eq!(rows, vec!["Settings", "Exit Shex", "Sign out"]);
     }
 
     /// The seam the mount actually uses: the crate-global active profile really does reach the
@@ -1108,7 +1108,7 @@ impl AuthLike for MenuHost {
             t.set(account_form(&AccountInputs::of(&account, false)).1, None);
             assert_ne!(t.opening_key(), Some(Action::Exit.key()), "{why}: the menu never opens on Exit");
         }
-        assert_eq!(label(Action::Exit), "Exit Plyńuvio");
+        assert_eq!(label(Action::Exit), "Exit Shex");
     }
 
     /// Reordering the form moves no focus key and no behaviour: two forms that differ only in the

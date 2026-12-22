@@ -874,7 +874,7 @@ pub(crate) unsafe fn construct(
     // remain the platform's own answer.
     #[cfg(feature = "sim")]
     {
-        plan.title = c"Plyńuvio";
+        plan.title = c"Shex";
     }
     // A frame dump's drawable is exactly the window's size in points: it is the one desktop window
     // that does not ask for ALLOW_HIGHDPI, so its window is the 1920x1080 points of the canonical

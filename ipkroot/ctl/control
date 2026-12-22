@@ -7,6 +7,6 @@ Installed-Size: 10117
 Maintainer: theshadillac <theshadillac@users.noreply.github.com>
 Homepage: https://github.com/theshadillac/nuvio-native
 License: GPL-3.0-or-later
-Description: Plyńuvio — your Plex library and Nuvio streams in one native LG webOS app; a fork of Nuvio Native, based on Płyń, formerly PlxNative (GPL-3.0)
+Description: Shex — your Plex library and Nuvio streams in one native LG webOS app; a fork of Nuvio Native, based on Płyń, formerly PlxNative (GPL-3.0)
 webOS-Package-Format-Version: 2
 webOS-Packager-Version: plxnative-mkipk/1

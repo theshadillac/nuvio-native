@@ -30,7 +30,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 PACKAGE_ID = "com.theshadillac.plynuvio"
-TITLE = "Plyńuvio"
+TITLE = "Shex"
 SHORT_DESCRIPTION = "Your Plex library and Nuvio streams in one native webOS app. GPL-3.0-or-later"
 MANIFEST_NAME = f"{PACKAGE_ID}.manifest.json"
 REPO_JSON = "repo.json"

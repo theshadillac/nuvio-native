@@ -6,4 +6,4 @@
 //! change a byte on the wire.
 
 /// The name printed in diagnostics, support read-outs and the simulator's window title.
-pub const UI_PRODUCT: &str = "Plyńuvio";
+pub const UI_PRODUCT: &str = "Shex";

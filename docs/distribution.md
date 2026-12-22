@@ -1683,12 +1683,14 @@ are exactly 1920×1080. Captured on the panel: full-bleed, no letterbox, no crop
 the first sample and handing straight to the UI with no black frame at 2.8 s sampling.
 
 LG's "the splash screen should not be black" line is not enforced — **Apple TV's own splash is
-99.5 % pure black**. Ours is pure black too (97 % of its pixels are #000000, 2026-11-25): an OLED
-panel switches a #000000 pixel fully off, so the field behind the logo stays dark instead of
-glowing faintly grey while the app boots.
+99.5 % pure black**. From 2026-11-25 ours was pure black too (97 % of its pixels #000000), so an
+OLED panel kept the field behind the logo switched off. Fork Nuvio (Shex, 2026-12-22): the owner
+chose a dark field with coloured light waves either side of the Shex lockup instead; the splash
+shows for a second or two at launch, so it costs the panel nothing that matters. The app icon
+keeps a pure #000000 tile (`iconColor` #000000).
 
 `assets/splash-master.png` is already the shipped artwork, so cut it WITHOUT `--splash-lift`: that
-option exists for a non-black splash, and passing it would undo the OLED black field.
+option only raises the black point and would grey the field.
 
 The master is exported at 1920×1080, so the script copies it at size. A 16:9 master of another size
 is resampled (LANCZOS); the first master arrived at 1672×941 and its 1.148× resample cost nothing
