@@ -340,7 +340,7 @@ mod root_back_tests {
         assert!(rig.take_observed_loop_commands().is_empty(), "asking is not leaving");
         assert!(d.top_screen().unwrap().as_any().unwrap()
             .downcast_ref::<plx_screens::home::HomeScreen>().unwrap().asks_exit(),
-            "the root BACK asks \"Exit Plyńuvio?\"");
+            "the root BACK asks \"Exit Shex?\"");
         assert_eq!(plx_os::tv::home::home_requests(), before, "nothing is asked of the platform");
         assert_eq!(d.nav.top_page().map(|page| page.id), Some(entry));
         assert_eq!(d.nav.instance_of(entry), Some(instance));
