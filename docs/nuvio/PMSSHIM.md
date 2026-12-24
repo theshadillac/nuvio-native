@@ -235,7 +235,11 @@ Cinemeta + OpenSubtitles (`stremio/src/addons.rs:553-558`). A catalog page is a 
   browse list* so a hub index names the catalog the row came from (`shim_pms.rs:7203-7234`,
   `:6732-6751`). Each catalog gets a 4 s window (`shim_pms.rs:38-42`, `:7228`); a late fill keeps
   writing the cache and a finished warm bumps `content_gen` (`:6792-6806`). Empty hubs are dropped
-  (`:6780-6789`).
+  from a whole-list read (`:6780-6789`); a WINDOWED read (`X-Plex-Container-Start`/`-Size`) answers
+  an empty or late row as an empty hub in its place, so each window holds every row it covers and
+  the app's next window starts where it ended. On `/hubs` and `/hubs/sections/{k}`, `count` is the
+  cards per row, never the window (`hub_page_params`; Plyńuvio, 2026-12-23: reading it as the
+  window cut Home at its 12th row).
 - **Recommended `/hubs/sections/{k}`** lists every browseable catalog of that type, including
   catalogs hidden from Home (`shim_pms.rs:7277-7291`); `/hubs/nuvio/{i}` indexes the same list
   (`:7322-7329`). This is the old-fork behavior pinned by

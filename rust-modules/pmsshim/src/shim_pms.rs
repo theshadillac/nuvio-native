@@ -2135,6 +2135,18 @@ fn page_params(req: &Request) -> (usize, Option<usize>) {
     (start, size)
 }
 
+/// Plyńuvio: the window of a HUB LIST (`/hubs`, `/hubs/sections/{id}`). Unlike a listing's
+/// [`page_params`], `count` here is the cards each row previews, never how many rows to send: the
+/// app asks for the whole list as `?count=12`, and reading that as a size cut Home at its 12th row.
+fn hub_page_params(req: &Request) -> (usize, Option<usize>) {
+    let start = req
+        .q_or_header("X-Plex-Container-Start")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0);
+    let size = req.q_or_header("X-Plex-Container-Size").and_then(|v| v.parse().ok());
+    (start, size)
+}
+
 // TMDB image URLs follow TMDB_IMAGE_BASE so sealed host runs never
 // dial the real image CDN; the default stays byte-identical to upstream's ladder.
 fn tmdb_image(path: Option<&str>) -> Option<String> {
@@ -3770,6 +3782,115 @@ mod tmdb_metadata_tests {
         );
         assert_eq!(second["MediaContainer"]["offset"], 2);
         assert_eq!(second["MediaContainer"]["totalSize"], 3);
+    }
+
+    /// Plyńuvio: a backend with `rows` movie catalogues, each answering one titled card, except the
+    /// catalogues in `empty`, which answer nothing (a slow or failing addon looks the same to a
+    /// window: no card by the deadline).
+    struct ManyRowsBackend {
+        rows: usize,
+        empty: Vec<usize>,
+    }
+
+    impl Backend for ManyRowsBackend {
+        fn catalogs(&self) -> Vec<CatalogInfo> {
+            (0..self.rows)
+                .map(|i| CatalogInfo { key: format!("a/movie/row{i}"), title: format!("Row {i}"), type_: "movie".into(), genres: vec![] })
+                .collect()
+        }
+        fn catalog_page(&self, key: &str, skip: u32, _genre: Option<&str>) -> Fetch<MetaPreview> {
+            let i: usize = key.trim_start_matches("a/movie/row").parse().unwrap();
+            if skip != 0 || self.empty.contains(&i) {
+                return Fetch::ok(Vec::new(), 1, 1);
+            }
+            let card: MetaPreview = serde_json::from_value(json!({
+                "id": format!("tt{}", 3_300_000 + i), "type": "movie", "name": format!("Film {i}"),
+                "poster": "https://cdn.example/poster.jpg",
+            }))
+            .unwrap();
+            Fetch::ok(vec![card], 1, 1)
+        }
+        fn search(&self, _query: &str) -> Vec<(CatalogInfo, Vec<MetaPreview>)> {
+            Vec::new()
+        }
+        fn meta(&self, type_: &str, id: &str) -> Fetch<Meta> {
+            Fetch::ok(vec![Meta { id: id.into(), type_: type_.into(), ..Default::default() }], 1, 1)
+        }
+        fn streams(&self, _type_: &str, _id: &str, _deadline: Duration, _on_batch: &mut dyn FnMut(&[Stream])) -> Vec<Stream> {
+            Vec::new()
+        }
+        fn subtitles(&self, _type_: &str, _id: &str) -> Vec<plx_stremio::model::Subtitle> {
+            Vec::new()
+        }
+        fn poster(&self, _id: &str, original: Option<&str>) -> Option<String> {
+            original.map(str::to_string)
+        }
+    }
+
+    fn many_rows_get(shim: &Arc<Shim>, path: &str, query: &[(&str, String)]) -> Value {
+        let query = query.iter().map(|(k, v)| (k.to_string(), v.clone())).collect();
+        let resp = shim.handle(&Request { method: "GET".into(), path: path.into(), query, headers: HashMap::new(), body: Vec::new() });
+        serde_json::from_slice::<Value>(&resp.body).unwrap()["MediaContainer"].clone()
+    }
+
+    fn hub_keys_with_cards(mc: &Value) -> Vec<String> {
+        mc["Hub"].as_array().unwrap().iter()
+            .filter(|h| h["size"].as_u64().unwrap_or(0) > 0)
+            .map(|h| h["key"].as_str().unwrap_or("").to_string())
+            .collect()
+    }
+
+    /// Plyńuvio: on `/hubs` and `/hubs/sections/{id}`, `count` is the cards each row previews, not
+    /// how many rows to send. The app asks for the whole list as `?count=12` when its window reads
+    /// do not line up, and the shim answered only the first 12 rows: on the owner's TV Home stopped
+    /// at the 12th catalogue (TMDB Trending Series) and nothing after it ever showed (2026-12-23).
+    #[test]
+    fn a_whole_hub_list_read_is_not_cut_at_the_card_count() {
+        let shim = Arc::new(Shim::new(Arc::new(ManyRowsBackend { rows: 20, empty: Vec::new() }), Config::default()));
+        let home = many_rows_get(&shim, "/hubs", &[("count", "12".into()), ("excludeContinueWatching", "1".into())]);
+        assert_eq!(home["totalSize"], 20);
+        assert_eq!(hub_keys_with_cards(&home).len(), 20, "every Home row, not the first 12: {home:?}");
+        let section = many_rows_get(&shim, "/hubs/sections/1", &[("count", "12".into())]);
+        assert_eq!(
+            hub_keys_with_cards(&section).len(),
+            20,
+            "every Recommended row, not the first 12 hubs: {section:?}"
+        );
+    }
+
+    /// Plyńuvio: the app reads the hub list a window at a time and starts each window where the
+    /// last one ENDED (`start += hubs.len()`, `data/src/stores/paging.rs`). A row that came back
+    /// empty used to vanish from its window, so the next window repeated a row, the app threw the
+    /// read away twice and fell back to the whole list. Each window now answers every row it
+    /// covers, an empty one as an empty hub (the app draws no heading for it), so windows join up.
+    #[test]
+    fn a_hub_window_keeps_an_empty_rows_place() {
+        let shim = Arc::new(Shim::new(Arc::new(ManyRowsBackend { rows: 20, empty: vec![3, 18] }), Config::default()));
+        let window = |start: usize| {
+            many_rows_get(&shim, "/hubs", &[
+                ("count", "12".into()),
+                ("excludeContinueWatching", "1".into()),
+                ("X-Plex-Container-Start", start.to_string()),
+                ("X-Plex-Container-Size", "16".into()),
+            ])
+        };
+        let first = window(0);
+        let hubs = first["Hub"].as_array().unwrap();
+        assert_eq!(hubs.len(), 16, "a full window, the empty row included: {first:?}");
+        assert_eq!(hubs[3]["key"], "/hubs/nuvio/3", "the empty row keeps its place");
+        assert_eq!(hubs[3]["size"], 0);
+        let second = window(hubs.len());
+        assert_eq!(second["offset"], 16);
+        let tail = second["Hub"].as_array().unwrap();
+        assert_eq!(tail.len(), 4, "the rest of the list: {second:?}");
+        assert_eq!(tail[0]["key"], "/hubs/nuvio/16", "the second window starts where the first ended");
+        let mut keys: Vec<String> = hubs.iter().chain(tail).map(|h| h["key"].as_str().unwrap().to_string()).collect();
+        let n = keys.len();
+        keys.sort();
+        keys.dedup();
+        assert_eq!(keys.len(), n, "no row is answered twice");
+        let shown = hub_keys_with_cards(&first).len() + hub_keys_with_cards(&second).len();
+        assert_eq!(shown, 18, "every row with cards arrives; the two empty ones carry none");
     }
 
     /// A LISTING read (`/library/metadata/{rk1},{rk2},…`) must be answered from the cards the shim
@@ -10795,7 +10916,6 @@ impl Shim {
         wait: Duration,
     ) -> Value {
         let (previews, total) = self.catalog_range(&c.key, None, None, None, 0, count, wait);
-        let series = is_series(&c.type_);
         let mut rows: Vec<Value> = previews
             .iter()
             .map(|p| {
@@ -10810,10 +10930,29 @@ impl Shim {
         // owner's Plex servers holds as that server's own item.
         if crate::shim_discover::is_key(&c.key) {
             self.discover_copies(&previews, &mut rows);
+        }
+        // Plyńuvio: the row's identity comes from `catalog_hub_shell`, which also answers a row
+        // that has nothing to show yet, so the two can never name one row differently.
+        let mut hub = Self::catalog_hub_shell(i, c, pageable);
+        hub["more"] = json!(total > rows.len() as i64);
+        hub["size"] = json!(rows.len());
+        hub["totalSize"] = json!(total);
+        hub["Metadata"] = json!(rows);
+        hub
+    }
+
+    /// Plyńuvio: a catalogue row with no cards — its title, type, `hubIdentifier` and `key` exactly
+    /// as [`Self::catalog_hub`] names them, `size` 0. A hub-list WINDOW answers a row that came back
+    /// empty or late this way instead of leaving it out, because the app starts its next window
+    /// where this one ended (`start += hubs.len()`): a missing row made the next window repeat one,
+    /// and the app then threw the read away. The app draws no heading for a row without cards.
+    fn catalog_hub_shell(i: usize, c: &CatalogInfo, pageable: bool) -> Value {
+        if crate::shim_discover::is_key(&c.key) {
             return json!({"title": c.title, "type": "mixed",
                    "hubIdentifier": format!("plex.discover.nuvio-{i}"), "key": format!("/hubs/nuvio/{i}"),
-                   "more": total > rows.len() as i64, "size": rows.len(), "totalSize": total, "Metadata": rows});
+                   "more": false, "size": 0, "totalSize": 0, "Metadata": []});
         }
+        let series = is_series(&c.type_);
         let id = if pageable {
             format!(
                 "{}.recentlyadded.nuvio-{i}",
@@ -10824,7 +10963,7 @@ impl Shim {
         };
         json!({"title": c.title, "type": if series { "show" } else { "movie" },
                "hubIdentifier": id, "key": format!("/hubs/nuvio/{i}"),
-               "more": total > rows.len() as i64, "size": rows.len(), "totalSize": total, "Metadata": rows})
+               "more": false, "size": 0, "totalSize": 0, "Metadata": []})
     }
 
     /// Whether `catalog_hub` for this catalog can answer from cache IMMEDIATELY —
@@ -10989,10 +11128,18 @@ impl Shim {
         // A hub with no rows is a heading over nothing: drop it rather than draw the heading. The
         // failure that produced it is not cached (see `catalog_range`), so the row returns on the
         // next window read instead of blanking a shelf for the catalog's whole TTL.
+        // Plyńuvio: except in a WINDOW, where an empty or late row stays in its place as an empty
+        // hub (`catalog_hub_shell`) so the window holds every row it covers and the app's next
+        // window starts where this one ended. The app still draws nothing for it.
+        let windowed = window.is_some();
         (
             got.into_iter()
-                .flatten()
-                .filter(|h| h["size"].as_u64().unwrap_or(0) > 0)
+                .zip(cats.iter())
+                .filter_map(|(hub, (i, c))| match hub {
+                    Some(h) if h["size"].as_u64().unwrap_or(0) > 0 => Some(h),
+                    _ if windowed => Some(Self::catalog_hub_shell(*i, c, pageable)),
+                    _ => None,
+                })
                 .collect(),
             total,
         )
@@ -11525,7 +11672,8 @@ impl Shim {
                     .clamp(1, 50);
                 // The list pages BY HUB, so the window has to be honoured here too (see
                 // `catalog_hubs`); Continue Watching is the list's first hub, as on a real PMS.
-                let (start, size) = page_params(req);
+                // Plyńuvio: `count` is cards per row here, not the window (`hub_page_params`).
+                let (start, size) = hub_page_params(req);
                 let size = size.unwrap_or(usize::MAX).max(1);
                 let skip_cw = req.q("excludeContinueWatching") == Some("1");
                 let mut hubs = Vec::new();
@@ -11601,7 +11749,8 @@ impl Shim {
                     .clamp(1, 50);
                 // Pages BY HUB (docs/pms-api.md): a window here is a window of rows, and ignoring
                 // it made every window re-fetch every catalog — a minute on a Recommended page.
-                let (start, size) = page_params(req);
+                // Plyńuvio: `count` is cards per row here, not the window (`hub_page_params`).
+                let (start, size) = hub_page_params(req);
                 let size = size.unwrap_or(usize::MAX).max(1);
                 let mut hubs = Vec::new();
                 if start == 0 {
