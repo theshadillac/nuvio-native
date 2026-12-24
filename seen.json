@@ -4,24 +4,24 @@
   "fork": {
     "repo": "theshadillac/nuvio-native",
     "branch": "plynuvio",
-    "sha": "c16ae89568a1bb911700d16aeb37229dc1df7bed",
+    "sha": "d9b45b84a076a55ad33cdabfe3a81701d620d435",
     "version": "1.2.3",
-    "checked": "2026-12-23",
+    "checked": "2026-12-24",
     "note": "Renamed Shex in 1.2.3 (formerly Plyńuvio); same app id."
   },
   "upstreams": {
     "nuvio": {
       "repo": "Rofocale11/nuvio-native",
       "branch": "nuvio-native",
-      "reviewed_sha": "73458f4876bb1c71eb125cf8be379c0c9ed14392",
-      "reviewed_on": "2026-12-23",
+      "reviewed_sha": "aa2c23b2aa79354683755dbfd37b45a61689afc9",
+      "reviewed_on": "2026-12-24",
       "latest_tag_seen": "v0.1.8"
     },
     "plyn": {
       "repo": "plyn-tv/plyn",
       "branch": "main",
-      "reviewed_sha": "db08b2e4ed645e5450d551fcd38ba3f577dace7f",
-      "reviewed_on": "2026-12-23",
+      "reviewed_sha": "cba4c35464201a2ddc469b5de2da5fce3da4cf70",
+      "reviewed_on": "2026-12-24",
       "latest_tag_seen": "v0.11.0",
       "release_lines": {
         "release/v0.6": "ed2489e50d5e3a64e6ed665755fbd82091092a2f",
@@ -251,6 +251,27 @@
     "fd3100bcdce86f9e378c92d5ca37b5c7137229e8": "routine",
     "9ece0fe56637b5c6d3d1fd79eb3b94cc90c57dc8": "routine",
     "e8c8dc8e972e0430a47c1b818bb373963842e1b5": "routine",
-    "eb03856081670da52b7b2adfc119d066d4577d70": "routine"
+    "eb03856081670da52b7b2adfc119d066d4577d70": "routine",
+    "4bb3c7ef4e52e2b2cff20ee6458eb360453eec69": "U64",
+    "aa2c23b2aa79354683755dbfd37b45a61689afc9": "U64",
+    "f050de5353c414acfa3aac3efe9a05cb85cbd637": "U66",
+    "eeaef9c0bf8ceac69d541bbd4fc77337c497f740": "U67",
+    "e9786bc417b37fe1d99b0c1b8ebe57c5f66e490c": "U67",
+    "688aa08e7102c408bbddb4df346cdd5452a06b53": "U68",
+    "74b0639e182e99145b93cdab3fc24dfbb9a93d04": "routine",
+    "22f088c0213df731577fece882f704ec3df2f313": "routine",
+    "009d6929cedcf68fea18ff47edf8f8eda2531950": "U65",
+    "70f931c79a63deff71e6fe884c2f821d31176ad4": "U65",
+    "9004359d6f805752c771ebb8d8d09a234164268e": "U65",
+    "ba7b1716ac49f453971fccf17e3e486d62d8bc3c": "U65",
+    "f237587e8829b296941d55f2dbecffae68a343c4": "U65",
+    "92043ef20d7ee54d8c20022b5f575053c7944082": "U65",
+    "28a6c285f65ed999f1b453e9ca180dffc51012bc": "U65",
+    "9533c4fadeb7a0cd1954c34a1248054ee402b4d2": "U65",
+    "cba4c35464201a2ddc469b5de2da5fce3da4cf70": "U65",
+    "f790254c6b1d1e87de08f3ea5170a613a555f4c4": "routine",
+    "8cbea8bd4aea9fa3b96629a8ee08c25692150ba7": "routine",
+    "a8334718adfd956c37250c521e6545f3f84de1bc": "routine",
+    "280a9c70f4df5a00de80b569ff1cc37d1682038d": "routine"
   }
 }
