@@ -241,7 +241,9 @@ Cinemeta + OpenSubtitles (`stremio/src/addons.rs:553-558`). A catalog page is a 
   cards per row, never the window (`hub_page_params`; Plyńuvio, 2026-12-23: reading it as the
   window cut Home at its 12th row).
 - **Recommended `/hubs/sections/{k}`** lists every browseable catalog of that type, including
-  catalogs hidden from Home (`shim_pms.rs:7277-7291`); `/hubs/nuvio/{i}` indexes the same list
+  catalogs hidden from Home (`shim_pms.rs:7277-7291`); a catalog typed `anime` (AIOMetadata's MAL
+  rows) belongs to TV Shows, here and in that library's Catalogs menu and listings
+  (`shows_catalog`; Plyńuvio, 2026-12-23), while its cards keep their own series/movie types; `/hubs/nuvio/{i}` indexes the same list
   (`:7322-7329`). This is the old-fork behavior pinned by
   `recommended_rows_show_the_full_browse_list_not_only_home_catalogs` (`:2259`).
 - **Listings** select a named catalog or map the client's sort to Cinemeta's `top`/`imdbRating`,

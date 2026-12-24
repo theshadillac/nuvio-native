@@ -1378,6 +1378,15 @@ fn is_series(type_: &str) -> bool {
     type_ == "series"
 }
 
+/// Plyńuvio: whether a CATALOGUE stands in the TV Shows library (its Catalogs menu, listings and
+/// Recommended rows). Its cards keep their own types ([`is_series`]); this is only the catalogue's
+/// home. AIOMetadata types its MAL catalogues `anime` (their cards are series and anime films),
+/// which was neither library's, so they were in no Catalogs menu and their rows stood on the Movies
+/// Recommended page. User 2026-12-23: anime goes under TV Shows.
+fn shows_catalog(type_: &str) -> bool {
+    is_series(type_) || type_ == "anime"
+}
+
 /// Whether a report is worth an account call: a paused or stopped one always (it is a real
 /// change), a playing one at most once per [`WATCH_PUSH_INTERVAL`] — the app reports every few
 /// seconds and one call per report would be one per ten seconds for the length of a film.
@@ -3893,6 +3902,76 @@ mod tmdb_metadata_tests {
         assert_eq!(shown, 18, "every row with cards arrives; the two empty ones carry none");
     }
 
+    /// Plyńuvio: a films catalogue, a series catalogue and an AIOMetadata-style MAL catalogue typed
+    /// `anime`, whose cards are a series and an anime film.
+    struct AnimeSectionBackend;
+
+    impl Backend for AnimeSectionBackend {
+        fn catalogs(&self) -> Vec<CatalogInfo> {
+            [("a/movie/top", "Popular Films", "movie"), ("a/series/top", "Popular Series", "series"), ("m/anime/mal.airing", "MAL Airing Now", "anime")]
+                .into_iter()
+                .map(|(key, title, type_)| CatalogInfo { key: key.into(), title: title.into(), type_: type_.into(), genres: vec![] })
+                .collect()
+        }
+        fn catalog_page(&self, key: &str, skip: u32, _genre: Option<&str>) -> Fetch<MetaPreview> {
+            if skip != 0 {
+                return Fetch::ok(Vec::new(), 1, 1);
+            }
+            let cards: &[(&str, &str, &str)] = match key {
+                "a/movie/top" => &[("tt3400001", "movie", "A Film")],
+                "a/series/top" => &[("tt3400002", "series", "A Series")],
+                _ => &[("mal:52991", "series", "An Anime Series"), ("mal:5114", "movie", "An Anime Film")],
+            };
+            let cards = cards
+                .iter()
+                .map(|(id, type_, name)| {
+                    serde_json::from_value(json!({"id": id, "type": type_, "name": name, "poster": "https://cdn.example/poster.jpg"})).unwrap()
+                })
+                .collect();
+            Fetch::ok(cards, 1, 1)
+        }
+        fn search(&self, _query: &str) -> Vec<(CatalogInfo, Vec<MetaPreview>)> {
+            Vec::new()
+        }
+        fn meta(&self, type_: &str, id: &str) -> Fetch<Meta> {
+            Fetch::ok(vec![Meta { id: id.into(), type_: type_.into(), ..Default::default() }], 1, 1)
+        }
+        fn streams(&self, _type_: &str, _id: &str, _deadline: Duration, _on_batch: &mut dyn FnMut(&[Stream])) -> Vec<Stream> {
+            Vec::new()
+        }
+        fn subtitles(&self, _type_: &str, _id: &str) -> Vec<plx_stremio::model::Subtitle> {
+            Vec::new()
+        }
+        fn poster(&self, _id: &str, original: Option<&str>) -> Option<String> {
+            original.map(str::to_string)
+        }
+    }
+
+    /// Plyńuvio: AIOMetadata types its MAL rows `anime`, which was neither the Movies library's
+    /// `movie` nor TV Shows' `series`, so they were in no library's Catalogs menu, and their rows
+    /// stood on the MOVIES Recommended page. User 2026-12-23: anime goes under TV Shows.
+    #[test]
+    fn anime_catalogues_stand_under_tv_shows() {
+        let shim = Arc::new(Shim::new(Arc::new(AnimeSectionBackend), Config::default()));
+        let menu = |section: i64| -> Vec<String> {
+            let mc = many_rows_get(&shim, &format!("/library/sections/{section}/all"), &[("includeMeta", "1".into())]);
+            mc["Meta"]["Type"].as_array().unwrap().iter().map(|t| t["title"].as_str().unwrap_or("").to_string()).collect()
+        };
+        assert!(menu(2).iter().any(|t| t.contains("MAL Airing Now")), "TV Shows' Catalogs menu offers the anime row: {:?}", menu(2));
+        assert!(!menu(1).iter().any(|t| t.contains("MAL Airing Now")), "Movies' does not: {:?}", menu(1));
+
+        let listing = many_rows_get(&shim, "/library/sections/2/all", &[("catalog", "m/anime/mal.airing".into())]);
+        let titles: Vec<&str> = listing["Metadata"].as_array().unwrap().iter().filter_map(|m| m["title"].as_str()).collect();
+        assert_eq!(titles, ["An Anime Series", "An Anime Film"], "the anime catalogue lists under TV Shows: {listing:?}");
+
+        let rows = |section: i64| -> Vec<String> {
+            let mc = many_rows_get(&shim, &format!("/hubs/sections/{section}"), &[("count", "12".into())]);
+            mc["Hub"].as_array().unwrap().iter().map(|h| h["title"].as_str().unwrap_or("").to_string()).collect()
+        };
+        assert!(rows(2).iter().any(|t| t == "MAL Airing Now"), "TV Shows' Recommended page has the anime row: {:?}", rows(2));
+        assert!(!rows(1).iter().any(|t| t == "MAL Airing Now"), "Movies' Recommended page does not: {:?}", rows(1));
+    }
+
     /// A LISTING read (`/library/metadata/{rk1},{rk2},…`) must be answered from the cards the shim
     /// already built, not by resolving each one through the addon's `meta` again. Measured on the
     /// sim, a 12-card listing cost 9.2 s that way (addon meta + TMDB per title, serially) and the
@@ -6212,7 +6291,8 @@ impl Shim {
             .into_iter()
             .filter(|c| {
                 if section == SECTION_SHOWS {
-                    is_series(&c.type_)
+                    // Plyńuvio: anime catalogues included (`shows_catalog`).
+                    shows_catalog(&c.type_)
                 } else {
                     c.type_ == "movie"
                 }
@@ -10952,7 +11032,8 @@ impl Shim {
                    "hubIdentifier": format!("plex.discover.nuvio-{i}"), "key": format!("/hubs/nuvio/{i}"),
                    "more": false, "size": 0, "totalSize": 0, "Metadata": []});
         }
-        let series = is_series(&c.type_);
+        // Plyńuvio: an anime row is a TV Shows row (`shows_catalog`).
+        let series = shows_catalog(&c.type_);
         let id = if pageable {
             format!(
                 "{}.recentlyadded.nuvio-{i}",
@@ -11761,8 +11842,9 @@ impl Shim {
                 let browse_list = self.all_catalogs();
                 let (rows, total) = self.catalog_hubs(
                     &browse_list,
-                    // Plyńuvio: the Plex Discover rows stand on Home only.
-                    |c| (section == SECTION_SHOWS) == is_series(&c.type_) && !crate::shim_discover::is_key(&c.key),
+                    // Plyńuvio: the Plex Discover rows stand on Home only; anime rows stand under
+                    // TV Shows (`shows_catalog`).
+                    |c| (section == SECTION_SHOWS) == shows_catalog(&c.type_) && !crate::shim_discover::is_key(&c.key),
                     count,
                     false,
                     HUBS_BUDGET,
@@ -12120,7 +12202,8 @@ impl Shim {
         // The Filter menu offers the catalog's own genres plus TMDB's; a value the addon does not
         // declare is filtered in memory from the fetched rows, so a TMDB baseline genre works even
         // when the catalog has no `genre` extra at all.
-        let all = merged_genres(&cat.genres, is_series(&cat.type_));
+        // Plyńuvio: an anime catalogue offers TV genres (`shows_catalog`).
+        let all = merged_genres(&cat.genres, shows_catalog(&cat.type_));
         let wanted = genre
             .map(|g| resolve_genre(&all, g))
             .filter(|g| !g.is_empty());
@@ -12326,9 +12409,10 @@ impl Shim {
                 // genres come first; the TMDB baseline fills the rest so the Filter menu is never
                 // empty, even for a catalog that declares no `genre` extra.
                 let cat = self.section_catalog(req, k);
+                // Plyńuvio: an anime catalogue offers TV genres (`shows_catalog`).
                 let series = cat
                     .as_ref()
-                    .map_or(k == SECTION_SHOWS, |c| is_series(&c.type_));
+                    .map_or(k == SECTION_SHOWS, |c| shows_catalog(&c.type_));
                 let genres = merged_genres(
                     cat.as_ref()
                         .map(|c| c.genres.as_slice())
