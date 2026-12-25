@@ -176,8 +176,13 @@ Initial selection is decided in the fork-owned shim when it publishes the probe'
 
 - With no named language — whether the viewer explicitly chose Original (`autoSelectAudio=true`
   with an empty `defaultAudioLanguage`) or never touched Settings > Audio > Language at all — the
-  shim selects the container's `default` decodable track, which is the original-language one in a
-  multi-audio release. An English dub is no longer stamped `selected` just for being English.
+  shim selects the track in the TITLE's original language when it knows it
+  (`shim_probe::apply_with_original`; Plyńuvio, 2026-12-25): TMDB's `original_language` from the
+  enrichment's own details call, or Japanese for an anime id (MyAnimeList, Kitsu, AniList, AniDB).
+  Many multi-audio releases make a dub the container `default`, which started English films in
+  another language. With the original language unknown, or no track in it, the shim selects the
+  container's `default` decodable track as before. An English dub is never stamped `selected` just
+  for being English.
 - A named language selects a decodable track whose probed language folds to that code (`es` against
   a probe's `spa`), falling back to the container default when no such track is offered.
 

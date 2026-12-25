@@ -282,6 +282,9 @@ pub struct TmdbMovie {
     /// the shared renderer prints as a percentage. Missing/null stays `None`: no vote, no entry.
     pub vote_average: Option<f64>,
     pub belongs_to_collection: Option<TmdbCollectionRef>,
+    /// Plyńuvio: the film's original spoken language, ISO 639-1 (`en`, `ja`; `xx` for none), as
+    /// the details payload spells it. Original audio on a Nuvio stream picks the track in it.
+    pub original_language: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -309,6 +312,8 @@ pub struct TmdbShow {
     pub genres: Vec<TmdbGenre>,
     /// TMDB's audience `vote_average` on the 0–10 scale; see `TmdbMovie::vote_average`.
     pub vote_average: Option<f64>,
+    /// Plyńuvio: the show's original spoken language; see `TmdbMovie::original_language`.
+    pub original_language: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]

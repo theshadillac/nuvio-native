@@ -918,6 +918,15 @@ pub fn apply(media: &mut Value, p: &ProbeInfo) {
 /// PMS `selected` stream; upstream's route ranks a selected non-default track ABOVE every language
 /// preference, so this is the one place the shim must get the viewer's intent right.
 pub fn apply_with(media: &mut Value, p: &ProbeInfo, pref: &AudioLanguage) {
+    apply_with_original(media, p, pref, None)
+}
+
+/// Plyńuvio: [`apply_with`] knowing the TITLE's original language (`original`, e.g. TMDB's `en`
+/// or `ja`). With Original chosen, a track in that language is the pick, a native one ahead of an
+/// app-converted one as for a named language; with no such track, or `original` unknown, the
+/// container's default as before. Multi-audio releases often make a dub the default, so the
+/// container's default alone started English films in another language (owner, 2026-12-25).
+pub fn apply_with_original(media: &mut Value, p: &ProbeInfo, pref: &AudioLanguage, original: Option<&str>) {
     let part_id = media["Part"][0]["id"].as_i64().unwrap_or(0);
     let sidecars: Vec<Value> = media["Part"][0]["Stream"]
         .as_array()
@@ -995,27 +1004,31 @@ pub fn apply_with(media: &mut Value, p: &ProbeInfo, pref: &AudioLanguage) {
             .or_else(|| p.audio.iter().position(|a| a.decodable))
             .unwrap_or(0)
     };
-    let pick = match pref {
-        AudioLanguage::Original => default_or_first(),
-        AudioLanguage::Named(want) => {
-            let code = crate::shim_media::lang_key(want);
-            // A native track in the wanted language outranks an app-converted one in it, for
-            // the same reason (and width guard) as the default pick above.
-            let converted_width = p.audio.iter()
-                .find(|a| a.decodable && !a.native && !commentary(a)
-                    && !code.is_empty() && crate::shim_media::lang_key(&a.language) == code)
-                .map(|a| a.channels);
-            p.audio.iter().position(|a| {
-                !code.is_empty() && a.native && !commentary(a)
-                    && converted_width.map_or(true, |w| a.channels >= w)
-                    && crate::shim_media::lang_key(&a.language) == code
-            })
-            .or_else(|| p.audio.iter().position(|a| {
-                !code.is_empty() && a.decodable && !commentary(a)
-                    && crate::shim_media::lang_key(&a.language) == code
-            }))
-            .unwrap_or_else(default_or_first)
+    // The track in one language, `None` when there is none. A native track in it outranks an
+    // app-converted one in it, for the same reason (and width guard) as the default pick above.
+    // Plyńuvio: shared by a named language and Original's known original language.
+    let in_language = |want: &str| -> Option<usize> {
+        let code = crate::shim_media::lang_key(want);
+        if code.is_empty() {
+            return None;
         }
+        let converted_width = p.audio.iter()
+            .find(|a| a.decodable && !a.native && !commentary(a)
+                && crate::shim_media::lang_key(&a.language) == code)
+            .map(|a| a.channels);
+        p.audio.iter().position(|a| {
+            a.native && !commentary(a)
+                && converted_width.map_or(true, |w| a.channels >= w)
+                && crate::shim_media::lang_key(&a.language) == code
+        })
+        .or_else(|| p.audio.iter().position(|a| {
+            a.decodable && !commentary(a)
+                && crate::shim_media::lang_key(&a.language) == code
+        }))
+    };
+    let pick = match pref {
+        AudioLanguage::Original => original.and_then(in_language).unwrap_or_else(default_or_first),
+        AudioLanguage::Named(want) => in_language(want).unwrap_or_else(default_or_first),
     };
     for (n, a) in p.audio.iter().enumerate() {
         let atmos = a.profile == 30 && matches!(a.codec.as_str(), "eac3" | "truehd");
@@ -1541,6 +1554,56 @@ mod tests {
         assert_eq!(s[1]["selected"], true, "the Spanish original must stay selected");
         assert_eq!(s[2]["selected"], false);
         assert_eq!(m["audioCodec"], "ac3");
+    }
+
+    /// Plyńuvio: Original means the TITLE's original language when it is known (TMDB's
+    /// `original_language`, `en`/`ja`, matched against the probe's `eng`/`jpn`). A multi-audio
+    /// release often makes a dub its default: on the owner's TV Nuvio streams of English films
+    /// started in another language with Original set (2026-12-25).
+    #[test]
+    fn original_with_a_known_language_picks_that_track_over_a_dubbed_default() {
+        let mut p = p7(6);
+        p.audio = vec![
+            Audio { codec: "ac3".into(), language: "ita".into(), default: true, decodable: true, native: true, channels: 6, ..Default::default() },
+            Audio { codec: "eac3".into(), language: "eng".into(), decodable: true, native: true, channels: 6, ..Default::default() },
+        ];
+        let mut m = json!({"Part": [{"id": 5}]});
+        apply_with_original(&mut m, &p, &AudioLanguage::Original, Some("en"));
+        let s = &m["Part"][0]["Stream"];
+        assert_eq!(s[1]["selected"], false, "the Italian dub is only the file's default");
+        assert_eq!(s[2]["selected"], true, "the English original plays");
+        assert_eq!(m["audioCodec"], "eac3");
+
+        // Anime: an English dub as the default, the Japanese original beside it.
+        p.audio = vec![
+            Audio { codec: "aac".into(), language: "eng".into(), default: true, decodable: true, native: true, channels: 2, ..Default::default() },
+            Audio { codec: "aac".into(), language: "jpn".into(), decodable: true, native: true, channels: 2, ..Default::default() },
+        ];
+        let mut m = json!({"Part": [{"id": 5}]});
+        apply_with_original(&mut m, &p, &AudioLanguage::Original, Some("ja"));
+        assert_eq!(m["Part"][0]["Stream"][2]["selected"], true, "the Japanese original plays");
+    }
+
+    /// Plyńuvio: with the original language known but no track in it (or not known at all),
+    /// Original keeps the container's default exactly as before; a commentary track in the
+    /// original language is never the pick.
+    #[test]
+    fn original_without_a_matching_track_keeps_the_default() {
+        let mut p = p7(6);
+        p.audio = vec![
+            Audio { codec: "ac3".into(), language: "spa".into(), default: true, decodable: true, native: true, channels: 6, ..Default::default() },
+            Audio { codec: "ac3".into(), language: "eng".into(), title: "Director's Commentary".into(), decodable: true, native: true, channels: 2, ..Default::default() },
+        ];
+        for original in [Some("en"), Some("fr"), None] {
+            let mut m = json!({"Part": [{"id": 5}]});
+            apply_with_original(&mut m, &p, &AudioLanguage::Original, original);
+            assert_eq!(m["Part"][0]["Stream"][1]["selected"], true, "{original:?}: the default stays");
+        }
+        // A named language is the viewer's own choice and still outranks the title's.
+        p.audio[1].title = String::new();
+        let mut m = json!({"Part": [{"id": 5}]});
+        apply_with_original(&mut m, &p, &AudioLanguage::Named("es".into()), Some("en"));
+        assert_eq!(m["Part"][0]["Stream"][1]["selected"], true);
     }
 
     /// A stated language still wins over the container default, and is matched by folded code

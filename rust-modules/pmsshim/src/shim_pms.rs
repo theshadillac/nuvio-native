@@ -3902,6 +3902,24 @@ mod tmdb_metadata_tests {
         assert_eq!(shown, 18, "every row with cards arrives; the two empty ones carry none");
     }
 
+    /// Plyńuvio: an anime id (MyAnimeList, Kitsu, AniList, AniDB) names a Japanese original
+    /// without asking TMDB, which has no entry under those ids; any other id with no TMDB key
+    /// answers nothing, so Original keeps the file's default.
+    #[test]
+    fn anime_ids_have_a_japanese_original() {
+        let shim = Arc::new(Shim::new(Arc::new(AnimeSectionBackend), Config::default()));
+        for id in ["mal:52991", "kitsu:46474", "anilist:21", "MAL:1"] {
+            let title = Ident::Title { type_: "series".into(), id: id.into() };
+            assert_eq!(shim.original_language(&title).as_deref(), Some("ja"), "{id}");
+        }
+        let episode = Ident::Episode { series: "kitsu:12".into(), video: "kitsu:12:1:3".into() };
+        assert_eq!(shim.original_language(&episode).as_deref(), Some("ja"));
+        if TmdbClient::from_env().is_none() {
+            let film = Ident::Title { type_: "movie".into(), id: "tt0304141".into() };
+            assert_eq!(shim.original_language(&film), None);
+        }
+    }
+
     /// Plyńuvio: a films catalogue, a series catalogue and an AIOMetadata-style MAL catalogue typed
     /// `anime`, whose cards are a series and an anime film.
     struct AnimeSectionBackend;
@@ -10030,6 +10048,8 @@ impl Shim {
                     }
                 }
             }
+            // Plyńuvio: the title's original language, looked up at most once for this read.
+            let mut original_lang: Option<Option<String>> = None;
             for (n, (i, c)) in ranked.iter().enumerate() {
                 let mut m = shim_media::media_json(rk, *i, c, dur, &subs);
                 let probed = if probe_index == Some(n) {
@@ -10058,7 +10078,16 @@ impl Shim {
                         .and_then(|u| self.probes.cached_for(&c.url, c.stream.file_idx, &u))
                 };
                 if let Some(Ok(p)) = &probed {
-                    crate::shim_probe::apply_with(&mut m, p, &self.account.audio_language());
+                    // Plyńuvio: Original means the title's own language when it is known
+                    // (`original_language`), asked once per read and only for Original.
+                    let pref = self.account.audio_language();
+                    let original = match pref {
+                        crate::shim_probe::AudioLanguage::Original => original_lang
+                            .get_or_insert_with(|| self.original_language(&ident))
+                            .clone(),
+                        crate::shim_probe::AudioLanguage::Named(_) => None,
+                    };
+                    crate::shim_probe::apply_with_original(&mut m, p, &pref, original.as_deref());
                     // a Nuvio addon has no marker API, but the FILE may. Named
                     // intro and final-credits chapters are published as ordinary PMS Markers so
                     // the app's Skip Intro / Up Next / Skip Credits chain needs no fork-specific
@@ -11019,6 +11048,35 @@ impl Shim {
         hub["totalSize"] = json!(total);
         hub["Metadata"] = json!(rows);
         hub
+    }
+
+    /// Plyńuvio: the title's original spoken language as TMDB names it (`original_language`, ISO
+    /// 639-1: `en`, `ja`), for Settings > Audio > Language = Original on a Nuvio stream
+    /// (`shim_probe::apply_with_original`). An anime id (MyAnimeList, Kitsu, AniList, AniDB) is
+    /// Japanese without asking. The TMDB answer is the enrichment's own details call
+    /// (`DETAIL_APPENDS_ENRICH`), so a detail page that already enriched the title pays nothing
+    /// more. `None` with no TMDB key, no TMDB id, a failed call or TMDB's `xx` (no language).
+    fn original_language(&self, ident: &Ident) -> Option<String> {
+        let (type_, id, series) = match ident {
+            Ident::Title { type_, id } => (type_.as_str(), id.as_str(), is_series(type_)),
+            Ident::Season { series, .. } | Ident::Episode { series, .. } => ("series", series.as_str(), true),
+        };
+        let lower = id.to_ascii_lowercase();
+        if ["mal:", "kitsu:", "anilist:", "anidb:"].iter().any(|prefix| lower.starts_with(prefix)) {
+            return Some("ja".into());
+        }
+        let client = TmdbClient::from_env()?;
+        let tmdb = self
+            .enrich
+            .get(type_, id)
+            .map(|enrich| enrich.tmdb_id)
+            .or_else(|| tmdb_id(id, series))?;
+        let lang = if series {
+            client.tv_details_with(tmdb, DETAIL_APPENDS_ENRICH).ok()?.show.original_language
+        } else {
+            client.movie_details_with(tmdb, DETAIL_APPENDS_ENRICH).ok()?.movie.original_language
+        };
+        lang.map(|l| l.trim().to_ascii_lowercase()).filter(|l| !l.is_empty() && l != "xx")
     }
 
     /// Plyńuvio: a catalogue row with no cards — its title, type, `hubIdentifier` and `key` exactly
