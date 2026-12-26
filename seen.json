@@ -4,24 +4,24 @@
   "fork": {
     "repo": "theshadillac/nuvio-native",
     "branch": "plynuvio",
-    "sha": "d9b45b84a076a55ad33cdabfe3a81701d620d435",
-    "version": "1.2.3",
-    "checked": "2026-12-25",
+    "sha": "e380ce0f0544f95496cda4509b011abf90d7bda2",
+    "version": "1.2.4",
+    "checked": "2026-12-26",
     "note": "Renamed Shex in 1.2.3 (formerly Plyńuvio); same app id."
   },
   "upstreams": {
     "nuvio": {
       "repo": "Rofocale11/nuvio-native",
       "branch": "nuvio-native",
-      "reviewed_sha": "252f98b57832b09a4f4eea5190c575a9eb1caa3a",
-      "reviewed_on": "2026-12-25",
-      "latest_tag_seen": "v0.1.8"
+      "reviewed_sha": "284ec8dc9d89216169a31ca2784af13c98407f08",
+      "reviewed_on": "2026-12-26",
+      "latest_tag_seen": "v0.1.9"
     },
     "plyn": {
       "repo": "plyn-tv/plyn",
       "branch": "main",
-      "reviewed_sha": "09e13dfe17a83449ec6073e56ac4d0b60c445a06",
-      "reviewed_on": "2026-12-25",
+      "reviewed_sha": "f7a4da94bad123ea01294d8629acbd1917632e88",
+      "reviewed_on": "2026-12-26",
       "latest_tag_seen": "v0.11.0",
       "release_lines": {
         "release/v0.6": "ed2489e50d5e3a64e6ed665755fbd82091092a2f",
@@ -318,6 +318,23 @@
     "aa11ccc9d3950f93b6b1583be5f47135fbb1d1ea": "routine",
     "e7fb5bdf9ec9d0f8f9664fe1c72ad50b06d9ec0c": "routine",
     "56dff7a5b14fecd9b1480ac4a0fa3e7fef25b7a3": "routine",
-    "09e13dfe17a83449ec6073e56ac4d0b60c445a06": "routine"
+    "09e13dfe17a83449ec6073e56ac4d0b60c445a06": "routine",
+    "8c841004f26bd7cd2e3da67077e772f0ab93d3c9": "U76",
+    "b8dac97df92c639c07a4c77c1c04fb73427a1770": "U77",
+    "97a4959bf018064402053cdb2300c8030f36c141": "U78",
+    "429035cbd5ce7c0472adc6d73dafafa1c708e7bd": "U79",
+    "e936758e4ccb25583e5722a77a84a3df4ff348e5": "U80",
+    "f7a4da94bad123ea01294d8629acbd1917632e88": "U81",
+    "63826849c332867bcb21e5425900bda2373a4ea9": "U82",
+    "aa63a715ed3f82ebe76019d094e59216deb115c1": "U83",
+    "5f8cc107767eb0f22ba477cec8bf36b9a15e580b": "held: table full (digest 2026-12-26)",
+    "09288a07e44ba8a4eb35188d5e6ecf582ea8bebd": "routine",
+    "115ded6eb86dedf1d39ae69abdf253fc95517da9": "routine",
+    "d6d638d63bb8e14be4efc45acc3b9d6a6708bfd4": "routine",
+    "bac5d9ef34875c5d3f145dae405823834acd0407": "routine",
+    "e7f21de975f91e12110ae470c434bd6960f4845f": "routine",
+    "82506cb561ce99816a3dfc57c2d1d43f20d57de5": "routine",
+    "c983a906a94ffcad5c5f774803a051c1087ff555": "routine",
+    "284ec8dc9d89216169a31ca2784af13c98407f08": "routine"
   }
 }
