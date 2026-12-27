@@ -26,10 +26,10 @@ Stephen's, in this order; adapted from Lume's on 2026-12-13. If Stephen edits th
 
 The scout rewrites this section every run.
 
-- Nuvio Native: 233 commits waiting since Shex's base (9fd0a3b), 146 on its own line; it tagged [v0.1.9](https://github.com/Rofocale11/nuvio-native/blob/nuvio-native/docs/nuvio/release-notes/v0.1.9.md) today, its first release on the Płyń v0.11.0 base (U77).
-- Trial merge today: conflicts in 57 files (53 yesterday); the new ones come from v0.1.9's version bump (appinfo, control, Cargo files) and the episode-cast change.
-- The fork moved: Shex v1.2.4 (e380ce0) adds one change of its own (Original audio follows the title's language on Nuvio streams); no upstream commits taken.
-- Płyń: no new release or release line (latest v0.11.0); Nuvio Native is 70 Płyń commits behind by ancestry (62 yesterday).
+- Nuvio Native: no new commits or tags today; still 233 commits waiting since Shex's base (9fd0a3b), latest release [v0.1.9](https://github.com/Rofocale11/nuvio-native/blob/nuvio-native/docs/nuvio/release-notes/v0.1.9.md) (U77).
+- Trial merge today: conflicts in 57 files, same as yesterday.
+- The fork did not move: Shex v1.2.4 (e380ce0).
+- Płyń: 5 new commits on main, no new release or release line (latest v0.11.0); Nuvio Native is 75 Płyń commits behind by ancestry (70 yesterday).
 
 ## New from the scout
 
