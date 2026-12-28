@@ -27,9 +27,9 @@ Stephen's, in this order; adapted from Lume's on 2026-12-13. If Stephen edits th
 The scout rewrites this section every run.
 
 - Nuvio Native: no new commits or tags today; still 233 commits waiting since Shex's base (9fd0a3b), latest release [v0.1.9](https://github.com/Rofocale11/nuvio-native/blob/nuvio-native/docs/nuvio/release-notes/v0.1.9.md) (U77).
-- Trial merge today: conflicts in 57 files, same as yesterday.
-- The fork did not move: Shex v1.2.4 (e380ce0).
-- Płyń: 5 new commits on main, no new release or release line (latest v0.11.0); Nuvio Native is 75 Płyń commits behind by ancestry (70 yesterday).
+- Trial merge today: conflicts in 58 files (57 yesterday; the new one, play-feed/ff_hls_live_tests.rs, comes from the U60 cherry-pick).
+- The fork moved: plynuvio now carries the U60 and U76 cherry-picks (42e225b); appinfo still says 1.2.4.
+- Płyń: 1 new commit on main, no new release or release line (latest v0.11.0); Nuvio Native is 76 Płyń commits behind by ancestry (75 yesterday).
 
 ## New from the scout
 

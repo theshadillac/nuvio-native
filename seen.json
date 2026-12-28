@@ -4,9 +4,9 @@
   "fork": {
     "repo": "theshadillac/nuvio-native",
     "branch": "plynuvio",
-    "sha": "e380ce0f0544f95496cda4509b011abf90d7bda2",
+    "sha": "42e225b8b403dc0d0e53b18cb9b4354fb22ee792",
     "version": "1.2.4",
-    "checked": "2026-12-27",
+    "checked": "2026-12-28",
     "note": "Renamed Shex in 1.2.3 (formerly Plyńuvio); same app id."
   },
   "upstreams": {
@@ -14,14 +14,14 @@
       "repo": "Rofocale11/nuvio-native",
       "branch": "nuvio-native",
       "reviewed_sha": "284ec8dc9d89216169a31ca2784af13c98407f08",
-      "reviewed_on": "2026-12-27",
+      "reviewed_on": "2026-12-28",
       "latest_tag_seen": "v0.1.9"
     },
     "plyn": {
       "repo": "plyn-tv/plyn",
       "branch": "main",
-      "reviewed_sha": "054f08a3a689c2a43689b7c207e87bfda01f3035",
-      "reviewed_on": "2026-12-27",
+      "reviewed_sha": "5ada344ad6838bb92f8bcca33807074aff8f1d5d",
+      "reviewed_on": "2026-12-28",
       "latest_tag_seen": "v0.11.0",
       "release_lines": {
         "release/v0.6": "ed2489e50d5e3a64e6ed665755fbd82091092a2f",
@@ -340,6 +340,7 @@
     "4caca3aa55be9d4e9694e9eecf56161eeeb2f04b": "U85",
     "35f441502217f1ee6f21c01e5f5b8bb5e2f9c100": "U86",
     "64c6490cfc83d629254ee67a16075dd483a7eded": "routine",
-    "b290201da0124ec794b291ff1a2349b442770599": "routine"
+    "b290201da0124ec794b291ff1a2349b442770599": "routine",
+    "5ada344ad6838bb92f8bcca33807074aff8f1d5d": "U87"
   }
 }
