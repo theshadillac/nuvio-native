@@ -6,7 +6,7 @@
     "branch": "plynuvio",
     "sha": "42e225b8b403dc0d0e53b18cb9b4354fb22ee792",
     "version": "1.2.4",
-    "checked": "2026-12-28",
+    "checked": "2026-12-29",
     "note": "Renamed Shex in 1.2.3 (formerly Plyńuvio); same app id."
   },
   "upstreams": {
@@ -14,14 +14,14 @@
       "repo": "Rofocale11/nuvio-native",
       "branch": "nuvio-native",
       "reviewed_sha": "284ec8dc9d89216169a31ca2784af13c98407f08",
-      "reviewed_on": "2026-12-28",
+      "reviewed_on": "2026-12-29",
       "latest_tag_seen": "v0.1.9"
     },
     "plyn": {
       "repo": "plyn-tv/plyn",
       "branch": "main",
-      "reviewed_sha": "5ada344ad6838bb92f8bcca33807074aff8f1d5d",
-      "reviewed_on": "2026-12-28",
+      "reviewed_sha": "3678c39d42b0e9601292aae7c9b25bdf80530344",
+      "reviewed_on": "2026-12-29",
       "latest_tag_seen": "v0.11.0",
       "release_lines": {
         "release/v0.6": "ed2489e50d5e3a64e6ed665755fbd82091092a2f",
@@ -341,6 +341,31 @@
     "35f441502217f1ee6f21c01e5f5b8bb5e2f9c100": "U86",
     "64c6490cfc83d629254ee67a16075dd483a7eded": "routine",
     "b290201da0124ec794b291ff1a2349b442770599": "routine",
-    "5ada344ad6838bb92f8bcca33807074aff8f1d5d": "U87"
+    "5ada344ad6838bb92f8bcca33807074aff8f1d5d": "U87",
+    "ceb8335c0f0e050a52aa45c4b3fbce3f275ffbdf": "U88",
+    "79d979557dac65849021421b581878fba05ad3df": "U89",
+    "0e4144091075d5d38470eaab8b19eafba8e56951": "U90",
+    "5b1f0973a5dd0a7f37e30c3d8bf651d5609c42cd": "U91",
+    "b6c6c4b8f1ff25d51e645dcd6703f040db849cb3": "U92",
+    "7c099f1449c9b7e1d5eba706459d8cb33ccaa1c3": "U93",
+    "35d2c595bd3e4c7cf738ddfc2bf44b49e4f22918": "U93",
+    "f04bc2871a72d60ef98d6af855b23213d591f29d": "U93",
+    "ab21121003b3e959716350b7070aa2fda813ec34": "U94",
+    "605f70bb7ea292e63731c0816d3479f9eedd2783": "U94",
+    "ed887803c30416080f9d6bbfad7d4cdfe863337c": "U95",
+    "1be57b5e2292dd503f9ddf286b4c5a01b354ca7a": "U96",
+    "012f2cd400e7aade79c7e4d442d23b03c47e9fdd": "U97",
+    "dac9892610231d86466186582ab748ada2390b4a": "U98",
+    "43aac5fb1cf0534b5b59735f6c9356cf12ae392d": "U99",
+    "b34df57b04258978db440375ecfb1a25a2e9aa48": "U100",
+    "506f976c976c5e4ec453cb20fdc54fc153f16d12": "U100",
+    "7464ef530f63875edbc7b85e36dd382d568a50e2": "digest only (2026-12-29, New table full)",
+    "47b23be775671c1477360700338c9a163cfbfd5c": "routine",
+    "92f483d8e1d3a6c54e0b701752377d3e8cd68529": "routine",
+    "3d0d75b91fcf3628e0eb2b5fd363f770ced15c76": "routine",
+    "39c6bce7fed6d0129d0f3009aa9f33ed13495f31": "routine",
+    "028f465b1175bdcc11ef96f93ec87b6a9dad507f": "routine",
+    "bd06c7d82831f3ae1fb2b1aa4c5294ecfe8c2655": "routine",
+    "3678c39d42b0e9601292aae7c9b25bdf80530344": "routine"
   }
 }
