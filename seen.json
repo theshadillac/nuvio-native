@@ -6,7 +6,7 @@
     "branch": "plynuvio",
     "sha": "42e225b8b403dc0d0e53b18cb9b4354fb22ee792",
     "version": "1.2.4",
-    "checked": "2026-12-29",
+    "checked": "2026-12-30",
     "note": "Renamed Shex in 1.2.3 (formerly Plyńuvio); same app id."
   },
   "upstreams": {
@@ -14,20 +14,20 @@
       "repo": "Rofocale11/nuvio-native",
       "branch": "nuvio-native",
       "reviewed_sha": "284ec8dc9d89216169a31ca2784af13c98407f08",
-      "reviewed_on": "2026-12-29",
+      "reviewed_on": "2026-12-30",
       "latest_tag_seen": "v0.1.9"
     },
     "plyn": {
       "repo": "plyn-tv/plyn",
       "branch": "main",
-      "reviewed_sha": "3678c39d42b0e9601292aae7c9b25bdf80530344",
-      "reviewed_on": "2026-12-29",
+      "reviewed_sha": "8913660818cfb194d28b0f7d2691a486d7cc5f80",
+      "reviewed_on": "2026-12-30",
       "latest_tag_seen": "v0.11.0",
       "release_lines": {
         "release/v0.6": "ed2489e50d5e3a64e6ed665755fbd82091092a2f",
         "release/v0.7": "863918a24ed0bd53d58a6f6761a36b34af90ca3b",
         "release/v0.10": "3045083e0430423f05ad420fd455b355e8ce922d",
-        "release/v0.11": "ef624c17bbdc38f1f476d18ba97ed41c7ce8fac5"
+        "release/v0.11": "f425b43b23a1f3e7b2c5c5c39c197f8147355516"
       }
     }
   },
@@ -366,6 +366,18 @@
     "39c6bce7fed6d0129d0f3009aa9f33ed13495f31": "routine",
     "028f465b1175bdcc11ef96f93ec87b6a9dad507f": "routine",
     "bd06c7d82831f3ae1fb2b1aa4c5294ecfe8c2655": "routine",
-    "3678c39d42b0e9601292aae7c9b25bdf80530344": "routine"
+    "3678c39d42b0e9601292aae7c9b25bdf80530344": "routine",
+    "9022c2f8ed298cd002efd19b842c87fa9b2c58c5": "U101",
+    "0dce373e3f7df2f5453c23bcf0f64b3c2684c3e6": "U101",
+    "e09906fc3727e28c5a806af44a7e857f9e3a8302": "U102",
+    "66c717c3ee087c0c58948fc503d4e8e58f38fd8c": "U102",
+    "40779f488c04f16f7494f92a2cd5e1d777cc8482": "U103",
+    "b2edb2af141b14988551c90c1e8e69b1701b1545": "U104",
+    "adc187ff2bf51819988421b0d0286e2fec938baf": "U105",
+    "8913660818cfb194d28b0f7d2691a486d7cc5f80": "U106",
+    "7037bbe996affed39ab3e7eddf0475f677c57f39": "U96",
+    "fe93126eb989abde7538aee38fe0b53cc11e86f5": "routine",
+    "7fe35150bd9b2da2fabf93d2b879bb0e899b777b": "routine",
+    "365a8595ecc0054c77e16cb1a7fbca7c20ce0908": "routine"
   }
 }
