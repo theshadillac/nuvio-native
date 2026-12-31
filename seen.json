@@ -6,28 +6,28 @@
     "branch": "plynuvio",
     "sha": "42e225b8b403dc0d0e53b18cb9b4354fb22ee792",
     "version": "1.2.4",
-    "checked": "2026-12-30",
+    "checked": "2026-12-31",
     "note": "Renamed Shex in 1.2.3 (formerly Plyńuvio); same app id."
   },
   "upstreams": {
     "nuvio": {
       "repo": "Rofocale11/nuvio-native",
       "branch": "nuvio-native",
-      "reviewed_sha": "284ec8dc9d89216169a31ca2784af13c98407f08",
-      "reviewed_on": "2026-12-30",
+      "reviewed_sha": "850224aa981f2071851e023163f79f10d5a65c93",
+      "reviewed_on": "2026-12-31",
       "latest_tag_seen": "v0.1.9"
     },
     "plyn": {
       "repo": "plyn-tv/plyn",
       "branch": "main",
-      "reviewed_sha": "8913660818cfb194d28b0f7d2691a486d7cc5f80",
-      "reviewed_on": "2026-12-30",
-      "latest_tag_seen": "v0.11.0",
+      "reviewed_sha": "6c5e6673ca2af53d7c6abd25753a23de912fe922",
+      "reviewed_on": "2026-12-31",
+      "latest_tag_seen": "v0.11.1",
       "release_lines": {
         "release/v0.6": "ed2489e50d5e3a64e6ed665755fbd82091092a2f",
         "release/v0.7": "863918a24ed0bd53d58a6f6761a36b34af90ca3b",
         "release/v0.10": "3045083e0430423f05ad420fd455b355e8ce922d",
-        "release/v0.11": "f425b43b23a1f3e7b2c5c5c39c197f8147355516"
+        "release/v0.11": "50b9a712fb00a09fb29d79ddcd4664c7b4d86ca3"
       }
     }
   },
@@ -378,6 +378,28 @@
     "7037bbe996affed39ab3e7eddf0475f677c57f39": "U96",
     "fe93126eb989abde7538aee38fe0b53cc11e86f5": "routine",
     "7fe35150bd9b2da2fabf93d2b879bb0e899b777b": "routine",
-    "365a8595ecc0054c77e16cb1a7fbca7c20ce0908": "routine"
+    "365a8595ecc0054c77e16cb1a7fbca7c20ce0908": "routine",
+    "f3d5267dac8b4a1792be1ca617fe3d2f2669edb9": "U108",
+    "bbf5fec46a2cdbb045e75823127c3fc028728db3": "U109",
+    "9f885c9113b01dc98a3774391fca918ee6e6422e": "U112",
+    "58bf60c8564ea0bca84c74824996d3cd01610937": "U102",
+    "5d9da646ef0fa6458bbea9dfbdc738c561ff0fc7": "U96",
+    "0fc6acdf995e9a5defc0f5fb1b1bb78374436cd3": "U110",
+    "0702257d3d71a7b6b01521269081fdf671104b6d": "U103",
+    "9e1fa9e24d3216715d43c2946b99e5fde3a36a97": "U107",
+    "6c5e6673ca2af53d7c6abd25753a23de912fe922": "U111",
+    "850224aa981f2071851e023163f79f10d5a65c93": "U88",
+    "7c4e93900a9f9d68e026509edb15db59fe47e914": "U88",
+    "0bab4fa85372692fc705556c407d6cf033714343": "U102",
+    "1e4be9a9bdd30c4b5f73349ebc23f5e50f1583d2": "routine",
+    "f425b43b23a1f3e7b2c5c5c39c197f8147355516": "routine",
+    "a721cb0ae8a802cf569ac0fa3528a5eb97636d8c": "routine",
+    "5bc06cc72b5af314928af866394ec6d3926a0385": "routine",
+    "d518b87fb17ede1b8030cf6f9dee6e16479cbfcd": "routine",
+    "2b9451d8a75b77012feda28238f6f70834274cbf": "routine",
+    "1caf9db53eef138104fc4fceae4d6db7e3ffa3e6": "routine",
+    "6194667622b8dc8cb33d0a4d3eb66ed1e82dd4f2": "routine",
+    "ae1446340a28331ec182ce2230d78ae59c2fd219": "routine",
+    "e1329bcf60772759afa76668c9bf46d228d449ec": "routine"
   }
 }
