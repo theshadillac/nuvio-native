@@ -3960,8 +3960,9 @@ pub const SCREEN_SHAPES: &[&str] = &[
 // link, so a collection's bytes stand), and `CollectionScreen::SHAPE` gains the page's mode, the
 // tab's chrome handoff and a playlist's Play/Shuffle pop. Previous pin 0xad1f_18c4_6b7b_1344;
 // replay anchors need re-recording with `tools/plxnative-rec rerecord`.
-// Merged with Nuvio Native v0.1.9 (its pin 0x829f_cffb_b1cb_9600); the pin below is the merge's.
-const SCREEN_SHAPES_PIN: u64 = 0x829f_cffb_b1cb_9600;
+// Merged with Nuvio Native v0.1.9 (its pin 0x829f_cffb_b1cb_9600; Shex's before the merge
+// 0x0f6f_1289_212b_1ff3): the pin below is the merge's.
+const SCREEN_SHAPES_PIN: u64 = 0x4c59_3c19_01a6_b6b7;
 
 
 #[cfg(test)]

@@ -37,9 +37,11 @@ fn ids(inputs: &RootInputs) -> Vec<RootId> {
 fn the_root_is_four_groups_of_rows_without_sub_lines() {
     let inputs = RootInputs { multi_user: true, ..inputs(true) };
     assert_eq!(ids(&inputs), vec![
-        // Fork Nuvio: Account stands first (Who's watching?), then Libraries; Favorite
-        // libraries and Library order are hidden (see root_form).
+        // Fork Nuvio: Account stands first (Who's watching?), then Libraries. Plyńuvio: Favorite
+        // libraries and Library order stay for the Plex libraries (see root_form).
         RootId::NuvioProfiles,
+        RootId::Favourites,
+        RootId::LibraryOrder,
         // Fork Nuvio: Home catalogues stands in Libraries above Under posters.
         RootId::HomeCatalogues,
         RootId::UnderPosters,
@@ -83,7 +85,8 @@ fn the_signed_out_root_drops_every_signed_in_row() {
 // the longest root; hiding Favorite libraries and Library order removes two pitches and the new
 // Account section header adds its own height (550 -> 496, measured with the real table builder;
 // #1710's tighter table padding brings it to 485; upstream UpdateCheck brings it to 545).
-const ALL_ROWS_SCROLL: f32 = 545.0;
+// Plyńuvio: Favorite libraries and Library order stay, two more pitches (545 -> 665).
+const ALL_ROWS_SCROLL: f32 = 665.0;
 const ALL_ROWS_SCROLL_TOLERANCE: f32 = 6.0;
 
 /// Sv2s-R2: every conditional row at once is the board's longest root, and it scrolls.

@@ -659,8 +659,10 @@ mod tests {
         }
     }
 
+    /// Plyńuvio: Shex makes no update check (`app::adapters::update`, `SHEX_CHECKS`), so its policy's
+    /// Update checks section says so in every language and names Lume's App updates instead.
     #[test]
-    fn the_policy_discloses_update_checks_in_every_language() {
+    fn the_policy_says_shex_makes_no_update_checks_in_every_language() {
         use plx_os::i18n::{LocaleContext, SHIPPED};
         let policy = privacy_policy();
         let watch_party = policy
@@ -676,17 +678,11 @@ mod tests {
         for preference in SHIPPED {
             let locale = LocaleContext::resolve(preference, None, None, None, None);
             let body = plx_os::i18n::msg::settings_legal_privacy_updates_body_in(&locale);
-            let settings_word = plx_os::i18n::msg::settings_account_settings_in(&locale);
-            for kept in [
-                "github.com/Rofocale11/nuvio-native/releases/latest/download/com.nuvionative.app.manifest.json",
-                "12",
-                "GitHub Pages",
-                "User-Agent",
-                "LG webOS TV",
-                "IP",
-                settings_word,
-            ] {
+            for kept in ["Shex", "Lume", "App updates"] {
                 assert!(body.contains(kept), "{preference:?} updates_body drops {kept:?}");
+            }
+            for gone in ["12", "GitHub Pages", "User-Agent", "manifest.json"] {
+                assert!(!body.contains(gone), "{preference:?} updates_body still describes a check ({gone:?})");
             }
             let stored = plx_os::i18n::msg::settings_legal_privacy_local_body_in(&locale);
             assert!(stored.contains("update-check.json"), "{preference:?} does not name update-check.json");
@@ -1460,12 +1456,13 @@ mod tests {
             let _guard = language_on_this_thread_for_test(language);
             let tag = language.tag();
             let row_title = plx_os::i18n::msg::settings_about_title();
-            assert!(row_title.contains("Nuvio Native"), "{tag} settings.about.title should use Nuvio Native: {row_title:?}");
+            // Plyńuvio: the fork's brand is Shex.
+            assert!(row_title.contains("Shex"), "{tag} settings.about.title should use Shex: {row_title:?}");
             assert!(!row_title.contains("Płyń"), "{tag} settings.about.title should not use Płyń: {row_title:?}");
             let page = DocumentPage::about(EntryId(0));
-            assert_eq!(page.title, "Nuvio Native", "{tag} About page title should be Nuvio Native");
+            assert_eq!(page.title, "Shex", "{tag} About page title should be Shex");
             let body = plx_os::i18n::msg::settings_about_body("abc1234", "1.0.0");
-            assert!(body.contains("Nuvio Native"), "{tag} settings.about.body should use Nuvio Native: {body:?}");
+            assert!(body.contains("Shex"), "{tag} settings.about.body should use Shex: {body:?}");
         }
     }
 }

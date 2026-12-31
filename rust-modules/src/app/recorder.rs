@@ -2904,7 +2904,11 @@ mod tests {
         // digest, and upstream's new shapes join it; the historical identities above stay
         // frozen separately.
         // The committed replay anchors need re-recording before a scenario replay is trusted.
-        assert_eq!(state_fp(), 0x842f_904f_019a_0ecd, "current V13 producer census");
+        // Plyńuvio: playlists (the Playlists tab's `AppArg`, a collection link's listing, the
+        // collection screen's mode, handoff and pop) on top of Nuvio Native v0.1.9's census
+        // 0x842f_904f_019a_0ecd (Shex's before the merge: 0x543e_949c_9c2f_eb20).
+        assert_eq!(state_fp(), 0xfafc_a4e6_9da4_82b8, "current V13 producer census");
+        assert_ne!(state_fp(), 0x842f_904f_019a_0ecd, "Nuvio Native v0.1.9's census, without playlists");
         assert_ne!(state_fp(), 0x8203_7c2e_b468_11a1, "the census before media deletion");
         assert_ne!(state_fp(), 0xfe55_9a06_f7a0_5802, "the census before Live TV Browse and its filter menu");
         assert_ne!(state_fp(), 0x206d_ac83_c50c_4704, "the census before the Live TV Guide's scope, page and window");

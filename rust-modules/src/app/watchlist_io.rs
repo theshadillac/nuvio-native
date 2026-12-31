@@ -501,7 +501,10 @@ mod io_contract_tests {
         assert!(matches!(io.released(&auth), Err(WatchlistError::Unauthorized)));
         let hex = plx_data::watchlist::encode_hex(&plx_plex::plex::hex_of_rating_key(42));
         assert!(matches!(io.write(&auth, &hex, Intent::Add), Err(WatchlistError::Unauthorized)));
-        assert!(io.find(ServerId::default(), GuidKind::Movie, &["plex://movie/x".into()]).unwrap().is_empty());
+        // Plyńuvio: another server is a Plex server, asked for Plex guids; none is registered here,
+        // so the lookup has no answer (upstream's empty list was for a shim-only roster).
+        assert!(matches!(io.find(ServerId::default(), GuidKind::Movie, &["plex://movie/x".into()]),
+            Err(GuidLookupError::Unanswered)));
     }
 
     #[test]
@@ -522,7 +525,8 @@ mod io_contract_tests {
         let foreign = ServerId::default();
         assert!(!io.reachable(foreign));
         assert!(io.roster().is_empty());
-        assert_eq!(io.copy_rank(foreign), 2);
+        // Plyńuvio: a Plex server's copy ranks 1 (it plays from Plex); the shim's ranks 2.
+        assert_eq!(io.copy_rank(foreign), 1);
         assert_eq!(io.roster_gen(), 0);
         assert_eq!(io.facts_gen(), 0);
         assert_eq!(io.today(), None);

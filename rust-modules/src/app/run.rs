@@ -8137,6 +8137,7 @@ pub(in crate::app) mod lifecycle_regression_tests {
                 body: Vec::new(),
                 peer_pin: None,
                 etag: None,
+                location: None,
             })
         }
         fn record_toast(msg: &str) {
@@ -8245,6 +8246,7 @@ pub(in crate::app) mod lifecycle_regression_tests {
                 body: br#"{"schema":1,"channel":"stable","version":"0.12.0","release_url":"https://plyn.tv/install/"}"#.to_vec(),
                 peer_pin: None,
                 etag: None,
+                location: None,
             })
         }
         fn record_toast(msg: &str) {
@@ -8340,6 +8342,7 @@ pub(in crate::app) mod lifecycle_regression_tests {
                 body: br#"{"schema":1,"channel":"stable","version":"0.12.0","release_url":"https://plyn.tv/install/"}"#.to_vec(),
                 peer_pin: None,
                 etag: None,
+                location: None,
             })
         }
         fn noop_toast(_msg: &str) {}
@@ -8447,6 +8450,7 @@ pub(in crate::app) mod lifecycle_regression_tests {
                 body: br#"{"schema":1,"channel":"stable","version":"0.12.0","release_url":"https://plyn.tv/install/"}"#.to_vec(),
                 peer_pin: None,
                 etag: None,
+                location: None,
             })
         }
         fn noop_toast(_msg: &str) {}
@@ -8525,6 +8529,7 @@ pub(in crate::app) mod lifecycle_regression_tests {
                 body: br#"{"schema":1,"channel":"stable","version":"0.12.0","release_url":"https://plyn.tv/install/"}"#.to_vec(),
                 peer_pin: None,
                 etag: None,
+                location: None,
             })
         }
         fn noop_toast(_msg: &str) {}

@@ -900,16 +900,17 @@ fn the_root_row_reads_server_order_unless_a_saved_order_is_in_effect() {
     assert_eq!(root_value(DirectorySnapshot::default().view()), msg::library_order_value_server(), "no libraries yet");
 }
 
-// Fork Nuvio: the root no longer lists Favorite libraries or Library order — the fork's shim
-// serves two synthetic sections from one server, so there are no real libraries to favourite
-// or order. The page and its record stay dormant underneath (see root_form).
+// Fork Nuvio hid Favorite libraries and Library order (its shim serves two synthetic sections).
+// Plyńuvio: Shex lists the owner's real Plex libraries beside them, so both rows stay offered,
+// after Who's watching? and before Under posters (the owner's call of 2026-12-31).
 #[test]
-fn the_fork_root_hides_favorite_libraries_and_library_order_but_keeps_under_posters() {
+fn the_shex_root_offers_favorite_libraries_and_library_order_beside_under_posters() {
     let _g = plx_base::testlock::serial();
     let mut form = FormTable::<RootId, Action, SettingsPage>::page(super::super::super::registry::BAND);
     form.set(root_form(&super::super::text_fit_tests::base_root_inputs()), None);
-    assert_eq!(form.index_of(&RootId::Favourites), None, "Favorite libraries is not offered");
-    assert_eq!(form.index_of(&RootId::LibraryOrder), None, "Library order is not offered");
+    let favourites = form.index_of(&RootId::Favourites).expect("Favorite libraries is offered");
+    let order = form.index_of(&RootId::LibraryOrder).expect("Library order is offered");
+    assert_eq!(order, favourites + 1, "Library order follows Favorite libraries");
     assert!(form.index_of(&RootId::UnderPosters).is_some(), "Under posters stays");
     assert_eq!(sentence_for(Some(&RootId::LibraryOrder)), plx_os::i18n::msg::library_order_row_detail());
 }

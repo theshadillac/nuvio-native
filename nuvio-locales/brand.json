@@ -351,6 +351,24 @@
       "hr": "Koliko jedan pritisak tipke Desno skoči naprijed u playeru.",
       "sq": "Sa kërcen përpara lojtësi me një shtypje të Djathtas.",
       "zh": "在播放器中按一次右键向前跳转的距离。"
+    },
+    "settings.legal.privacy.updates_body": {
+      "description": "Shex: the privacy policy's Update checks section. Shex never checks for updates itself; Lume (the home-screen launcher) installs them through its App updates. Keep Shex, Lume and App updates as is.",
+      "en": "Shex does not check for updates itself and makes no request for them. New versions reach this television through Lume's App updates.",
+      "es": "Shex no busca actualizaciones por sí misma y no hace ninguna solicitud para ello. Las versiones nuevas llegan a este televisor a través de App updates de Lume.",
+      "be": "Shex сама не правярае абнаўленні і не робіць для гэтага запытаў. Новыя версіі трапляюць на гэты тэлевізар праз App updates у Lume.",
+      "ca": "Shex no cerca actualitzacions per si mateixa i no fa cap petició per fer-ho. Les versions noves arriben a aquest televisor a través d'App updates de Lume.",
+      "fr": "Shex ne recherche pas elle-même les mises à jour et n'envoie aucune requête pour cela. Les nouvelles versions arrivent sur ce téléviseur par App updates de Lume.",
+      "it": "Shex non cerca aggiornamenti da sola e non invia richieste per farlo. Le nuove versioni arrivano su questo televisore tramite App updates di Lume.",
+      "pt": "A Shex não procura atualizações por conta própria e não faz nenhum pedido para isso. As novas versões chegam a este televisor através do App updates do Lume.",
+      "de": "Shex sucht nicht selbst nach Updates und stellt dafür keine Anfragen. Neue Versionen kommen über App updates in Lume auf diesen Fernseher.",
+      "hu": "A Shex nem keres magától frissítéseket, és nem küld ehhez kérést. Az új verziók a Lume App updates funkcióján keresztül érkeznek erre a tévére.",
+      "ru": "Shex сама не проверяет обновления и не отправляет для этого запросов. Новые версии приходят на этот телевизор через App updates в Lume.",
+      "pl": "Shex nie sprawdza aktualizacji samodzielnie i nie wysyła w tym celu żadnych żądań. Nowe wersje trafiają na ten telewizor przez App updates w Lume.",
+      "nl": "Shex zoekt niet zelf naar updates en doet daarvoor geen verzoeken. Nieuwe versies komen op deze televisie via App updates in Lume.",
+      "hr": "Shex sam ne provjerava ažuriranja i za to ne šalje zahtjeve. Nove verzije stižu na ovaj televizor putem značajke App updates u Lumeu.",
+      "sq": "Shex nuk kontrollon vetë për përditësime dhe nuk bën asnjë kërkesë për to. Versionet e reja vijnë në këtë televizor përmes App updates të Lume.",
+      "zh": "Shex 不会自行检查更新，也不会为此发出任何请求。新版本通过此电视上 Lume 的 App updates 获取。"
     }
   },
   "add": {
@@ -1312,7 +1330,7 @@
       "nl": "Play Next",
       "hr": "Play Next",
       "sq": "Play Next",
-      "zh": "播放下一个"
+      "zh": "下一部"
     },
     "player.up_next.item_seconds_left": {
       "args": {"seconds": "i64"},
@@ -1331,7 +1349,7 @@
       "nl": "Play Next · {seconds} s",
       "hr": "Play Next · {seconds} s",
       "sq": "Play Next · {seconds} s",
-      "zh": "播放下一个 · {seconds} 秒"
+      "zh": "下一部 · {seconds} 秒"
     }
   }
 }

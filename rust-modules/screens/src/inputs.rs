@@ -183,8 +183,7 @@ pub(crate) fn capture_fixture() -> ScreenInputs {
         system_face: None,
         watch_party: Default::default(),
         update: Default::default(),
-        // Plyńuvio: no update-check switch, since Shex never checks (`app::adapters::update`).
-        update_check_offered: false,
+        update_check_offered: !plx_base::paths::is_store_install(),
         preferences: crate::registry::captions::TEST_UNDER_POSTERS.with(|cell| cell.get()).map(|setting|
             session::ProfilePrefs { under_posters: Some(setting), ..Default::default() }) }
 }

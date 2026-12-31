@@ -139,7 +139,7 @@ mod tests {
         assert_eq!(ended.answers, Answers::One, "one OK");
         assert_eq!(texts(&card(&RoomAsk::Ended { by: String::new() }, &titled, 446_000)), ["The Watch Party ended. Playback is paused at 7:26."]);
         let gone = card(&RoomAsk::Gone { code: "K7M-Q2X".to_owned() }, &titled, 0);
-        assert_eq!(texts(&gone)[0], "Room K7M-Q2X ended while Nuvio Native was in the background.");
+        assert_eq!(texts(&gone)[0], "Room K7M-Q2X ended while Shex was in the background.");
         assert!(gone.note);
         assert_eq!(labels(&RoomAsk::Gone { code: String::new() }), (c"Not now", c"Rejoin"), "the decline sits on the left");
         assert_eq!(labels(&RoomAsk::StopForEveryone), (c"Keep watching", c"Leave"));

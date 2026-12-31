@@ -398,8 +398,9 @@ impl FormId for RowId {
             Self::SubtitleStyle => 15,
             Self::Field(PickerKind::NextEpisode) => 4,
             Self::Field(PickerKind::SkipInterval) => 5,
-            // Plyńuvio: 23 is past every key this page had (AudioConversion's 22 was the last).
-            Self::Field(PickerKind::SkipBack) => 23,
+            // Plyńuvio: 24, past every key this page has (Receiver passthrough took 23 in the
+            // Nuvio Native v0.1.9 merge, so Skip back's 23 moved here).
+            Self::Field(PickerKind::SkipBack) => 24,
             Self::Field(PickerKind::DeckPress) => 7,
             Self::Field(PickerKind::HdrOverlay) => 8,
             // Listed on the Settings root, never on a field list; the number only keeps the match total.
