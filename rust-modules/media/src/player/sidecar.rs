@@ -97,6 +97,9 @@ struct Content {
     /// renderer holds because that one has the viewer's colour taken into its white styles
     /// (`ass_ink`) and a new pick is applied to the file, not to an earlier result.
     ink: Option<AuthoredInk>,
+    // Fork Nuvio: the script's cue timespans, parsed once on the fetch worker for embedded-reference
+    // alignment (`player::subsync`).
+    timing: Arc<[(i64, i64)]>,
 }
 
 /// The file an authored script was loaded from, and the pick its held script was built for.
@@ -177,19 +180,34 @@ fn select_with_fetch(
         return;
     }
     let selection = Selection { server, stream_id, key, codec: codec.to_ascii_lowercase() };
-    {
+    // Fork Nuvio: report the selection change or already-loaded spans to the embedded-reference
+    // sidecar aligner outside the sidecar lock.
+    let (selection_changed, ready_spans, start_worker) = {
         let mut st = state();
+        let selection_changed = st.want.as_ref().map(|s| s.stream_id) != Some(stream_id);
         st.generation = st.generation.wrapping_add(1);
         st.want = Some(selection.clone());
         st.failed = None;
         st.pending = None;
         if matches!(&st.loaded, Some((source, _)) if *source == selection) {
-            return;
+            let spans = st.loaded.as_ref().map(|(_, content)| content.timing.clone());
+            (selection_changed, spans, false)
+        } else {
+            st.loaded = None;
+            st.pending = Some((st.generation, selection.clone()));
+            let start = !st.running;
+            if start { st.running = true; }
+            (selection_changed, None, start)
         }
-        st.loaded = None;
-        st.pending = Some((st.generation, selection.clone()));
-        if st.running { return; }
-        st.running = true;
+    };
+    if selection_changed {
+        super::subsync::select_sidecar(stream_id);
+    }
+    if let Some(spans) = ready_spans {
+        super::subsync::sidecar_loaded(stream_id, spans);
+    }
+    if !start_worker {
+        return;
     }
     let spawned = plx_base::task::spawn_small("sidecar", move || loop {
         let (gen, selection) = {
@@ -208,22 +226,32 @@ fn select_with_fetch(
             None => Err(Failure::Fetch),
             Some(bytes) => decode(bytes, &selection.codec),
         };
-        let mut st = state();
-        if st.generation != gen {
-            continue; // check and publication share the selection/reset lock
-        }
-        match outcome {
-            Ok(content) => {
-                match &content.text {
-                    Some(hold) => super::log(&format!("sidecar: stream {stream_id} ready, {} cues", hold.cues)),
-                    None => super::log(&format!("sidecar: stream {stream_id} ready, styled ASS")),
+        let ready_spans = {
+            let mut st = state();
+            if st.generation != gen {
+                continue; // check and publication share the selection/reset lock
+            }
+            let ready = match outcome {
+                Ok(content) => {
+                    match &content.text {
+                        Some(hold) => super::log(&format!("sidecar: stream {stream_id} ready, {} cues", hold.cues)),
+                        None => super::log(&format!("sidecar: stream {stream_id} ready, styled ASS")),
+                    }
+                    let timing = content.timing.clone();
+                    st.loaded = Some((selection, content));
+                    Some(timing)
                 }
-                st.loaded = Some((selection, content));
-            }
-            Err(why) => {
-                super::log(&format!("sidecar: stream {stream_id} FAILED ({why:?})"));
-                st.failed = Some((selection, why, Instant::now()));
-            }
+                Err(why) => {
+                    super::log(&format!("sidecar: stream {stream_id} FAILED ({why:?})"));
+                    st.failed = Some((selection, why, Instant::now()));
+                    None
+                }
+            };
+            ready
+        };
+        if let Some(spans) = ready_spans {
+            // Fork Nuvio: hand the newly loaded sidecar's cue spans to the embedded-reference aligner.
+            super::subsync::sidecar_loaded(stream_id, spans);
         }
         plx_machine::present::wake_from_worker();
     });
@@ -239,11 +267,15 @@ fn select_with_fetch(
 /// Stop drawing a sidecar (Off, or an embedded track was picked). The loaded file is KEPT, so
 /// turning the same one back on is instant. MAIN THREAD.
 pub fn deselect() {
-    let mut st = state();
-    st.generation = st.generation.wrapping_add(1);
-    st.pending = None;
-    st.want = None;
-    st.failed = None;
+    {
+        let mut st = state();
+        st.generation = st.generation.wrapping_add(1);
+        st.pending = None;
+        st.want = None;
+        st.failed = None;
+    }
+    // Fork Nuvio: no sidecar is drawn, so its automatic shift is cleared at once.
+    super::subsync::deselect_sidecar();
 }
 
 /// Is a sidecar the selected subtitle? True from the pick, before its file has arrived — the
@@ -267,18 +299,26 @@ pub fn takes_colour() -> Option<bool> {
 /// installed as the loaded file when given. The one door into the private state for tests.
 #[cfg(any(test, feature = "test-support"))]
 fn select_for_test(stream_id: i64, codec: &str, script: Option<&[u8]>) {
-    let mut st = state();
-    st.generation = st.generation.wrapping_add(1);
-    st.pending = None;
-    st.failed = None;
-    let selection = Selection {
-        server: plx_plex::plex::ServerId::UNSET, stream_id, key: String::new(), codec: codec.to_owned(),
+    let timing = {
+        let mut st = state();
+        st.generation = st.generation.wrapping_add(1);
+        st.pending = None;
+        st.failed = None;
+        let selection = Selection {
+            server: plx_plex::plex::ServerId::UNSET, stream_id, key: String::new(), codec: codec.to_owned(),
+        };
+        st.want = Some(selection.clone());
+        st.loaded = script.map(|s| {
+            let content = decode(s.to_vec(), codec).expect("fixture: an authored script");
+            (selection, content)
+        });
+        st.loaded.as_ref().map(|(_, content)| content.timing.clone())
     };
-    st.want = Some(selection.clone());
-    st.loaded = script.map(|s| {
-        let content = decode(s.to_vec(), codec).expect("fixture: an authored script");
-        (selection, content)
-    });
+    // Fork Nuvio: keep the embed-reference aligner in step with the test-selected sidecar.
+    super::subsync::select_sidecar(stream_id);
+    if let Some(spans) = timing {
+        super::subsync::sidecar_loaded(stream_id, spans);
+    }
 }
 
 /// Mark `stream_id` as the selected sidecar without fetching anything — for tests of what the
@@ -310,12 +350,16 @@ pub fn fail_for_test(stream_id: i64, age: Duration) {
 
 /// A new item is starting: nothing of the previous one's may survive. MAIN THREAD.
 pub fn reset() {
-    let mut st = state();
-    st.generation = st.generation.wrapping_add(1);
-    st.pending = None;
-    st.want = None;
-    st.loaded = None;
-    st.failed = None;
+    {
+        let mut st = state();
+        st.generation = st.generation.wrapping_add(1);
+        st.pending = None;
+        st.want = None;
+        st.loaded = None;
+        st.failed = None;
+    }
+    // Fork Nuvio: a new item drops the embedded reference cues and the automatic shift too.
+    super::subsync::reset();
 }
 
 /// **Honour the sidecar this part shows from the start**: the one the SERVER already has selected
@@ -325,8 +369,8 @@ pub fn reset() {
 /// remembered external subtitle uses the file THIS episode has, never the one it was picked on. The
 /// embedded twin is `route::pick_dp_subtitle`, which leaves an external selection off because nothing
 /// could render it; now something can. `remembered` must still be a sidecar the app can draw
-/// (`Stream::sidecar_renderable`) or it is ignored. Direct play, or a plain remux start (the
-/// caller's gate): a start that burns keeps subtitles off, as before.
+/// (`Stream::sidecar_renderable`) or it is ignored. Direct play, or a copy remux start, outside
+/// Forced only (the caller's gate; it restores its own match with [`restore_stream`]): a start that burns keeps subtitles off, as before.
 pub fn restore_selection(
     server: plx_plex::plex::ServerId, meta: plx_data::metadata::MetadataView<'_>, remembered: Option<i64>,
 ) -> Option<i64> {
@@ -340,6 +384,24 @@ pub fn restore_selection(
         }
     };
     super::log(&format!("{whose} sidecar subtitle: sid={}", s.id));
+    select(server, s.id, s.key.clone(), s.codec.clone());
+    Some(s.id)
+}
+
+/// **Honour the exact sidecar `stream_id` a plan already selected** (e.g. a URI original whose
+/// certificate carries an external text sidecar). Looks up `stream_id` in the playing item,
+/// verifies [`sidecar_renderable`](plx_data::metadata::Stream::sidecar_renderable), and starts its
+/// fetch via [`select`]. Returns `None` for `stream_id <= 0`, embedded streams, unrenderable
+/// sidecars, or missing ids.
+pub fn restore_stream(
+    server: plx_plex::plex::ServerId, meta: plx_data::metadata::MetadataView<'_>, stream_id: i64,
+) -> Option<i64> {
+    if stream_id <= 0 {
+        return None;
+    }
+    let item = meta.playing()?;
+    let s = item.subs.iter().find(|s| s.id == stream_id && s.sidecar_renderable())?;
+    super::log(&format!("sidecar subtitle: sid={}", s.id));
     select(server, s.id, s.key.clone(), s.codec.clone());
     Some(s.id)
 }
@@ -534,6 +596,8 @@ fn decode(bytes: Vec<u8>, codec: &str) -> Result<Content, Failure> {
         let file: Arc<[u8]> = bytes.into();
         let tone = TextStyle::current().tone;
         let held = super::ass_ink::recolour(&file, tone).map_or_else(|| file.clone(), Arc::from);
+        // Fork Nuvio: cue timespans for embedded-reference auto-sync (`player::subsync`).
+        let timing = super::subsync::ass_timespans(&held);
         return Ok(Content {
             source: Arc::new(super::ass::Source {
                 id: super::ass::next_source_id(), revision: 1, origin: super::ass::Origin::Authored,
@@ -542,6 +606,7 @@ fn decode(bytes: Vec<u8>, codec: &str) -> Result<Content, Failure> {
             font_generation: None,
             text: None,
             ink: Some(AuthoredInk { takes_colour: super::ass_ink::takes_colour(&file), file, tone, restyling: false }),
+            timing,
         });
     }
     // A server conversion or error must not silently turn an ASS selection into plain text.
@@ -568,6 +633,8 @@ fn decode(bytes: Vec<u8>, codec: &str) -> Result<Content, Failure> {
     let header = text_ass::header(&style);
     let script = joined(header.as_bytes(), converted.events.as_bytes());
     drop(converted.events);
+    // Fork Nuvio: cue timespans for embedded-reference auto-sync (`player::subsync`).
+    let timing = super::subsync::ass_timespans(&script);
     Ok(Content {
         source: Arc::new(super::ass::Source {
             id: super::ass::next_source_id(), revision: 1, origin: super::ass::Origin::Text(style),
@@ -576,6 +643,7 @@ fn decode(bytes: Vec<u8>, codec: &str) -> Result<Content, Failure> {
         font_generation: None,
         ink: None,
         text: Some(TextHold { header_len: header.len(), style_generation: style.generation(), cues: converted.cues, restyling: false }),
+        timing,
     })
 }
 
@@ -1001,7 +1069,7 @@ mod tests {
     fn other_picks(current: TextStyle) -> TextStyle {
         TextStyle {
             size: if current.size == SubtitleSize::Large { SubtitleSize::Small } else { SubtitleSize::Large },
-            position: if current.position == SubtitlePosition::High { SubtitlePosition::Low } else { SubtitlePosition::High },
+            position: if current.position == SubtitlePosition::HIGH { SubtitlePosition::LOW } else { SubtitlePosition::HIGH },
             ..current
         }
     }
@@ -1123,5 +1191,34 @@ mod tests {
             finish_download();
             deselect();
         }
+    }
+    #[test]
+    fn restore_stream_selects_only_the_exact_renderable_external_sidecar() {
+        let _guard = plx_base::testlock::serial();
+        reset();
+        finish_download();
+        let stream = |id: i64, codec: &str, key: &str, external: bool| plx_data::metadata::Stream {
+            id,
+            codec: codec.into(),
+            key: key.into(),
+            external,
+            ..Default::default()
+        };
+        let item = plx_data::metadata::PlayingItem::with_subs(vec![
+            stream(10, "srt", "/library/streams/10", true),
+            stream(11, "srt", "", true),
+            stream(12, "pgs", "/library/streams/12", true),
+            stream(13, "srt", "", false),
+        ]);
+        let mut store = plx_data::stores::metadata::MetadataStore::default();
+        assert!(store.run(plx_data::stores::metadata::MetadataCmd::InstallPlaying(Some(item))));
+        for bad in [-1, 0, 11, 12, 13, 99] {
+            assert_eq!(restore_stream(plx_plex::plex::ServerId::UNSET, store.view(), bad), None, "sid={bad}");
+            assert!(!selected(), "sid={bad} must not select sidecar");
+        }
+        assert_eq!(restore_stream(plx_plex::plex::ServerId::UNSET, store.view(), 10), Some(10));
+        assert!(selected());
+        finish_download();
+        reset();
     }
 }

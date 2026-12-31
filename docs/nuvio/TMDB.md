@@ -3,7 +3,7 @@
 This document describes the TMDB client in `plx_stremio` (`rust-modules/stremio/src/addons_tmdb.rs`).
 The in-process PMS shim uses it to enrich the rows it builds: cast on detail rows, a "More Like
 This" hub, the title logo (`clearLogo`), clickable person pages with biography and filmography,
-trailers, and franchise shelves. This is Nuvio-only — upstream PlxNative talks to Plex, not TMDB.
+trailers, and franchise shelves. This is Nuvio-only — upstream Płyń talks to Plex, not TMDB.
 
 ## Public API (the shim codes against exactly this)
 
@@ -66,7 +66,7 @@ fails a whole response. The fields are exactly:
 
 | Constant | Append | Used by |
 | --- | --- | --- |
-| `DETAIL_APPENDS_TILE` | `credits,recommendations,images,videos` | a **synthetic** TMDB detail row (`tmdb_details_row`, `tmdb_show_details_row`): it has no addon `meta` behind it, so `images.logos` is its only logo |
+| `DETAIL_APPENDS_TILE` | `credits,recommendations,images,videos` | a **synthetic** TMDB detail row (`tmdb_details_row`, `tmdb_show_details_row`): no addon `meta` is consulted first, so `images.logos` is its first logo source; when TMDB names none, the same title's cached (or once-fetched) meta wordmark is the fallback |
 | `DETAIL_APPENDS_ENRICH` | `credits,recommendations,videos` | the default for a key with no addon `meta` behind it (a synthetic card); a real addon-backed read builds its own set, below |
 
 A real addon-backed read builds its set per title in `shim_pms.rs::enrich_appends`, from the `Meta`
@@ -128,22 +128,33 @@ TMDB is **only** for the detail page and its children: cast, title logo (`clearL
 as `themoviedb://image.rating`, merged into the detail row's `Rating[]` beside any IMDb/RT entries
 the addon sent; a missing or zero vote emits no entry). It is never used while building a hub.
 
-No TMDB image is used for a **real catalog or Home** hub row. The one exception is the synthetic
-related/collection fallback row (`tmdb_fallback_row`), which may publish a TMDB `thumb`/`art` for a
-detail-page child shelf; it is not an addon catalog row. For real rows the poster is chosen by the
+No TMDB image is published as a `thumb` on any title row. The synthetic
+related/collection fallback row (`tmdb_fallback_row`) may publish a TMDB `art` for a
+detail-page child shelf; it is not an addon catalog row. The poster is chosen by the
 item's **own** id, not by a
-resolved IMDb id: `poster_url(id, original)` calls `Backend::poster(id, original)`, and
-`AddonBackend::poster` rewrites only a literal `tt…` id of at least seven digits to the
-BetterPosters `?rs=RT` URL; every other id — including Recommended's `tmdb:<n>` catalogs — keeps the
-addon's original (`shim_pms.rs:6386-6399`, `shim_backend.rs:158-162`). `imdb_base` is **not** called
+resolved IMDb id, in `poster_url(type, id, original)`: a literal `tt…` id of at least seven digits
+is rewritten by `AddonBackend::poster` to the PostersPlus IMDb-form portrait URL, and a
+`tmdb:<n>` id is rewritten in `poster_url` itself to the TMDB form of the same generated poster
+(`https://postersplus.cc/poster?tmdb_id={n}&type={movie|series}&…` — PostersPlus selects by
+TMDB id server-side). The TMDB form is a pure string
+build from the id the card already carries: stable for the title's life, so the URL-keyed image
+cache reuses the one fetched image, and no IMDb pairing is ever looked up for a poster. The
+original addon/TMDB poster is registered as the `/photo` fallback either way. Every other id
+keeps the addon's original (`shim_backend.rs` `AddonBackend::poster`; `poster_url` in
+`shim_pms.rs`). `imdb_base` is **not** called
 on the poster path; it serves account identity/watch mirroring and `addon_id_for` translation
 (`shim_pms.rs:2929-2948`, `:3692-3734`). The in-memory `Shim::imdb_ids` map (512 entries, negatives
 cached) and the durable `IMDB_TMDB` table are those two directions, not a poster lookup.
 
 `art` and `clearLogo` on real rows are the addon's `background` and `logo` verbatim
 (`shim_pms.rs:4077`, `:4082-4085`). TMDB backdrops and logos are published only on synthetic TMDB
-detail rows (`shim_pms.rs:5580-5585`, `:5639-5644` via `tmdb_image`/`tmdb_logo` at `:947-967`);
-enrichment never overwrites a real row's artwork (`:4174-4268`). `UltraBlurColors` is derived from
+detail rows (`shim_pms.rs:5580-5585`, `:5639-5644` via `tmdb_image`/`tmdb_logo` at `:947-967`), with
+one fallback: when TMDB names no logo, a synthetic row draws the same title's addon-meta wordmark
+instead of omitting `clearLogo`; enrichment never overwrites a real row's artwork
+(`:4174-4268`). A vector (`.svg`) wordmark is not a candidate on either side: the app's decoder
+is raster-only, so `tmdb_logo` (and every later serve/backfill decision, `drawable_logo`) skips
+the vectors TMDB often lists first and takes the raster, or the addon's raster logo.
+`UltraBlurColors` is derived from
 the poster actually chosen. The complete shipped behavior, including `/photo` fallbacks and
 app-side logo ink fitting, is in `PMSSHIM.md` §7–8.
 
@@ -157,9 +168,10 @@ cast-only filmography the `/library/people/{id}/media` route uses.
 ## Single-flight choice
 
 This fork has **no** `plx_base::flight`, so `addons_tmdb.rs` implements a tiny local per-key
-single-flight (a `Mutex<HashMap<key, Arc<Flight>>>` of `Condvar` gates) inside the module. A detail
-prefetch and the click it warmed miss the cache together; the second waits for the first download
-instead of issuing a duplicate request. On error the key is released so a waiter retries rather
+single-flight (a `Mutex<HashMap<key, Arc<Flight>>>` of `Condvar` gates) inside the module.
+Concurrent detail reads miss the cache together — the item leg and the related/extras legs
+beside it ask for the same TMDB answers; the second waits for the first download instead of
+issuing a duplicate request. On error the key is released so a waiter retries rather
 than inheriting a failure. The `concurrent_misses_share_one_fetch` test proves one fetch for four
 simultaneous misses.
 

@@ -6,22 +6,25 @@ use crate::rating_key::{trailer_key_parts, trailer_part_at, trailer_rk_at, Ratin
     TMDB_COLLECTION_KEY_BASE, TMDB_FALLBACK_KEY_BASE, TMDB_PERSON_KEY_BASE, TMDB_SHOW_KEY_BASE,};
 #[cfg(test)]
 use crate::shim_backend::Fetch;
-use crate::shim_backend::{Backend,CatalogInfo
-};
+use crate::shim_backend::{postersplus_landscape_url, postersplus_portrait_tmdb_url, Backend, CatalogInfo};
 use crate::shim_core::{Config, MACHINE_ID};
 use crate::shim_http::{pct_encode, Request, Response};
 use crate::shim_media::{self, Classified, SubRef, PART_STRIDE};
 use crate::shim_profiles;
 use crate::shim_store::{
-    now_secs, EnrichCache, Enrichment, Ident, Keys, LastStream, MetaCache, RelatedSource, Watch,
-    WatchOutbox, WatchOutboxKind, WatchOutboxOp, WatchState,
+    now_secs, EnrichCache, Enrichment, Ident, Keys, LastStream, MetaCache, RelatedSource, TitleHeader,
+    Watch, WatchOutbox, WatchOutboxKind, WatchOutboxOp, WatchState,
 };
 use crate::shim_trailer::TrailerCandidate;
 // name the image-origin helper through the registered `addons_tmdb` module;
 // the layer gate classifies a bare `plx_stremio::` root item as [app], which [pmsshim] may not use.
+// `DETAIL_APPENDS_ENRICH` is referenced only by `fetch_tmdb_videos`'s `not(test)` body,
+// so it reads unused under test builds only.
+#[cfg_attr(test, allow(unused_imports))]
 use plx_stremio::addons_tmdb::{
     tmdb_image_base, TmdbCast, TmdbClient, TmdbCollection, TmdbCredit, TmdbImages, TmdbMovie,
     TmdbMovieDetails, TmdbPerson, TmdbShow, TmdbShowDetails, DETAIL_APPENDS_ENRICH,
+    DETAIL_APPENDS_TILE,
 };
 use plx_stremio::model::{Meta, MetaPreview, Stream, Video};
 use serde_json::{json, Map, Value};
@@ -210,7 +213,7 @@ fn insert_bounded<K, V>(
 
 
 /// How many shelf candidates the AUTOPLAY tile's quality scan may resolve
-/// before it settles. Each resolve is a paced Node spawn, so this is a budget,
+/// before it settles. Each resolve is a paced innertube call, so this is a budget,
 /// not a full ranking: TMDB commonly lists a 1080p cut first and the 4K
 /// rendition second. Every 4K trailer measured on the dev set was the first or
 /// second candidate, so two buys the quality without turning the detail open's
@@ -275,7 +278,28 @@ fn push_candidate(rows: &mut Vec<TrailerCandidate>, youtube_id: String, title: &
     });
 }
 
+/// Whether an addon-supplied trailer entry may reach the shelf. An entry that
+/// names its kind (`trailers[]` objects carry `"type": "Trailer"`) is held to
+/// the same rule TMDB's list is: trailers and teasers only — a `Clip`,
+/// `Featurette` or behind-the-scenes entry an addon filed under its trailers
+/// is not a trailer tile. An entry with no kind (a bare id/url, or a
+/// `trailerStreams[]` row, which carries only a name) keeps the old trust:
+/// the field it arrived in already promised a trailer.
+fn addon_video_wanted(value: &Value) -> bool {
+    match value.get("type").and_then(Value::as_str).map(str::trim) {
+        Some(kind) if !kind.is_empty() => {
+            kind.eq_ignore_ascii_case("trailer") || kind.eq_ignore_ascii_case("teaser")
+        }
+        // No kind named (absent, blank, or not a string): the field the entry
+        // arrived in already promised a trailer.
+        _ => true,
+    }
+}
+
 /// TMDB's `videos` list as shelf candidates: trailers first, then teasers.
+/// Every other TMDB kind — Clip, Featurette, Behind the Scenes, Bloopers —
+/// is dropped: TMDB typically lists 1–5 trailers for a title against a
+/// long tail of scene clips, and the shelf is a trailer shelf.
 fn video_candidates(videos: Option<&plx_stremio::addons_tmdb::TmdbVideos>) -> Vec<TrailerCandidate> {
     let mut out = Vec::new();
     let Some(videos) = videos else {
@@ -678,6 +702,537 @@ fn synthetic_ident(rk: RatingKey) -> Option<Ident> {
         type_: type_.into(),
         id,
     })
+}
+
+/// The 12 catalog-id bytes behind a 24-digit hex segment, or `None` for any other shape.
+fn decode_catalog_hex(seg: &str) -> Option<[u8; 12]> {
+    if seg.len() != 24 {
+        return None;
+    }
+    let mut out = [0u8; 12];
+    for (i, b) in out.iter_mut().enumerate() {
+        *b = u8::from_str_radix(seg.get(2 * i..2 * i + 2)?, 16).ok()?;
+    }
+    Some(out)
+}
+
+/// The ratingKey a catalog hex names: `NVIO` + the key big-endian, the fork's catalog-id
+/// encoding (`plx_plex::plex::models::hex_of_rating_key`, which this crate may not name —
+/// the layer gate keeps `plx_plex` out of the shim, so the decode lives here and the
+/// Discover test pins the shape). `None` for a hex that is not one of ours.
+fn rating_key_of_catalog_hex(bytes: &[u8; 12]) -> Option<i64> {
+    if bytes[0] != b'N' || bytes[1] != b'V' || bytes[2] != b'I' || bytes[3] != b'O' {
+        return None;
+    }
+    let mut key: u64 = 0;
+    for &b in bytes.iter().skip(4) {
+        key = (key << 8) | u64::from(b);
+    }
+    Some(key as i64)
+}
+
+/// The permanent-map prefix for a kind, matching `shim_tmdb_ids`' forward-row spelling.
+fn imdb_map_prefix(kind: &str) -> &'static str {
+    if is_series(kind) { "show" } else { "movie" }
+}
+
+/// The display header a canonical record is built from at shutdown of a live fetch:
+/// exactly the fields the live TMDB row builders derive, plus the two facts only an
+/// addon meta carries. URLs are stored as the live builders emit them.
+fn header_from_movie(
+    movie: &TmdbMovie,
+    images: Option<&TmdbImages>,
+    imdb_id: Option<String>,
+    certification: Option<String>,
+    imdb_rating: Option<String>,
+    meta_logo: Option<String>,
+) -> TitleHeader {
+    TitleHeader {
+        title: movie.title.clone(),
+        poster: tmdb_image(movie.poster_path.as_deref()),
+        backdrop: tmdb_image(movie.backdrop_path.as_deref()),
+        // `enrich_row` drops the images append when the addon meta already has a
+        // wordmark, so a catalog-warmed header must fall back to the meta logo or
+        // the canonical record would freeze a logo-less header for 30 days.
+        logo: tmdb_logo(images).or_else(|| meta_logo.filter(|s| !s.trim().is_empty() && drawable_logo(s))),
+        overview: movie.overview.clone(),
+        genres: movie.genres.iter().map(|genre| genre.name.clone()).collect(),
+        release_date: movie.release_date.clone(),
+        runtime_ms: movie.runtime.filter(|minutes| *minutes > 0).map(|minutes| i64::from(minutes) * 60_000).unwrap_or(0),
+        imdb_id,
+        certification,
+        imdb_rating,
+    }
+}
+
+/// The show twin of [`header_from_movie`]; a show row's duration is the episode
+/// default, so no runtime is kept.
+fn header_from_show(
+    show: &TmdbShow,
+    images: Option<&TmdbImages>,
+    imdb_id: Option<String>,
+    certification: Option<String>,
+    imdb_rating: Option<String>,
+    meta_logo: Option<String>,
+) -> TitleHeader {
+    TitleHeader {
+        title: show.name.clone(),
+        poster: tmdb_image(show.poster_path.as_deref()),
+        backdrop: tmdb_image(show.backdrop_path.as_deref()),
+        logo: tmdb_logo(images).or_else(|| meta_logo.filter(|s| !s.trim().is_empty() && drawable_logo(s))),
+        overview: show.overview.clone(),
+        genres: show.genres.iter().map(|genre| genre.name.clone()).collect(),
+        release_date: show.first_air_date.clone(),
+        runtime_ms: 0,
+        imdb_id,
+        certification,
+        imdb_rating,
+    }
+}
+
+impl Shim {
+    /// The IMDb id paired with a TMDB id, cache-only: the in-memory map `imdb_base`
+    /// maintains first, then the durable reverse permanent map. No TMDB call is ever
+    /// made to answer this.
+    fn cached_imdb_for_tmdb(&self, kind: &str, tmdb_id: u64) -> Option<String> {
+        let key = (kind.to_string(), format!("tmdb:{tmdb_id}"));
+        if let Some(hit) = self.tmdb_state.imdb_ids.lock().unwrap_or_else(|e| e.into_inner()).get(&key).cloned() {
+            if let Some(imdb) = hit {
+                return Some(imdb);
+            }
+        }
+        crate::shim_tmdb_ids::imdb_for_tmdb(self.store_arc().as_deref(), imdb_map_prefix(kind), tmdb_id)
+    }
+
+    /// Persist both directions of a learned IMDb↔TMDB pairing.
+    fn persist_imdb_tmdb_pair(&self, kind: &str, tmdb_id: u64, imdb_id: &str) {
+        crate::shim_tmdb_ids::persist_id_pair(self.store_arc().as_deref(), imdb_map_prefix(kind), tmdb_id, imdb_id);
+    }
+
+    /// The one canonical enrichment record for a title: looked up by its IMDb id
+    /// (permanent reverse map, then the in-RAM rows by TMDB id), falling back to the
+    /// legacy `tmdb:<id>` key rows written before canonical keying. Every surface —
+    /// catalog `tt`, catalog `tmdb:`, synthetic related/collection/filmography —
+    /// reads the same record from here.
+    fn canonical_record(&self, kind: &str, tmdb_id: u64) -> Option<Arc<Enrichment>> {
+        if let Some(imdb) = self.cached_imdb_for_tmdb(kind, tmdb_id) {
+            if let Some(rec) = self.enrich.get(kind, &imdb) {
+                // A poisoned reverse pair must not build another film's row: only a
+                // record that agrees on the TMDB id (or predates keeping it) counts.
+                if rec.tmdb_id == 0 || rec.tmdb_id == tmdb_id {
+                    return Some(rec);
+                }
+            }
+        }
+        if let Some((_, rec)) = self.enrich.find_by_tmdb_id(kind, tmdb_id) {
+            return Some(rec);
+        }
+        self.enrich.get(kind, &format!("tmdb:{tmdb_id}"))
+    }
+
+    /// The enrichment-cache key a title ident canonicalises to: its IMDb id when it
+    /// has one (an IMDb ident itself, or the permanently paired one for a `tmdb:`
+    /// ident), else the id as-is. Cache-only; a miss simply means the legacy key.
+    fn canonical_key_for(&self, type_: &str, id: &str) -> String {
+        if is_imdb_id(id) {
+            return id.to_string();
+        }
+        if let Some(tmdb_id) = tmdb_content_number(id) {
+            if let Some(imdb) = self.cached_imdb_for_tmdb(type_, tmdb_id) {
+                return imdb;
+            }
+            if let Some((key, _)) = self.enrich.find_by_tmdb_id(type_, tmdb_id) {
+                return key;
+            }
+        }
+        id.to_string()
+    }
+
+    /// The cached addon meta's wordmark for a TMDB title, cache-only: by the
+    /// explicit or permanently paired IMDb id first, then the `tmdb:<id>` key a
+    /// TMDB-native catalog meta is filed under. This is the fallback logo source
+    /// for synthetic surfaces when TMDB itself named no logo — the same meta a
+    /// catalog open draws its `clearLogo` from, so one title does not lose its
+    /// wordmark merely because the click arrived through a synthetic key.
+    fn cached_meta_logo(&self, kind: &str, tmdb_id: u64, imdb_id: Option<&str>) -> Option<String> {
+        let imdb = imdb_id
+            .map(str::to_string)
+            .or_else(|| self.cached_imdb_for_tmdb(kind, tmdb_id));
+        let mut candidates = Vec::new();
+        if let Some(imdb) = &imdb {
+            candidates.push(imdb.clone());
+        }
+        // The key the canonical record is filed under in RAM (when no pair is
+        // known): its meta lives under that key too.
+        if let Some((scan, _)) = self.enrich.find_by_tmdb_id(kind, tmdb_id) {
+            if !candidates.contains(&scan) {
+                candidates.push(scan);
+            }
+        }
+        candidates.push(format!("tmdb:{tmdb_id}"));
+        candidates
+            .iter()
+            .filter_map(|id| self.metas.get(kind, id))
+            // A meta that names a DIFFERENT TMDB id is some other title's answer
+            // filed under this id by a misbehaving addon: never borrow its logo.
+            .filter(|m| m.moviedb_id.is_none_or(|n| n == tmdb_id))
+            // Filter INSIDE the scan: a first candidate whose logo is blank or vector must not
+            // end the search, or a raster wordmark under a later candidate is never seen.
+            .find_map(|m| {
+                m.logo
+                    .clone()
+                    .filter(|logo| !logo.trim().is_empty() && drawable_logo(logo))
+            })
+    }
+
+    /// Stamp a synthetic row's missing `clearLogo` from the title's addon meta:
+    /// cache-only first, then — only when TMDB named no logo and the IMDb identity
+    /// is known — the one bounded `meta` fetch (cached for every later surface)
+    /// that settles the wordmark. Titles TMDB already logos never pay it.
+    fn fill_synthetic_row_logo(&self, row: &mut Value, kind: &str, tmdb_id: u64, imdb_id: Option<&str>) {
+        // A stored SVG is not a logo (see `drawable_logo`): treat it as absent so the meta
+        // fetch below can replace it with the addon's raster wordmark.
+        if row["clearLogo"].as_str().is_some_and(|s| !s.trim().is_empty() && drawable_logo(s)) {
+            return;
+        }
+        if let Some(imdb) = imdb_id {
+            // `meta` caches its answer (and single-flights), so a photo retry or a
+            // catalog open of this title finds the same row afterwards.
+            let _ = self.meta(kind, imdb);
+        }
+        if let Some(logo) = self.cached_meta_logo(kind, tmdb_id, imdb_id) {
+            row["clearLogo"] = json!(logo);
+        }
+    }
+
+    /// Whether a synthetic key's missing wordmark is still UNRESOLVED rather than
+    /// settled-absent: no TMDB/meta logo was found, but no addon meta for this
+    /// title has been seen yet, so the item route (learning the IMDb pair, then
+    /// fetching the meta) or a facts fill may still produce one. `/photo` answers
+    /// these retryable (503) instead of a latching 404 — a cold synthetic hero
+    /// asks by path before its item route has necessarily landed.
+    fn synthetic_logo_unresolved(&self, rk: RatingKey) -> bool {
+        let (kind, tmdb_id) = if let Some(id) = rk.synthetic_show_tmdb_id() {
+            ("series", id)
+        } else if let Some(id) = rk.synthetic_tmdb_id() {
+            ("movie", id)
+        } else {
+            return false;
+        };
+        if self.cached_meta_logo(kind, tmdb_id, None).is_some() {
+            return false;
+        }
+        let imdb = self
+            .canonical_record(kind, tmdb_id)
+            .and_then(|r| r.header.clone().and_then(|h| h.imdb_id))
+            .or_else(|| self.cached_imdb_for_tmdb(kind, tmdb_id));
+        let mut candidates = vec![format!("tmdb:{tmdb_id}")];
+        if let Some(imdb) = imdb {
+            candidates.push(imdb);
+        }
+        !candidates.iter().any(|id| self.metas.get(kind, id).is_some())
+    }
+
+    /// Backfill a canonical record's meta-only header facts (certification, IMDb
+    /// rating, wordmark) from the cached meta, persisting only on a real gain —
+    /// the synthetic-surface twin of the backfill `enrich_row` does for a real
+    /// title. Synthetic opens bypass `enrich_row`, so without this a record a
+    /// synthetic surface warmed first (TMDB named no logo) froze logo-less even
+    /// though the cached meta for the same title carries the wordmark.
+    fn backfill_header_from_cached_meta(&self, kind: &str, tmdb_id: u64, rec: Arc<Enrichment>) -> Arc<Enrichment> {
+        let Some(header) = rec.header.as_ref() else { return rec };
+        let imdb = header
+            .imdb_id
+            .clone()
+            .or_else(|| self.cached_imdb_for_tmdb(kind, tmdb_id));
+        // The key this record lives under in RAM, when it is not the IMDb id: its
+        // meta is filed under that same key, so it is a lookup candidate too.
+        let scan_key = self.enrich.find_by_tmdb_id(kind, tmdb_id).map(|(k, _)| k);
+        let mut candidates = Vec::new();
+        if let Some(imdb) = &imdb {
+            candidates.push(imdb.clone());
+        }
+        if let Some(scan) = &scan_key {
+            if !candidates.contains(scan) {
+                candidates.push(scan.clone());
+            }
+        }
+        candidates.push(format!("tmdb:{tmdb_id}"));
+        let meta = candidates.iter().filter_map(|id| self.metas.get(kind, id)).find(|m| {
+            // Agreement guard as in `cached_meta_logo`: a meta naming another
+            // TMDB id never supplies this title's header facts.
+            m.moviedb_id.is_none_or(|n| n == tmdb_id)
+                && ((header.certification.is_none() && m.certification.is_some())
+                    || (header.imdb_rating.is_none() && m.imdb_rating.is_some())
+                    || (header.logo.as_deref().is_none_or(|s| s.trim().is_empty() || !drawable_logo(s))
+                        && m.logo.as_deref().is_some_and(|s| !s.trim().is_empty() && drawable_logo(s))))
+        });
+        let Some(meta) = meta else { return rec };
+        let mut fixed = (*rec).clone();
+        if let Some(hd) = &mut fixed.header {
+            if hd.certification.is_none() {
+                hd.certification = meta.certification.clone();
+            }
+            if hd.imdb_rating.is_none() {
+                hd.imdb_rating = meta.imdb_rating.clone();
+            }
+            // An undrawable (vector) logo reads as missing, and a replacement must itself be
+            // one the poster pipeline can decode — otherwise the heal would keep a dead URL.
+            if hd.logo.as_deref().is_none_or(|s| s.trim().is_empty() || !drawable_logo(s)) {
+                hd.logo = meta.logo.clone().filter(|s| !s.trim().is_empty() && drawable_logo(s));
+            }
+        }
+        let tmdb_key = format!("tmdb:{tmdb_id}");
+        // Insert key: the IMDb id when known, else the key this record was found
+        // under in RAM (a tt-keyed row with no header IMDb and no pair must be
+        // backfilled in place, not duplicated under tmdb:<id>), else tmdb:<id>.
+        let key = imdb.or(scan_key).unwrap_or_else(|| tmdb_key.clone());
+        // A collection attached in parallel since `rec` was read must survive the
+        // clone-insert: re-read it at the target key when ours has none.
+        if fixed.collection.is_none() {
+            if let Some(current) = self.enrich.get(kind, &key) {
+                fixed.collection = current.collection.clone();
+            }
+        }
+        self.enrich.insert(kind, &key, fixed.clone());
+        // The canonical copy supersedes a legacy `tmdb:` twin carrying the same
+        // TMDB id, so the two folders cannot drift apart (the `remember_*` rule).
+        if key != tmdb_key && rec.tmdb_id == tmdb_id {
+            self.enrich.remove(kind, &tmdb_key);
+        }
+        Arc::new(fixed)
+    }
+
+    /// Seed the in-memory IMDb map `imdb_base` consults, so a marker warm for a
+    /// synthetic title resolves its join key from the canonical record's stored
+    /// IMDb id instead of a live external-ids call.
+    fn seed_imdb_cache(&self, kind: &str, tmdb_id: u64, imdb_id: &str) {
+        self.imdb_map_store(
+            (kind.to_string(), format!("tmdb:{tmdb_id}")),
+            Some(imdb_id.to_string()),
+        );
+    }
+
+    /// Insert into the in-memory IMDb map `imdb_base` consults, with its
+    /// clear-at-512 bound — the one door for learned pairs and seeded ones alike.
+    fn imdb_map_store(&self, key: (String, String), value: Option<String>) {
+        let mut g = self.tmdb_state.imdb_ids.lock().unwrap_or_else(|e| e.into_inner());
+        if g.len() > 512 {
+            g.clear();
+        }
+        g.insert(key, value);
+    }
+
+    /// Resolve a synthetic title's IMDb id live (one external-ids call, TMDB-cached),
+    /// persist the pair in both directions, and seed the in-memory map — the synthetic
+    /// item arms' shared warm-up, so the marker warm and every later surface resolve
+    /// from cache. `None` when TMDB names no IMDb id (nothing canonical can be named).
+    fn learn_imdb_pair(&self, kind: &str, tmdb_id: u64, client: &TmdbClient) -> Option<String> {
+        let imdb_id = if kind == "series" {
+            client.tv_external_ids(tmdb_id)
+        } else {
+            client.movie_external_ids(tmdb_id)
+        }
+        .ok()
+        .flatten()
+        .filter(|s| is_imdb_id(s));
+        if let Some(imdb) = &imdb_id {
+            self.persist_imdb_tmdb_pair(kind, tmdb_id, imdb);
+            self.seed_imdb_cache(kind, tmdb_id, imdb);
+        }
+        imdb_id
+    }
+
+    /// The canonical watch key for a handed-out ratingKey: the synthetic title key
+    /// (`1B/2B + tmdb-id`) whenever the title's TMDB id is known cache-only — a
+    /// synthetic key itself, a `tmdb:` ident, or an IMDb ident whose TMDB number is
+    /// in its cached meta, its canonical record, or the permanent map. Episodes
+    /// (already keyed by their shared ident on every surface) and unresolvable keys
+    /// pass through unchanged. Watch records written under the handed key before
+    /// canonicalization are read as a fallback by the watch-fields pick below.
+    pub(crate) fn canonical_watch_key(&self, rk: RatingKey) -> RatingKey {
+        if rk.synthetic_tmdb_id().is_some() || rk.synthetic_show_tmdb_id().is_some() {
+            return rk;
+        }
+        let Some(Ident::Title { type_, id }) = self.keys.ident(rk) else {
+            return rk;
+        };
+        // Trust order: the canonical record's own TMDB id and the permanent map
+        // (both derived from TMDB/`/find` answers) outrank an addon meta's
+        // `moviedb_id`, which now also decides where watch writes land.
+        let tmdb_id = tmdb_content_number(&id).or_else(|| {
+            if !is_imdb_id(&id) {
+                return None;
+            }
+            self.enrich.get(&type_, &id).and_then(|e| (e.tmdb_id > 0).then_some(e.tmdb_id))
+                .or_else(|| crate::shim_tmdb_ids::tmdb_for_imdb(self.store_arc().as_deref(), imdb_map_prefix(&type_), &id))
+                .or_else(|| self.metas.get(&type_, &id).and_then(|m| m.moviedb_id))
+        });
+        match tmdb_id.filter(|n| *n > 0) {
+            Some(n) => {
+                let base = if is_series(&type_) { TMDB_SHOW_KEY_BASE } else { TMDB_FALLBACK_KEY_BASE };
+                // A corrupt/buggy source naming a TMDB id near u64::MAX must not wrap
+                // into a garbage key (panic in debug, wrong film in release): bound it
+                // per base like the recommendation-row builders, else pass through.
+                if n <= (i64::MAX - base.0) as u64 {
+                    RatingKey(base.0 + n as i64)
+                } else {
+                    rk
+                }
+            }
+            None => rk,
+        }
+    }
+
+    /// An already-interned slot key for the title `(kind, tmdb_id)`, under its IMDb
+    /// or `tmdb:` id form, when one exists. Cache-only: never interns a key.
+    fn existing_title_slot(&self, kind: &str, tmdb_id: u64) -> Option<RatingKey> {
+        let mut ids = Vec::new();
+        if let Some(imdb) = self.cached_imdb_for_tmdb(kind, tmdb_id) {
+            ids.push(imdb);
+        }
+        if let Some((key_id, _)) = self.enrich.find_by_tmdb_id(kind, tmdb_id) {
+            if !ids.contains(&key_id) {
+                ids.push(key_id);
+            }
+        }
+        let tmdb_key_id = format!("tmdb:{tmdb_id}");
+        if !ids.contains(&tmdb_key_id) {
+            ids.push(tmdb_key_id);
+        }
+        ids.into_iter().find_map(|id| {
+            self.keys.existing_key_of(&Ident::Title {
+                type_: kind.to_string(),
+                id,
+            })
+        })
+    }
+
+    /// The Watchlist identity of a handed-out ratingKey. A real catalog slot key is
+    /// kept as-is (that is the key its Detail row opens with). A synthetic title key
+    /// resolves to an existing slot key for the same title when one is interned (a
+    /// title opened both from a catalog and a Related/filmography shelf), else stays
+    /// synthetic. Membership asked by either Detail surface and the Watchlist row
+    /// therefore agree on one key.
+    fn canonical_watchlist_key(&self, rk: RatingKey) -> RatingKey {
+        if self.keys.ident(rk).is_some() {
+            return rk;
+        }
+        let (kind, tmdb_id) = if let Some(n) = rk.synthetic_show_tmdb_id() {
+            ("series", n)
+        } else if let Some(n) = rk.synthetic_tmdb_id() {
+            ("movie", n)
+        } else {
+            return rk;
+        };
+        self.existing_title_slot(kind, tmdb_id).unwrap_or(rk)
+    }
+
+    /// [`Self::canonical_watchlist_key`] over the wire's plain `i64` ratingKey (the
+    /// application's NVIO catalog-id canonicalizer calls this).
+    pub fn watchlist_rating_key(&self, rating_key: i64) -> i64 {
+        self.canonical_watchlist_key(RatingKey(rating_key)).0
+    }
+
+    /// The TMDB id behind a My List account row, cache-only: the id itself when it
+    /// is `tmdb:<n>`, else the canonical record / permanent pair / cached meta's
+    /// `moviedb_id` for an IMDb id.
+    fn tmdb_id_for_my_list(&self, type_: &str, content_id: &str) -> Option<u64> {
+        tmdb_content_number(content_id)
+            .or_else(|| {
+                if !is_imdb_id(content_id) {
+                    return None;
+                }
+                self.enrich.get(type_, content_id).and_then(|e| (e.tmdb_id > 0).then_some(e.tmdb_id))
+                    .or_else(|| crate::shim_tmdb_ids::tmdb_for_imdb(self.store_arc().as_deref(), imdb_map_prefix(type_), content_id))
+                    .or_else(|| self.metas.get(type_, content_id).and_then(|m| m.moviedb_id))
+            })
+            .filter(|n| *n > 0)
+    }
+
+    /// The shim ratingKey a My List account row `(type_, content_id)` stands for.
+    /// An existing local catalog slot key is reused in either id form; otherwise a
+    /// title with a known TMDB id gets its synthetic key (what a Related/filmography
+    /// Detail row hands out), so saving from that page and reading the list back
+    /// name the same title. Only an unresolvable title interns a fresh slot key.
+    fn my_list_key(&self, type_: &str, content_id: &str) -> RatingKey {
+        if let Some(k) = self.keys.existing_key_of(&Ident::Title {
+            type_: type_.into(),
+            id: content_id.into(),
+        }) {
+            return k;
+        }
+        if let Some(tmdb_id) = self.tmdb_id_for_my_list(type_, content_id) {
+            if let Some(k) = self.existing_title_slot(type_, tmdb_id) {
+                return k;
+            }
+            let base = if is_series(type_) { TMDB_SHOW_KEY_BASE } else { TMDB_FALLBACK_KEY_BASE };
+            if tmdb_id <= (i64::MAX - base.0) as u64 {
+                return RatingKey(base.0 + tmdb_id as i64);
+            }
+        }
+        self.keys.key_of(&Ident::Title {
+            type_: type_.into(),
+            id: content_id.into(),
+        })
+    }
+
+    /// The slot key a title is also known by, when one is already interned: the
+    /// catalog-flavoured twin of a synthetic key (or vice versa). Resolution is
+    /// best-effort by design — it needs a known IMDb pair (reverse map or seeded
+    /// map) or a RAM enrich row, plus an already-interned slot; a title played
+    /// pre-canonicalization without ever being enriched can miss its twin here and
+    /// shows its legacy resume only from the next live open, when the pair is
+    /// persisted. The record itself is never lost meanwhile.
+    fn slot_twin_key(&self, canon: RatingKey) -> Option<RatingKey> {
+        let (kind, tmdb_id) = if let Some(n) = canon.synthetic_show_tmdb_id() {
+            ("series", n)
+        } else if let Some(n) = canon.synthetic_tmdb_id() {
+            ("movie", n)
+        } else {
+            return None;
+        };
+        let twin_id = self.cached_imdb_for_tmdb(kind, tmdb_id)
+            .or_else(|| self.enrich.find_by_tmdb_id(kind, tmdb_id).map(|(key_id, _)| key_id));
+        let key_id = twin_id?;
+        self.keys.existing_key_of(&Ident::Title {
+            type_: kind.to_string(),
+            id: key_id,
+        })
+    }
+
+    /// The watch record every reader (resume stamp, remembered torrent, source
+    /// promotion) must agree on: the canonical record, unless a legacy twin's
+    /// stamp is strictly newer — pulled/cloud state written under a slot key then
+    /// wins over a stale canonical resume, and ties keep the canonical record
+    /// (matching the dual-written scrobble/clear stamps). One pick for offsets
+    /// and `last_stream` alike, so resume-warm cannot split-brain from progress.
+    fn picked_watch(&self, rk: RatingKey) -> Watch {
+        let canon = self.canonical_watch_key(rk);
+        let mut best = self.watch_sync.watch.get(canon);
+        let mut twins = vec![rk];
+        if let Some(slot) = self.slot_twin_key(canon) {
+            twins.push(slot);
+        }
+        for twin in twins {
+            if twin == canon {
+                continue;
+            }
+            let w = self.watch_sync.watch.get(twin);
+            if w.last_viewed_at > best.last_viewed_at {
+                best = w;
+            }
+        }
+        // A pulled twin record carries no source fingerprint (local-only by design):
+        // when the winning record has none but the canonical record remembers a
+        // source for this resume, keep that fingerprint rather than losing the warm.
+        if best.last_stream.is_none() && best.offset_ms > 0 {
+            if let Some(last) = self.watch_sync.watch.get(canon).last_stream {
+                best.last_stream = Some(last);
+            }
+        }
+        best
+    }
 }
 
 /// The catalog-reading state, grouped: the in-memory per-catalog windows, the
@@ -1155,8 +1710,9 @@ pub struct Shim {
     /// meta rows the durable cache had just loaded. Only a real change may drop the caches, and
     /// only the cache a moved role owns.
     addons_fp: Mutex<Option<crate::shim_backend::AddonRoles>>,
-    /// One addon-meta fetch per `(type, id)` at a time: the focus prefetch and the detail click
-    /// it was warming would otherwise each ask the addon for the same title.
+    /// One addon-meta fetch per `(type, id)` at a time: concurrent detail reads (the item, its
+    /// related shelf and its extras beside it) would otherwise each ask the addon for the
+    /// same title.
     meta_flight: Arc<crate::shim_flight::Flight>,
     /// Catalog windows, durable pages, namespace and browse/shelf lists
     /// (see `CatalogState`).
@@ -1835,8 +2391,7 @@ impl WatchSync {
         ));
     }
 
-    fn watch_fields(&self, row: &mut Value, rk: RatingKey) {
-        let w: Watch = self.watch.get(rk);
+    fn watch_fields(&self, row: &mut Value, w: &Watch) {
         if w.offset_ms > 0 {
             row["viewOffset"] = json!(w.offset_ms);
         }
@@ -1995,8 +2550,20 @@ fn timeline_worker_loop(queue: Arc<TimelineQueue>, weak: std::sync::Weak<Shim>) 
                 // resume point nor the account mirror may take it. The next
                 // playing report (submitted after the scrobble) applies normally.
                 if report.gen == me.watch_sync.watch.scrobble_generation() {
-                    let row = me.row(report.rk);
-                    me.watch_sync.watch.progress(report.rk, report.offset_ms, report.duration_ms, row);
+                    // The snapshot row is what makes the report visible in Continue
+                    // Watching (`in_progress` drops snapshot-less records), and `row()`
+                    // answers None for a synthetic key (never in the key table) — so a
+                    // related title's progress was recorded with no snapshot and never
+                    // surfaced. Fall back to the synthetic builders: the in-memory
+                    // fallback row first, then the memoized TMDB row. This worker may
+                    // fetch; the reporting request never does.
+                    let row = me.row(report.rk)
+                        .or_else(|| me.tmdb_fallback_movie(report.rk).map(|movie| me.tmdb_fallback_row(&movie, report.rk)))
+                        .or_else(|| me.tmdb_synthetic_row(report.rk));
+                    // Recorded under the canonical title key, whichever surface's
+                    // ratingKey the player reported in with.
+                    let canon = me.canonical_watch_key(report.rk);
+                    me.watch_sync.watch.progress(canon, report.offset_ms, report.duration_ms, row);
                     let pushed = me.push_watch_progress(
                         report.rk,
                         report.offset_ms,
@@ -2163,21 +2730,66 @@ fn tmdb_image(path: Option<&str>) -> Option<String> {
         .map(|path| format!("{}/w300{path}", tmdb_image_base()))
 }
 
+/// Whether a wordmark URL is one the app can actually draw.
+///
+/// The poster pipeline decodes with the `image` crate, which has no SVG support — the only
+/// rasterizer in the app (`plx_gfx::nrasterize`) is wired to bundled icon assets, never to a
+/// fetched picture. TMDB lists a vector wordmark ahead of the PNG on many titles (`Saw II`,
+/// `Lights Out`, `The Matrix`), so picking one left the detail hero drawing text while its row
+/// still claimed a `clearLogo`. An SVG is therefore not a logo here: it is skipped when choosing,
+/// and a stored one reads as missing so the addon's PNG can replace it.
+pub(crate) fn drawable_logo(url: &str) -> bool {
+    let url = url.trim();
+    if url.is_empty() {
+        return false;
+    }
+    let path = url.split(['?', '#']).next().unwrap_or(url).trim_end_matches('/');
+    let name = path.rsplit('/').next().unwrap_or(path);
+    let ext = name.rsplit_once('.').map(|(_, ext)| ext).unwrap_or("");
+    // The poster decoder ships JPEG, PNG and WebP only (`rust-modules/gfx/Cargo.toml`): a vector
+    // wordmark and an animated GIF both decode to nothing. An extension-less URL (MetaHub's
+    // `/logo/medium/tt…/img`) is raster by construction and stays eligible.
+    !(ext.eq_ignore_ascii_case("svg") || ext.eq_ignore_ascii_case("gif"))
+}
+
+/// A TMDB logo's path when the app can draw it (see [`drawable_logo`]).
+fn raster_logo_path(logo: &plx_stremio::addons_tmdb::TmdbLogo) -> Option<&str> {
+    logo.file_path.as_deref().filter(|path| drawable_logo(path))
+}
+
+/// Remove a row field whose URL the poster decoder cannot read, so a stale Continue Watching
+/// snapshot's vector wordmark or backdrop does not keep claiming an image once no drawable
+/// source replaced it. Stamped local paths (`/library/metadata/…/clearLogo/…`) are extension-less
+/// and stay untouched, which keeps [`Shim::speak_pms_art`] idempotent.
+fn drop_undrawable_art(row: &mut Value, field: &str) {
+    let dead = row[field]
+        .as_str()
+        .is_some_and(|url| !url.trim().is_empty() && !drawable_logo(url));
+    if dead {
+        if let Some(object) = row.as_object_mut() {
+            object.remove(field);
+        }
+    }
+}
+
 /// TMDB's `images.logos` as the row's `clearLogo`: the English logotype when TMDB has one, else
 /// the first logo it lists (a wordmark in another language still beats the text fallback).
+///
+/// Only a raster wordmark is eligible — TMDB often lists an SVG first, and the app cannot decode
+/// one (see [`drawable_logo`]); an SVG-only title answers `None` so the addon's PNG can win.
 ///
 /// `None` when the response carried no logo, and the row is then sent with no `clearLogo` at all —
 /// which is exactly what a real server sends for an item that has none, so the hero falls back to
 /// the text title through its ordinary absent-logo path rather than through a second rule here.
 fn tmdb_logo(images: Option<&TmdbImages>) -> Option<String> {
     let logos = &images?.logos;
+    // Raster only: an SVG answer is discarded so the caller's addon-meta fallback
+    // (`cached_meta_logo` / `fill_synthetic_row_logo`) supplies the PNG instead.
     let pick = logos
         .iter()
-        .find(|logo| logo.iso_639_1.as_deref() == Some("en") && logo.file_path.is_some())
-        .or_else(|| logos.iter().find(|logo| logo.file_path.is_some()))?;
-    pick.file_path
-        .as_deref()
-        .map(|path| format!("{}/w500{path}", tmdb_image_base()))
+        .find(|logo| logo.iso_639_1.as_deref() == Some("en") && raster_logo_path(logo).is_some())
+        .or_else(|| logos.iter().find(|logo| raster_logo_path(logo).is_some()))?;
+    raster_logo_path(pick).map(|path| format!("{}/w500{path}", tmdb_image_base()))
 }
 
 /// Fill the fields this title's addon left **empty** from the TMDB answer the same read already
@@ -2219,7 +2831,12 @@ fn tmdb_fill(
             out.push(("art", url.clone()));
         }
     }
-    if blank(row, "clearLogo") {
+    // An undrawable logo is blank for this purpose: an addon that handed back a vector wordmark
+    // gets TMDB's raster one instead of freezing a URL nothing can decode.
+    if row["clearLogo"]
+        .as_str()
+        .is_none_or(|logo| logo.trim().is_empty() || !drawable_logo(logo))
+    {
         if let Some(logo) = tmdb_logo(images) {
             row["clearLogo"] = json!(logo);
             out.push(("clearLogo", logo.clone()));
@@ -2249,8 +2866,11 @@ fn tmdb_role(cast: &TmdbCast) -> Option<Value> {
 }
 
 /// The Plex `Role` array for a TMDB cast list; left off the row when TMDB named nobody.
+/// Twenty billed cast: TMDB credits far more (81 on Spectre, 139 on The Dark Knight),
+/// and the detail page's cast shelf is the place the viewer meets the ensemble — the
+/// addon-only `tags` path was already capped at the same twenty names.
 fn set_roles(row: &mut Value, cast: &[TmdbCast]) {
-    let roles: Vec<Value> = cast.iter().filter_map(tmdb_role).take(10).collect();
+    let roles: Vec<Value> = cast.iter().filter_map(tmdb_role).take(20).collect();
     if !roles.is_empty() {
         row["Role"] = Value::Array(roles);
     }
@@ -2332,6 +2952,28 @@ fn person_credit_group(kind: &str, title: &str, mut rows: Vec<Value>) -> Value {
         "size": rows.len() as i64,
         "Credit": rows,
     })
+}
+
+/// TMDB recommendations that may tile the Related shelf, in TMDB order: a
+/// usable id, not the page itself or one of its collection members (`excluded`
+/// carries both), and not already taken (`seen` carries the ids survivors
+/// from earlier pages claimed, so a later page never repeats a tile). Pure —
+/// the page walks are the caller's.
+fn related_survivor_movies(
+    movies: &[TmdbMovie],
+    excluded: &[u64],
+    seen: &mut std::collections::HashSet<u64>,
+) -> Vec<TmdbMovie> {
+    movies
+        .iter()
+        .filter(|movie| {
+            movie.id > 0
+                && !excluded.contains(&movie.id)
+                && movie.id <= i64::MAX as u64 - TMDB_FALLBACK_KEY_BASE.0 as u64
+                && seen.insert(movie.id)
+        })
+        .cloned()
+        .collect()
 }
 
 fn related_hub_json(kind: &str, rows: Vec<Value>) -> Value {
@@ -2873,7 +3515,7 @@ mod tmdb_metadata_tests {
     }
 
     /// The P2P switch must run BEFORE the C-engine branch in `open_url`: a torrent marker with the
-    /// switch off resolves to nothing even when `libsbengine.so` loaded (regression guard — the
+    /// switch off resolves to nothing even when the engine is running (regression guard — the
     /// engine path used to be tried first and would have played with P2P disabled).
     #[test]
     fn p2p_off_does_not_resolve_a_torrent_through_the_engine() {
@@ -2991,6 +3633,237 @@ mod tmdb_metadata_tests {
         assert_eq!(full["thumb"], "https://addon.example/p.jpg");
     }
 
+    /// TMDB lists a vector wordmark ahead of the PNG on many titles (`Saw II`, `Lights Out`,
+    /// `The Matrix`). The poster pipeline cannot decode SVG — `image` has no vector decoder and
+    /// `plx_gfx::nrasterize` only serves bundled icons — so the first English raster must win.
+    #[test]
+    fn a_vector_wordmark_never_wins_over_tmdb_s_raster() {
+        let images = plx_stremio::addons_tmdb::TmdbImages {
+            logos: vec![
+                plx_stremio::addons_tmdb::TmdbLogo {
+                    file_path: Some("/wordmark.svg".into()),
+                    iso_639_1: Some("en".into()),
+                },
+                plx_stremio::addons_tmdb::TmdbLogo {
+                    file_path: Some("/wordmark.png".into()),
+                    iso_639_1: Some("en".into()),
+                },
+            ],
+        };
+        let url = tmdb_logo(Some(&images)).expect("the raster wordmark is picked");
+        assert!(url.ends_with("/w500/wordmark.png"), "{url}");
+    }
+
+    /// A title whose only TMDB wordmark is vector has no logo: returning the SVG would stamp a
+    /// URL the decoder always rejects *and* suppress the addon-meta fallback that has a PNG.
+    #[test]
+    fn a_vector_only_wordmark_reads_as_no_logo() {
+        let images = plx_stremio::addons_tmdb::TmdbImages {
+            logos: vec![plx_stremio::addons_tmdb::TmdbLogo {
+                file_path: Some("/wordmark.svg".into()),
+                iso_639_1: Some("en".into()),
+            }],
+        };
+        assert_eq!(tmdb_logo(Some(&images)), None);
+        // `tmdb_fill` therefore leaves the field empty for the addon's own logo to win.
+        let mut row = json!({"title": "A"});
+        let fills = tmdb_fill(&mut row, None, None, None, Some(&images));
+        assert!(row.get("clearLogo").is_none(), "{row}");
+        assert!(fills.is_empty(), "{fills:?}");
+        assert!(!drawable_logo("https://image.tmdb.org/t/p/w500/wordmark.svg"));
+        assert!(drawable_logo("https://images.metahub.space/logo/medium/tt1/img"));
+    }
+
+    /// A record that froze an SVG before this rule learns the addon's PNG on the next open: the
+    /// heal used to see a non-empty logo and leave the dead URL in place.
+    #[test]
+    fn a_frozen_vector_wordmark_heals_from_the_cached_addon_meta() {
+        let shim = Arc::new(Shim::new(Arc::new(TmdbMetaBackend), Config::default()));
+        shim.metas.insert(
+            "movie",
+            "tt9900100",
+            Arc::new(Meta {
+                id: "tt9900100".into(),
+                type_: "movie".into(),
+                name: "Saw II".into(),
+                moviedb_id: Some(215),
+                logo: Some("https://images.metahub.space/logo/medium/tt9900100/img".into()),
+                ..Default::default()
+            }),
+        );
+        let rec = Arc::new(Enrichment {
+            tmdb_id: 215,
+            header: Some(TitleHeader {
+                title: "Saw II".into(),
+                logo: Some("https://image.tmdb.org/t/p/w500/wordmark.svg".into()),
+                imdb_id: Some("tt9900100".into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        let healed = shim.backfill_header_from_cached_meta("movie", 215, rec);
+        assert_eq!(
+            healed.header.as_ref().and_then(|h| h.logo.as_deref()),
+            Some("https://images.metahub.space/logo/medium/tt9900100/img")
+        );
+        // The heal is PERSISTED: the next fast-path open reads the raster, not the vector.
+        assert_eq!(
+            shim.enrich
+                .get("movie", "tt9900100")
+                .and_then(|rec| rec.header.clone())
+                .and_then(|header| header.logo),
+            Some("https://images.metahub.space/logo/medium/tt9900100/img".into())
+        );
+    }
+
+    /// A header frozen with a vector wordmark and a meta that carries none: the dead URL is
+    /// dropped rather than kept, so the row falls back to text instead of a failed fetch.
+    #[test]
+    fn a_frozen_vector_wordmark_is_dropped_when_no_raster_exists() {
+        let shim = Arc::new(Shim::new(Arc::new(TmdbMetaBackend), Config::default()));
+        shim.metas.insert(
+            "movie",
+            "tt9900110",
+            Arc::new(Meta {
+                id: "tt9900110".into(),
+                type_: "movie".into(),
+                name: "Saw III".into(),
+                moviedb_id: Some(216),
+                certification: Some("R".into()),
+                ..Default::default()
+            }),
+        );
+        let rec = Arc::new(Enrichment {
+            tmdb_id: 216,
+            header: Some(TitleHeader {
+                title: "Saw III".into(),
+                logo: Some("https://image.tmdb.org/t/p/w500/wordmark.svg".into()),
+                imdb_id: Some("tt9900110".into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        let healed = shim.backfill_header_from_cached_meta("movie", 216, rec);
+        assert_eq!(healed.header.as_ref().and_then(|h| h.certification.as_deref()), Some("R"));
+        assert_eq!(
+            healed.header.as_ref().and_then(|h| h.logo.as_deref()),
+            None,
+            "an undrawable wordmark is not worth keeping"
+        );
+    }
+
+    /// The poisoned-cache recovery: a meta whose stored logo is a vector must still ask TMDB for
+    /// `images`, which is the only way `tmdb_fill` can replace it with a raster.
+    #[test]
+    fn a_vector_logo_in_the_meta_cache_still_requests_tmdb_images() {
+        let shim = Arc::new(Shim::new(Arc::new(TmdbMetaBackend), Config::default()));
+        shim.metas.insert(
+            "movie",
+            "tt9900120",
+            Arc::new(Meta {
+                id: "tt9900120".into(),
+                type_: "movie".into(),
+                name: "Saw IV".into(),
+                logo: Some("https://image.tmdb.org/t/p/w500/wordmark.svg".into()),
+                ..Default::default()
+            }),
+        );
+        assert_eq!(
+            shim.enrich_appends("movie", "tt9900120"),
+            "credits,recommendations,videos,images",
+            "an SVG is not a wordmark: the images leg must still run"
+        );
+    }
+
+    /// The user-visible path: a detail row built from an svg-first TMDB answer carries the PNG,
+    /// never the vector that the poster decoder would reject.
+    #[test]
+    fn a_synthetic_detail_row_skips_a_vector_wordmark() {
+        let shim = Arc::new(Shim::new(Arc::new(TmdbMetaBackend), Config::default()));
+        let details = plx_stremio::addons_tmdb::TmdbMovieDetails {
+            movie: plx_stremio::addons_tmdb::TmdbMovie {
+                id: 215,
+                title: "Saw II".into(),
+                ..Default::default()
+            },
+            images: Some(plx_stremio::addons_tmdb::TmdbImages {
+                logos: vec![
+                    plx_stremio::addons_tmdb::TmdbLogo {
+                        file_path: Some("/vector.svg".into()),
+                        iso_639_1: Some("en".into()),
+                    },
+                    plx_stremio::addons_tmdb::TmdbLogo {
+                        file_path: Some("/raster.png".into()),
+                        iso_639_1: Some("en".into()),
+                    },
+                ],
+            }),
+            ..Default::default()
+        };
+        let row = shim.tmdb_details_row(&details, RatingKey(TMDB_FALLBACK_KEY_BASE.0 + 215));
+        let logo = row["clearLogo"].as_str().expect("a wordmark");
+        assert!(logo.ends_with("/w500/raster.png"), "{logo}");
+    }
+
+    /// The fast path serves a record frozen with a vector wordmark without a logo at all: the
+    /// row build must not re-emit the dead URL just because it is non-empty.
+    #[test]
+    fn a_frozen_vector_header_is_not_served_from_the_synthetic_fast_path() {
+        let shim = Arc::new(Shim::new(Arc::new(TmdbMetaBackend), Config::default()));
+        shim.enrich.insert(
+            "movie",
+            "tt9900130",
+            Enrichment {
+                tmdb_id: 217,
+                header: Some(TitleHeader {
+                    title: "Saw V".into(),
+                    logo: Some("https://image.tmdb.org/t/p/w500/wordmark.svg".into()),
+                    imdb_id: Some("tt9900130".into()),
+                    ..Default::default()
+                }),
+                cast_wide: true,
+                ..Default::default()
+            },
+        );
+        let rk = RatingKey(TMDB_FALLBACK_KEY_BASE.0 + 217);
+        let row = shim.synthetic_cached_row(rk, "movie", 217).expect("the cached row");
+        assert!(row.get("clearLogo").is_none(), "{row}");
+    }
+
+    /// The URL shapes TMDB and addons actually hand over, plus the formats the decoder ships.
+    #[test]
+    fn the_wordmark_predicate_matches_what_the_decoder_can_read() {
+        assert!(drawable_logo("https://image.tmdb.org/t/p/w500/wordmark.png"));
+        assert!(drawable_logo("https://image.tmdb.org/t/p/w500/WORDMARK.PNG#frag"));
+        assert!(drawable_logo(" https://images.metahub.space/logo/medium/tt1/img "));
+        assert!(!drawable_logo("https://image.tmdb.org/t/p/w500/wordmark.svg"));
+        assert!(!drawable_logo("https://image.tmdb.org/t/p/w500/WORDMARK.SVG?x=1"));
+        assert!(!drawable_logo("https://cdn.example/animated.gif"));
+        assert!(!drawable_logo("https://cdn.example/wordmark.svg/"));
+        assert!(drawable_logo("https://cdn.example/wordmark.png/"));
+        assert!(!drawable_logo(""));
+    }
+
+    /// The `tmdb_fill` replacement branch: a row that already carries a vector is blank for this
+    /// purpose, so the raster from the same TMDB answer overwrites it and is reported as a fill
+    /// (the caller writes that back into the meta cache, healing the poisoned entry for good).
+    #[test]
+    fn a_vector_logo_on_the_row_is_replaced_by_tmdb_s_raster() {
+        let images = plx_stremio::addons_tmdb::TmdbImages {
+            logos: vec![plx_stremio::addons_tmdb::TmdbLogo {
+                file_path: Some("/wordmark.png".into()),
+                iso_639_1: Some("en".into()),
+            }],
+        };
+        let mut row = json!({
+            "title": "Saw II",
+            "clearLogo": "https://image.tmdb.org/t/p/w500/wordmark.svg",
+        });
+        let fills = tmdb_fill(&mut row, None, None, None, Some(&images));
+        assert!(row["clearLogo"].as_str().unwrap().ends_with("/w500/wordmark.png"));
+        assert!(fills.iter().any(|(key, _)| *key == "clearLogo"), "{fills:?}");
+    }
+
     /// A Related card is rendered from TMDB alone — no addon is asked for its `tmdb:` meta. An
     /// addon that serves `tmdb:` ids (PenguPlay does; Cinemeta declares only `tt`) turned a cold
     /// related shelf into ten sequential round trips, measured at 15-23 s, and the detail page
@@ -3008,7 +3881,10 @@ mod tmdb_metadata_tests {
         assert_eq!(related["ratingKey"], "1000000603", "the TMDB fallback key");
         assert_eq!(related["key"], "/library/metadata/1000000603");
         assert_eq!(related["title"], "The Matrix");
-        assert_eq!(related["thumb"], "https://image.tmdb.org/t/p/w300/matrix.jpg");
+        assert_eq!(
+            related["thumb"], postersplus_portrait_tmdb_url("movie", "603"),
+            "the card's poster is the PostersPlus TMDB form (poster_url on the tmdb: preview id)"
+        );
         assert!(
             shim.metas.get("movie", "tmdb:603").is_none(),
             "the card asked no addon for metadata"
@@ -3477,7 +4353,8 @@ mod tmdb_metadata_tests {
         assert_eq!(fallback["year"], 2008);
         assert_eq!(
             fallback["thumb"],
-            "https://image.tmdb.org/t/p/w300/poster.jpg"
+            postersplus_portrait_tmdb_url("series", "1396"),
+            "the canonical show card draws the PostersPlus TMDB form"
         );
 
         let details = TmdbShowDetails {
@@ -4040,9 +4917,8 @@ mod tmdb_metadata_tests {
     /// the same `StreamSlot` the Streams picker polled lazily now starts at the metadata
     /// route (`warm_synthetic_streams`), so clicking a Related movie no longer waits for
     /// Streams to be opened. A synthetic show has no stream id until an episode is chosen,
-    /// so it stays slotless; a collection/person never reaches the movie branch. This is
-    /// the click-time counterpart of Home's focus prefetch — it fires on the detail open
-    /// itself, not on focus, and the picker reuses the slot rather than starting a second
+    /// so it stays slotless; a collection/person never reaches the movie branch. It fires on
+    /// the detail open itself, and the picker reuses the slot rather than starting a second
     /// fetch.
     #[test]
     fn synthetic_movie_detail_open_starts_stream_fetch() {
@@ -4600,34 +5476,50 @@ fn profile_catalogs_key(profile: u32) -> String {
 }
 
 /// One track's tail-reach check: head open for the total size, then the last
-/// 64 KiB. `deadline` is passed to the reacher (the production one aborts at
-/// it); the caller also bounds its wait by it (see
-/// `TrailerState::tracks_reachable_with`).
+/// 64 KiB. `deadline` is the WHOLE check's budget (the production reacher
+/// aborts at the Duration it is handed, per call): the head ask gets it all,
+/// the tail ask gets what is left — handing both the full Duration let a track
+/// thread live up to 2× the caller's bound. Deadline-abort errors ("Aborted"
+/// from the reacher's watchdog) are `Timeout`; any other error (403 and
+/// friends) is a hard `Refused` (see `ReachVerdict`).
 pub(crate) fn trailer_track_reachable(
     reach: &crate::shim_probe::Reacher,
     label: &str,
     url: &str,
     deadline: Duration,
-) -> bool {
+) -> crate::shim_trailer::ReachVerdict {
+    use crate::shim_trailer::ReachVerdict;
+    fn for_err(e: &str) -> ReachVerdict {
+        if e.contains("Aborted") {
+            ReachVerdict::Timeout
+        } else {
+            ReachVerdict::Refused
+        }
+    }
+    let started = std::time::Instant::now();
     let size = match reach(url, 0, deadline) {
         Ok(size) => size,
         Err(e) => {
             plx_base::eventlog::log(&format!("trailer: dash {label} open failed: {e}"));
-            return false;
+            return for_err(&e);
         }
     };
     if size <= 0 {
-        return true;
+        return ReachVerdict::Served;
+    }
+    let left = deadline.saturating_sub(started.elapsed());
+    if left.is_zero() {
+        return ReachVerdict::Timeout;
     }
     let tail = (size - 65_536).max(0);
-    if let Err(e) = reach(url, tail, deadline) {
+    if let Err(e) = reach(url, tail, left) {
         plx_base::eventlog::log(&format!(
             "trailer: dash {label} throttled — refuses {} of {size}: {e}",
             tail
         ));
-        return false;
+        return for_err(&e);
     }
-    true
+    ReachVerdict::Served
 }
 
 impl Shim {
@@ -4696,7 +5588,7 @@ impl Shim {
             map_seq: AtomicU64::new(0),
             permits: (Mutex::new(CATALOG_PARALLEL), Condvar::new()),
             probes: crate::shim_probe::ProbeCache::default(),
-            trailers: crate::shim_trailer::TrailerState::new(),
+            trailers: crate::shim_trailer::TrailerState::new(store.clone()),
             torrent_warm_state: TorrentWarmState::new(),
             skipdb: crate::shim_credits::CreditsCache::default(),
             introdb: crate::shim_introdb::SegmentsCache::default(),
@@ -5133,9 +6025,31 @@ impl Shim {
         format!("account_watch_pulled_at:{profile}")
     }
 
+    /// Whether a profile's account pull is wanted now: forced foreground revalidation bypasses the
+    /// TTL window, otherwise the ordinary due check applies.
+    fn watch_pull_wanted(now: i64, last: Option<i64>, ttl_secs: i64, force: bool) -> bool {
+        force || Self::watch_pull_due(now, last, ttl_secs)
+    }
+
+    /// Revalidate the account-backed shelves when the app comes back to the foreground: pull
+    /// Continue Watching past the relaunch window and re-read My List in the background, so edits
+    /// made on another device show up without waiting out either cache window. Both land
+    /// asynchronously; a real change moves the content generation Home already watches.
+    pub fn refresh_account_cloud(&self) {
+        if self.cfg.synthetic || !self.account.signed_in() {
+            return;
+        }
+        self.pull_account_watch_inner(true);
+        self.account.revalidate_saved_library(Arc::clone(&self.content_gen));
+    }
+
     /// Pull the account's resume points and merge them into the local watch state, so Continue
     /// Watching draws what another device played. Runs off the caller's thread.
     pub fn pull_account_watch(&self) {
+        self.pull_account_watch_inner(false);
+    }
+
+    fn pull_account_watch_inner(&self, force: bool) {
         // The generation whose deferred hold release this pull owes (armed before the
         // addon sink installed): every exit below finishes it, so the hold cannot
         // outlive the pull. `u64::MAX` when nothing armed it (the boot pull), and
@@ -5160,7 +6074,7 @@ impl Shim {
             .and_then(|s| s.get(plx_nuvio_store::Table::InstallPrefs, &stamp_key))
             .and_then(|b| String::from_utf8(b).ok())
             .and_then(|s| s.parse::<i64>().ok());
-        if !Self::watch_pull_due(now_secs(), last, WATCH_PULL_TTL.as_secs() as i64) {
+        if !Self::watch_pull_wanted(now_secs(), last, WATCH_PULL_TTL.as_secs() as i64, force) {
             self.finish_hold_pull(hold_gen);
             return;
         }
@@ -5643,7 +6557,7 @@ impl Shim {
     /// is off, which is what makes [`shim_media::rank`] and `playable_url` drop every torrent and
     /// magnet stream: an unplayable pick is not offered.
     ///
-    /// With the in-process C engine loaded, the address is not dialled at all — the engine serves
+    /// With the in-process seedpipe engine running, the address is not dialled at all — the engine serves
     /// its own loopback URL — but it is still the marker that torrents are available, so an empty
     /// Settings field falls back to the default address instead of hiding every torrent.
     pub fn torrent_server(&self) -> Option<String> {
@@ -5661,7 +6575,7 @@ impl Shim {
         // The URL field is optional now: the engine needs no server, and an absent URL must not
         // silently remove torrents from every list. There is no Node streaming fallback;
         // when the engine is unavailable the URL stays absent and torrents are not offered.
-        if plx_stremio::sbengine::available() {
+        if plx_stremio::torrentengine::available() {
             return Some(DEFAULT_P2P_SERVER.to_string());
         }
         None
@@ -6780,13 +7694,34 @@ impl Shim {
                         // episode), not full serialization: volatile fields
                         // (thumbnails, overviews) may differ between two
                         // answers for the same episodes and must not bump.
-                        // An identical landing still inserts (fresh clock),
-                        // it just owes no re-read.
+                        // An identical landing skips the row rewrite until
+                        // renewal is due, and owes no re-read.
                         let changed = Self::episode_projection(&fresh) != Self::episode_projection(&served);
                         if metas.generation() != generation {
                             return;
                         }
-                        metas.insert(&type_owned, &id_owned, Arc::new(fresh));
+                        // Do not rewrite a multi-megabyte series row (and churn redb COW
+                        // pages) when the addon answered byte-for-byte the same payload.
+                        // The row still renews its 30-day clock once it is halfway there.
+                        let fresh_bytes = serde_json::to_vec(&fresh).ok();
+                        let served_bytes = serde_json::to_vec(served.as_ref()).ok();
+                        let unchanged = fresh_bytes.is_some() && fresh_bytes == served_bytes;
+                        let renew = metas.row_at(&type_owned, &id_owned).is_none_or(|at| {
+                            now_secs().saturating_sub(at)
+                                >= crate::shim_store::META_TTL_SERIES.as_secs() as i64 / 2
+                        });
+                        if changed || renew || !unchanged {
+                            if metas.generation() != generation {
+                                return;
+                            }
+                            metas.insert(&type_owned, &id_owned, Arc::new(fresh));
+                        }
+                        if metas.generation() != generation {
+                            return;
+                        }
+                        // A successful revalidation clears a failure stamp and satisfies
+                        // `series_refresh_due` even when the bulk row was left untouched.
+                        metas.note_revalidated(&type_owned, &id_owned);
                         if changed {
                             refresh_gen.fetch_add(1, Ordering::SeqCst);
                         }
@@ -6817,8 +7752,8 @@ impl Shim {
                 }
                 return Some(m);
             }
-            // The focus prefetch and the click that follows it miss together; the second caller
-            // waits here for the first fetch and then finds it in the cache. A refused read
+            // Concurrent detail reads miss together; the second caller waits here for the
+            // first fetch and then finds it in the cache. A refused read
             // (`None` below) releases the key, so the waiter asks again rather than reading the
             // refusal as the title not existing.
             let Some(_turn) = self.meta_flight.claim(&gate) else {
@@ -6963,11 +7898,12 @@ impl Shim {
                 }
             })
             .filter(|imdb| is_imdb_id(imdb));
-        let mut g = self.tmdb_state.imdb_ids.lock().unwrap_or_else(|e| e.into_inner());
-        if g.len() > 512 {
-            g.clear();
+        self.imdb_map_store(key, imdb.clone());
+        // A pair learned here (account push, marker warm) is canonical knowledge:
+        // persist it so canonical resolution finds it after a restart too.
+        if let Some(imdb) = &imdb {
+            self.persist_imdb_tmdb_pair(type_, tmdb_id, imdb);
         }
-        g.insert(key, imdb.clone());
         imdb
     }
 
@@ -7010,17 +7946,13 @@ impl Shim {
         }
     }
 
-    /// SkipDB's outro from the cache, or — on the play read only — one bounded
-    /// synchronous lookup under the caller's remaining marker deadline. The deadline is
-    /// SHARED with IntroDB (3 s wall total, owned by the caller) but the two lookups run
-    /// IN PARALLEL (see the play-read marker block below): each gets the full remaining
-    /// budget as its own ceiling, and the read pays the slower of the two, not the sum.
+    /// SkipDB's outro from the cache, fetching under the caller's budget when one is
+    /// given. The play read passes budget 0 (cache only — a miss is appended live by
+    /// the player's poll once the background warm lands, instead of holding the open).
     /// A spent budget skips the fetch entirely WITHOUT caching a miss it did not earn
     /// (the next play gets a fresh budget). A fetch that times out or fails in transport
     /// likewise caches nothing — only a definitive HTTP 200 settles (see
     /// `CreditsCache::warm_sync_bounded`).
-    /// (The old async warm answered after the player had read its markers, losing the
-    /// credits button for that whole playback; sync-under-budget publishes it this read.)
     fn skipdb_credits(
         &self,
         ident: &Ident,
@@ -7066,19 +7998,15 @@ impl Shim {
     /// IntroDB answer from cache, or start ONE lookup for the kinds the file's chapters
     /// did not supply.
     ///
-    /// The play-path rule: the caller is a decision/play read
-    /// (`probe_index.is_some()`), which blocks once on the bounded GET so THIS read
-    /// already carries the marker (recap/intro/outro) — a playing item's markers are
-    /// read once, and the async ordering once left them empty. `budget_ms` is the
-    /// caller's remaining share of the shared 3 s marker WALL deadline (SkipDB runs in
-    /// parallel against the same deadline — see the play-read marker block below); zero
-    /// skips the fetch without caching a miss. A background warm may already lead this
-    /// key (movie detail open / episode click — see
-    /// [`warm_markers_background`](Self::warm_markers_background)): the bounded fetch
-    /// then JOINS that flight inside the same budget instead of duplicating the GET.
-    /// Cache hits and key-less titles log nothing: the per-call lines were pure volume
-    /// on a step that runs per detail open. The one cold-key `warming` line and
-    /// `fetch`'s own outcome line remain.
+    /// The play-path rule: the decision/play read passes budget 0 — cache hits only,
+    /// never a network leg — so a still-warming answer cannot hold the open; it lands
+    /// in the playing item through the player's streams poll instead. A positive
+    /// budget joins/starts the bounded fetch (the caches' single-flight claim keeps a
+    /// background warm — movie detail open / episode click, see
+    /// [`warm_markers_background`](Self::warm_markers_background) — from duplicating
+    /// the GET). Cache hits and key-less titles log nothing: the per-call lines were
+    /// pure volume on a step that runs per detail open. The one cold-key `warming`
+    /// line and `fetch`'s own outcome line remain.
     fn introdb_segments(
         &self,
         ident: &Ident,
@@ -7100,10 +8028,10 @@ impl Shim {
     /// Start the background IntroDB+SkipDB warm for one playable item — detached, so
     /// the read that triggers it (a movie/hero-episode detail open, or the episode
     /// click that opens the source picker) never waits on the network. The play
-    /// read later finds the stored body (parsed under the probed duration), or joins
-    /// the in-flight fetch inside its marker deadline (see `warm_bounded_with` in
-    /// the marker caches); a play with no prior warm (Continue Watching straight to
-    /// the player on a cold process) still sync-fetches under that same deadline.
+    /// read later finds the stored body (parsed under the probed duration) or reads
+    /// cache-only and lets the player's poll append the answer when it lands; a play
+    /// with no prior warm (Continue Watching straight to the player on a cold
+    /// process) kicks this same background warm instead of fetching inline.
     ///
     /// Claims are taken SYNCHRONOUSLY here (`try_claim_owned`): a repeat call (picker
     /// polls, detail re-opens) sees the key claimed/settled/warm-attempted and spawns
@@ -7134,7 +8062,7 @@ impl Shim {
         let skip = self
             .skipdb_target(ident, duration_ms)
             .filter(|(key, _)| {
-                self.skipdb.get(key).is_none() && !self.skipdb.warm_attempted(key)
+                self.skipdb.get(key).is_none() && !self.skipdb.warm_attempted(key, duration_ms)
             })
             .and_then(|(key, url)| self.skipdb.try_claim_owned(&key).map(|c| (c, key, url)));
         if intro.is_none() && skip.is_none() {
@@ -7148,9 +8076,8 @@ impl Shim {
             .spawn(move || {
                 let _guard = guard;
                 // Each leg gets its own 3 s ceiling, sequentially on this detached
-                // thread; the play read joins whichever leg it needs inside its own
-                // shared deadline. The claims move with the thread and release only
-                // after their bodies are stored.
+                // thread. The claims move with the thread and release only after
+                // their bodies are stored.
                 if let Some((claim, key, url)) = intro {
                     introdb.warm_background_with_claim(claim, key, url, duration_ms, 3_000);
                 }
@@ -7169,7 +8096,7 @@ impl Shim {
     /// skip even the `row()` duration lookup. Key computation needs only the ident
     /// (an IMDb join; `tt` episodes resolve locally, `tmdb:` joins hit the cached
     /// external-ids map).
-    fn marker_warm_pending(&self, ident: &Ident) -> bool {
+    fn marker_warm_pending(&self, ident: &Ident, duration_ms: i64) -> bool {
         let Some((imdb, season, episode)) = self.skipdb_key(ident) else {
             return false;
         };
@@ -7180,27 +8107,69 @@ impl Shim {
             && !self.introdb.warm_attempted(&key))
             || (self.skipdb.get(&key).is_none()
                 && !self.skipdb.is_claimed(&key)
-                && !self.skipdb.warm_attempted(&key))
+                && !self.skipdb.warm_attempted(&key, duration_ms))
     }
 
-    /// Whether IntroDB's CACHED answer already carries an outro — no network leg, no
-    /// key guessing beyond the guards `introdb_segments` applies. The play-read marker
-    /// block spawns its parallel SkipDB thread only when this is false: a cached
-    /// IntroDB outro settles the credits question without spending a second lookup.
-    fn introdb_cached_outro(&self, ident: &Ident, duration_ms: i64) -> bool {
-        if duration_ms <= 0 {
-            return false;
+    /// The crowd markers the caches can already answer, in the play row's shape, plus
+    /// whether both legs have settled (a settled empty counts: nothing more is coming).
+    /// Cache-only by construction (budget-0 reads): this is the `/nuvio/streams` poll's
+    /// late-marker answer, so it must never wait on the network either. Preference order
+    /// matches the play read: recap, intro, then credits (IntroDB's outro over SkipDB's).
+    fn cached_markers(&self, ident: &Ident, duration_ms: i64) -> (Vec<Value>, bool) {
+        let mut markers = Vec::new();
+        let intro_target = self.introdb_target(ident, duration_ms);
+        let skip_target = self.skipdb_target(ident, duration_ms);
+        if intro_target.is_none() && skip_target.is_none() {
+            // No duration or no IMDb join key: no lookup will ever run for this title.
+            return (markers, true);
         }
-        if matches!(ident, Ident::Title { type_, .. } if is_series(type_)) {
-            return false;
+        let seg = self.introdb_segments(ident, duration_ms, 0);
+        let mut outro: Option<(i64, i64)> = None;
+        if let Some(seg) = &seg {
+            if let Some((start, end)) = seg.recap {
+                markers.push(json!({
+                    "id": 0, "type": "recap",
+                    "startTimeOffset": start, "endTimeOffset": end,
+                    "final": false, "Attributes": {"id": 0, "version": 1}
+                }));
+            }
+            if let Some((start, end)) = seg.intro {
+                markers.push(json!({
+                    "id": 0, "type": "intro",
+                    "startTimeOffset": start, "endTimeOffset": end,
+                    "final": false, "Attributes": {"id": 0, "version": 1}
+                }));
+            }
+            outro = seg.outro;
         }
-        let Some((imdb, season, episode)) = self.skipdb_key(ident) else {
-            return false;
+        if outro.is_none() {
+            outro = self.skipdb_credits(ident, duration_ms, 0);
+        }
+        if let Some((start, end)) = outro {
+            markers.push(json!({
+                "id": 0, "type": "credits",
+                "startTimeOffset": start, "endTimeOffset": end,
+                "final": true, "Attributes": {"id": 0, "version": 1}
+            }));
+        }
+        let settled =
+            |key: &str, cached: &dyn Fn(&str) -> Option<Option<Vec<u8>>>, attempted: bool| {
+                cached(key).is_some() || attempted
+            };
+        let intro_settled = match &intro_target {
+            None => true,
+            Some((key, _)) => settled(key, &|k| self.introdb.get(k), self.introdb.warm_attempted(key)),
         };
-        let key = format!("{imdb}|{season:?}|{episode:?}");
-        self.introdb
-            .get_parsed(&key, duration_ms)
-            .is_some_and(|hit| hit.is_some_and(|s| s.outro.is_some()))
+        let credits_settled = outro.is_some()
+            || match &skip_target {
+                None => true,
+                Some((key, _)) => settled(
+                    key,
+                    &|k| self.skipdb.get(k),
+                    self.skipdb.warm_attempted(key, duration_ms),
+                ),
+            };
+        (markers, intro_settled && credits_settled)
     }
 
     fn slot(&self, rk: RatingKey, ident: &Ident) -> Option<Arc<StreamSlot>> {
@@ -7534,7 +8503,7 @@ impl Shim {
             len: st.streams.len(),
             runtime_secs,
             torrent_server: ts_owned.clone(),
-            engine_available: plx_stremio::sbengine::available(),
+            engine_available: plx_stremio::torrentengine::available(),
             audio_ok: audio.clone(),
         };
         let cached = st.rank_cache.as_ref().filter(|e| e.key == key).map(|e| e.ranked.clone());
@@ -7575,7 +8544,7 @@ impl Shim {
             }
         }
         if selected.is_none() {
-            let last = self.watch_sync.watch.get(rk).last_stream;
+            let last = self.picked_watch(rk).last_stream;
             Self::promote_last_stream(&mut out, last.as_ref(), false);
             // a Next handoff lands on a NEW ratingKey, so the per-item memory
             // above cannot help. Promote the source played for another episode of this series,
@@ -7610,9 +8579,25 @@ impl Shim {
 
     // ---- rows -------------------------------------------------------------------------------
 
-    /// Shim wrapper delegating to `WatchSync::watch_fields` (see there).
+    /// Shim wrapper delegating to `WatchSync::watch_fields` (see there), picking the
+    /// record by canonical key first: post-canonicalization writes land there, and a
+    /// legacy handed-key record is consulted only when the canonical record was
+    /// never viewed, so pre-canonicalization progress still shows on every surface.
     fn watch_fields(&self, row: &mut Value, rk: RatingKey) {
-        self.watch_sync.watch_fields(row, rk);
+        let w = self.picked_watch(rk);
+        self.watch_sync.watch_fields(row, &w);
+    }
+
+    /// Re-stamp a synthetic row's watch fields under its synthetic key: a row
+    /// built from a preview keyed differently must still carry the progress
+    /// recorded under the synthetic key, not another key's (or none).
+    fn restamp_synthetic_watch(&self, row: &mut Value, rk: RatingKey) {
+        if let Some(o) = row.as_object_mut() {
+            o.remove("viewOffset");
+            o.remove("viewCount");
+            o.remove("lastViewedAt");
+        }
+        self.watch_fields(row, rk);
     }
 
     fn preview_row(&self, p: &MetaPreview) -> Value {
@@ -7629,13 +8614,20 @@ impl Shim {
             type_: p.type_.clone(),
             id: p.id.clone(),
         });
+        self.preview_row_card_at(p, rk, remember)
+    }
+
+    /// [`Self::preview_row_card`] with the row's ratingKey already chosen. Synthetic
+    /// builders pass their synthetic key so building a related/collection/detail row
+    /// never interns a slot key for the `tmdb:<id>` preview id.
+    fn preview_row_card_at(&self, p: &MetaPreview, rk: RatingKey, remember: bool) -> Value {
         let series = is_series(&p.type_);
         let section = if series {
             SECTION_SHOWS
         } else {
             SECTION_MOVIES
         };
-        let poster = self.poster_url(&p.id, p.poster.as_deref());
+        let poster = self.poster_url(&p.type_, &p.id, p.poster.as_deref());
         // A catalog entry is thin: Cinemeta's `metas` carry a runtime, Nuvio's carry neither it nor
         // a rating. The title's own `meta` (asked when its detail page opened in this run) has
         // both, so a thin entry borrows them rather than leaving the card's Length and Age rating
@@ -7681,7 +8673,7 @@ impl Shim {
         });
         // The addon's title logo is PMS's `clearLogo`; `/photo/…?url=…/clearLogo` resolves it back
         // out of this row, so the heroes get real title art instead of the text fallback.
-        if let Some(logo) = p.logo.as_deref().filter(|logo| !logo.is_empty()) {
+        if let Some(logo) = p.logo.as_deref().filter(|logo| drawable_logo(logo)) {
             row["clearLogo"] = json!(logo);
         }
         if let Some(y) = year_of(p.release_info.as_deref()) {
@@ -7844,9 +8836,15 @@ impl Shim {
     /// addon's own `meta.logo`.
     fn enrich_appends(&self, type_: &str, id: &str) -> String {
         let meta = self.metas.get(type_, id);
-        let blank = |value: Option<&str>| value.is_none_or(|value| value.trim().is_empty());
+        // A stored vector wordmark is blank for this purpose: the decoder cannot draw it, so the
+        // `images` leg must still be requested — that is what lets `tmdb_fill` replace a cache
+        // entry the old writer poisoned with an SVG (see `drawable_logo`).
+        let logo_blank = meta
+            .as_ref()
+            .and_then(|meta| meta.logo.as_deref())
+            .is_none_or(|logo| logo.trim().is_empty() || !drawable_logo(logo));
         let mut legs = vec!["credits", "recommendations", "videos"];
-        if meta.as_ref().is_none_or(|meta| blank(meta.logo.as_deref())) {
+        if logo_blank {
             legs.push("images");
         }
         legs.join(",")
@@ -7872,25 +8870,55 @@ impl Shim {
         let (title_rk, type_, id) = match ident {
             Ident::Title { type_, id } => (rk, type_.clone(), id.clone()),
             Ident::Episode { series, .. } | Ident::Season { series, .. } => {
+                // A synthetic show's episodes are keyed by the IMDb series id, but the
+                // show's enrichment is persisted under its `tmdb:<id>` identity (the
+                // synthetic item read has no IMDb id to key by). Resolve that identity
+                // from the CACHED series meta first — on the play path the title key is
+                // always already interned by the leaf build, so an existing-key miss
+                // must not be the only road to it.
+                let tmdb_id = self.metas.get("series", &series)
+                    .and_then(|m| m.moviedb_id)
+                    .map(|n| format!("tmdb:{n}"));
                 match self.keys.existing_key_of(&Ident::Title {
                     type_: "series".into(),
                     id: series.clone(),
                 }) {
-                    Some(key) => (key, "series".into(), series.clone()),
-                    None => return,
+                    Some(key) => (key, "series".into(), tmdb_id.unwrap_or_else(|| series.clone())),
+                    None => match self.series_of(&series) {
+                        Some((key, m)) => (
+                            key,
+                            "series".into(),
+                            tmdb_id.unwrap_or_else(|| {
+                                m.moviedb_id
+                                    .map(|n| format!("tmdb:{n}"))
+                                    .unwrap_or_else(|| series.clone())
+                            }),
+                        ),
+                        None => return,
+                    },
                 }
             }
         };
-        // The network leg is budgeted and throttled: a complete cached enrichment
-        // applies for free, but a miss may pay TMDB only inside the play read's
+        // The canonical (IMDb) key: a synthetic or `tmdb:` identity reads the same
+        // record a catalog title wrote, and vice versa.
+        let id = self.canonical_key_for(&type_, &id);
+        // The network leg is budgeted and throttled: a cached enrichment carrying
+        // roles applies for free, but a miss may pay TMDB only inside the play read's
         // remaining budget and at most once a minute per title — a failing TMDB
         // must not tax every play attempt (and every fallback candidate) in full.
-        let cached = self.enrich.get(&type_, &id).is_some_and(|e| e.is_complete());
+        // Roles are this fill's whole job, so their presence — not the detail row's
+        // completeness (related shelf + videos + score) — is what gates the free path.
+        // A pre-wide-cast row (kept at ten) does not gate it: it takes the budgeted
+        // fetch below and converges to twenty like every other surface.
+        let cached = self.enrich.get(&type_, &id).is_some_and(|e| {
+            e.cast_wide
+                && e.roles.as_ref().and_then(Value::as_array).is_some_and(|a| !a.is_empty())
+        });
         if !cached {
             if budget_ms < 400 {
                 return;
             }
-            let key = (type_, id);
+            let key = (type_.clone(), id.clone());
             let mut attempts = self.role_fill_attempts.lock().unwrap_or_else(|e| e.into_inner());
             if attempts.get(&key).is_some_and(|at| at.elapsed() < Duration::from_secs(60)) {
                 return;
@@ -7902,7 +8930,18 @@ impl Shim {
         // SHOW's key for an episode) — neither belongs on a play row.
         let extras = row.get("Extras").cloned();
         let rating = row.get("Rating").cloned();
-        self.enrich_row(title_rk, row);
+        if cached {
+            // Apply the persisted roles directly: `enrich_row` only applies a COMPLETE
+            // row and otherwise goes to the network, which would tax the play read for
+            // cast that is already on disk (and, for a synthetic key, re-derive an ident
+            // the key table never held). The check above already resolved this title's
+            // `(type, id)`, synthetic or real.
+            if let Some(c) = self.enrich.get(&type_, &id) {
+                c.apply(row);
+            }
+        } else {
+            self.enrich_row(title_rk, row);
+        }
         match extras {
             Some(v) => row["Extras"] = v,
             None => {
@@ -7929,10 +8968,20 @@ impl Shim {
     /// falls back to the Cinemeta trailer and is retried next time, rather than freezing a
     /// transient failure for a month.
     fn enrich_row(&self, rk: RatingKey, row: &mut Value) {
-        let Some(Ident::Title { type_, id }) = self.keys.ident(rk) else {
+        // A synthetic (related) key is never written to the key table, so it resolves
+        // through `synthetic_ident` to its `tmdb:<id>` identity — the same row the
+        // synthetic item read persists. Without the fallback this whole function
+        // returned at once for related titles, leaving their play rows cast-less.
+        let real_ident = self.keys.ident(rk);
+        let synthetic = real_ident.is_none();
+        let Some(Ident::Title { type_, id }) = real_ident.or_else(|| synthetic_ident(rk)) else {
             return;
         };
-        if let Some(cached) = self.enrich.get(&type_, &id) {
+        // The canonical key is the IMDb id when one is known (an IMDb ident itself, or
+        // the permanently paired one for a `tmdb:` ident): every surface reads and
+        // writes the same record under it.
+        let canon_id = self.canonical_key_for(&type_, &id);
+        if let Some(cached) = self.enrich.get(&type_, &canon_id) {
             // A row written before the related shelf was kept has no recommendations in it: treat
             // it as incomplete and refresh it, so an upgraded install converges after one open.
             // a row written before the raw `videos` were kept is incomplete too —
@@ -7941,14 +8990,85 @@ impl Shim {
             // incomplete the same way; a fetched-without-vote row is complete (see
             // `Enrichment::is_complete`), so the refresh happens once, never per open.
             if cached.is_complete() {
+                // A synthetic-warmed header never learned the meta-only facts
+                // (certification, IMDb rating, wordmark): backfill them from the
+                // cached meta this caller already has, once, so the record stops
+                // diverging by which surface warmed it first.
+                let needs_backfill = cached.header.as_ref().is_some_and(|h| {
+                    h.certification.is_none()
+                        || h.imdb_rating.is_none()
+                        || h.logo.as_deref().is_none_or(|s| s.trim().is_empty() || !drawable_logo(s))
+                });
+                let cached = if needs_backfill {
+                    match self.metas.get(&type_, &canon_id) {
+                        // Only a real gain earns the clone + durable insert (and its
+                        // TTL reset): a meta missing the same fields must not turn
+                        // every detail open into a write.
+                        Some(m) if {
+                            let h = cached.header.as_ref().expect("needs_backfill implies a header");
+                            (h.certification.is_none() && m.certification.is_some())
+                                || (h.imdb_rating.is_none() && m.imdb_rating.is_some())
+                                || (h.logo.as_deref().is_none_or(|s| s.trim().is_empty() || !drawable_logo(s))
+                                    && m.logo.as_deref().is_some_and(|s| !s.trim().is_empty() && drawable_logo(s)))
+                        } => {
+                            let mut fixed = (*cached).clone();
+                            if let Some(hd) = &mut fixed.header {
+                                if hd.certification.is_none() {
+                                    hd.certification = m.certification.clone();
+                                }
+                                if hd.imdb_rating.is_none() {
+                                    hd.imdb_rating = m.imdb_rating.clone();
+                                }
+                                // Same rule as `backfill_header_from_cached_meta`: an undrawable
+                                // logo reads as missing, and only a drawable one may replace it.
+                                if hd.logo.as_deref().is_none_or(|s| s.trim().is_empty() || !drawable_logo(s)) {
+                                    hd.logo = m.logo.clone().filter(|s| !s.trim().is_empty() && drawable_logo(s));
+                                }
+                            }
+                            self.enrich.insert(&type_, &canon_id, fixed.clone());
+                            Arc::new(fixed)
+                        }
+                        _ => cached,
+                    }
+                } else {
+                    cached
+                };
                 cached.apply(row);
+                self.stamp_extras_from_cached_videos(rk, row, &cached);
                 return;
             }
         }
-        let series = is_series(&type_);
-        let Some(meta) = self.meta(&type_, &id) else {
-            return;
+        // Legacy alias: a complete row under the other id form (a `tmdb:` row for an
+        // IMDb title whose cached meta names its TMDB number) applies and backfills
+        // under the canonical key, so the two folders converge on first use.
+        let alias_id = if is_imdb_id(&id) {
+            self.metas.get(&type_, &id).and_then(|m| m.moviedb_id).map(|n| format!("tmdb:{n}"))
+        } else {
+            None
         };
+        if let Some(alias) = alias_id.filter(|a| a != &canon_id) {
+            if let Some(cached) = self.enrich.get(&type_, &alias) {
+                if cached.is_complete() {
+                    self.enrich.insert(&type_, &canon_id, (*cached).clone());
+                    self.enrich.remove(&type_, &alias);
+                    cached.apply(row);
+                    self.stamp_extras_from_cached_videos(rk, row, &cached);
+                    return;
+                }
+            }
+        }
+        let series = is_series(&type_);
+        // A synthetic title's TMDB id is in its key and it has no addon meta worth a
+        // live sweep: borrow the cached meta (if any) for the fills patch below and
+        // never call `meta()` for a `tmdb:<id>` here.
+        let meta: Option<Arc<Meta>> = if synthetic {
+            self.metas.get(&type_, &id)
+        } else {
+            self.meta(&type_, &id)
+        };
+        if !synthetic && meta.is_none() {
+            return;
+        }
         let Some(client) = TmdbClient::from_env() else {
             let candidates = self.trailer_candidates(rk, false);
             if !candidates.is_empty() {
@@ -7956,17 +9076,22 @@ impl Shim {
             }
             return;
         };
-        // an IMDb id maps to one TMDB id forever; persist any `/find` answer so a
-        // later open (or a restart) never pays that call again. The moviedb_id fast path and the
-        // fallback order inside the resolvers are unchanged.
-        let persistent = crate::shim_tmdb_ids::PersistentIdLookup::new(&client, self.store_arc());
-        let tmdb_id = match if series {
-            resolve_tmdb_series_id(&persistent, &id, meta.imdb_id.as_deref(), meta.moviedb_id)
+        let tmdb_id = if synthetic {
+            rk.synthetic_show_tmdb_id().or_else(|| rk.synthetic_tmdb_id())
         } else {
-            resolve_tmdb_movie_id(&persistent, &id, meta.imdb_id.as_deref(), meta.moviedb_id)
-        } {
-            Ok(id) => id,
-            Err(_) => None,
+            // an IMDb id maps to one TMDB id forever; persist any `/find` answer so a
+            // later open (or a restart) never pays that call again. The moviedb_id fast path and the
+            // fallback order inside the resolvers are unchanged.
+            let meta = meta.as_ref().expect("a real title's meta was required above");
+            let persistent = crate::shim_tmdb_ids::PersistentIdLookup::new(&client, self.store_arc());
+            match if series {
+                resolve_tmdb_series_id(&persistent, &id, meta.imdb_id.as_deref(), meta.moviedb_id)
+            } else {
+                resolve_tmdb_movie_id(&persistent, &id, meta.imdb_id.as_deref(), meta.moviedb_id)
+            } {
+                Ok(id) => id,
+                Err(_) => None,
+            }
         };
         let Some(tmdb_id) = tmdb_id else {
             let candidates = self.trailer_candidates(rk, false);
@@ -7975,6 +9100,16 @@ impl Shim {
             }
             return;
         };
+        // Both directions of the pairing are now known: persist them so every later
+        // surface resolves this title from disk alone.
+        let imdb_candidate = meta.as_ref()
+            .and_then(|m| m.imdb_id.clone())
+            .filter(|s| is_imdb_id(s))
+            .or_else(|| if is_imdb_id(&id) { Some(id.clone()) } else { None });
+        if let Some(imdb) = &imdb_candidate {
+            self.persist_imdb_tmdb_pair(&type_, tmdb_id, imdb);
+        }
+        let insert_id = imdb_candidate.clone().unwrap_or_else(|| canon_id.clone());
 
         let mut learned = Enrichment {
             tmdb_id,
@@ -7985,7 +9120,13 @@ impl Shim {
         // every trailer/teaser (`append_to_response=…,videos`). The old split
         // spent a second call per movie on `/movie/{id}/videos` just to pick
         // the first one; the shelf needs them all anyway.
-        let appends = self.enrich_appends(&type_, &id);
+        // A synthetic title asks for the TILE set its item read uses, so this fetch
+        // shares that download instead of paying for a second URL.
+        let appends = if synthetic {
+            DETAIL_APPENDS_TILE.to_string()
+        } else {
+            self.enrich_appends(&type_, &id)
+        };
         let mut fills: Vec<(&'static str, String)> = Vec::new();
         let videos = if series {
             match client.tv_details_with(tmdb_id, &appends) {
@@ -8002,6 +9143,15 @@ impl Shim {
                     learned.related = Some(RelatedSource::Shows(details.recommendations.results));
                     learned.score = details.show.vote_average;
                     learned.score_fetched = true;
+                    learned.cast_wide = true;
+                    learned.header = Some(header_from_show(
+                        &details.show,
+                        details.images.as_ref(),
+                        imdb_candidate.clone(),
+                        meta.as_ref().and_then(|m| m.certification.clone()),
+                        meta.as_ref().and_then(|m| m.imdb_rating.clone()),
+                        meta.as_ref().and_then(|m| m.logo.clone()),
+                    ));
                     details.videos
                 }
                 Err(_) => {
@@ -8024,7 +9174,16 @@ impl Shim {
                     learned.related = Some(RelatedSource::Movies(details.recommendations.results));
                     learned.score = details.movie.vote_average;
                     learned.score_fetched = true;
-                    learned.collection_ref = details.movie.belongs_to_collection;
+                    learned.cast_wide = true;
+                    learned.collection_ref = details.movie.belongs_to_collection.clone();
+                    learned.header = Some(header_from_movie(
+                        &details.movie,
+                        details.images.as_ref(),
+                        imdb_candidate.clone(),
+                        meta.as_ref().and_then(|m| m.certification.clone()),
+                        meta.as_ref().and_then(|m| m.imdb_rating.clone()),
+                        meta.as_ref().and_then(|m| m.logo.clone()),
+                    ));
                     details.videos
                 }
                 Err(_) => {
@@ -8036,23 +9195,27 @@ impl Shim {
         // Put the filled fields back into the meta cache: a later open (and every listing card
         // built from that meta) carries them without another TMDB request. The addon's own values
         // are never overwritten — only the blanks are.
+        // A synthetic title may have no cached meta to patch (its row came from TMDB
+        // alone); the fills still landed on this row above.
         if !fills.is_empty() {
-            let mut patched = (*meta).clone();
-            for (key, value) in &fills {
-                match *key {
-                    "summary" => patched.description = Some(value.clone()),
-                    "thumb" => patched.poster = Some(value.clone()),
-                    "art" => patched.background = Some(value.clone()),
-                    "clearLogo" => patched.logo = Some(value.clone()),
-                    _ => {}
+            if let Some(meta) = &meta {
+                let mut patched = (**meta).clone();
+                for (key, value) in &fills {
+                    match *key {
+                        "summary" => patched.description = Some(value.clone()),
+                        "thumb" => patched.poster = Some(value.clone()),
+                        "art" => patched.background = Some(value.clone()),
+                        "clearLogo" => patched.logo = Some(value.clone()),
+                        _ => {}
+                    }
                 }
-            }
-            // Preserve the fetched row's clock: this patch filled blanks, it
-            // did not revalidate the episode list, so re-stamping `now`
-            // would suppress a due series revalidation for 3 h.
-            match self.metas.row_at(&type_, &id) {
-                Some(at) => self.metas.insert_with_at(&type_, &id, Arc::new(patched), at),
-                None => self.metas.insert(&type_, &id, Arc::new(patched)),
+                // Preserve the fetched row's clock: this patch filled blanks, it
+                // did not revalidate the episode list, so re-stamping `now`
+                // would suppress a due series revalidation for 3 h.
+                match self.metas.row_at(&type_, &id) {
+                    Some(at) => self.metas.insert_with_at(&type_, &id, Arc::new(patched), at),
+                    None => self.metas.insert(&type_, &id, Arc::new(patched)),
+                }
             }
         }
         // keep the raw videos beside the rendered Extras. The `/extras` route
@@ -8070,7 +9233,11 @@ impl Shim {
             row["Extras"] = trailer_extras(rk, &candidates);
             // `row` keeps its Extras for the reply and `learned` keeps a copy for the
             // cache: both live after this call, so this one clone cannot be a move.
-            learned.extras = row.get("Extras").cloned();
+            // A synthetic title's Extras embed synthetic-parent clip keys, which must
+            // not be persisted onto the shared `tmdb:<id>` row a real title may apply.
+            if !synthetic {
+                learned.extras = row.get("Extras").cloned();
+            }
         }
         // Move (not clone) the videos into the cache row: every reader above borrowed
         // them, and `videos` is dead after this point.
@@ -8079,7 +9246,22 @@ impl Shim {
         // `preview_row` already put on this row (a no-vote answer emits nothing).
         crate::shim_store::merge_tmdb_rating(row, learned.score);
         if complete {
-            self.enrich.insert(&type_, &id, learned);
+            self.enrich.insert(&type_, &insert_id, learned);
+        }
+    }
+
+    /// Stamp the inline trailer `Extras` from a cached record's raw videos when the
+    /// record itself stores none — a synthetic-warmed record deliberately keeps
+    /// `extras: None` (its clip keys embed the synthetic parent), but a real title
+    /// resolving to that shared record must still get the Extras a fresh enrichment
+    /// would have stamped on this row, under this row's own key.
+    fn stamp_extras_from_cached_videos(&self, rk: RatingKey, row: &mut Value, rec: &Enrichment) {
+        if rec.extras.is_some() {
+            return;
+        }
+        let candidates = self.trailer_candidates_from_videos(rk, rec.videos.as_ref());
+        if !candidates.is_empty() {
+            row["Extras"] = trailer_extras(rk, &candidates);
         }
     }
 
@@ -8132,7 +9314,10 @@ impl Shim {
     /// `None`), `None` when there is no settled answer to cache — no client,
     /// no resolvable TMDB id, a failed call, or (host tests) no seam
     /// installed. Production is the `DETAIL_APPENDS_ENRICH` details call the
-    /// enrichment row would have paid for; tests swap in a counting fake.
+    /// enrichment row would have paid for — except a synthetic key, which asks
+    /// for the TILE set its item read uses, so the extras leg shares that one
+    /// TMDB download instead of paying for a second URL; tests swap in a
+    /// counting fake.
     fn fetch_tmdb_videos(
         &self,
         type_: &str,
@@ -8157,22 +9342,34 @@ impl Shim {
         {
             let _ = (type_, id);
             let client = TmdbClient::from_env()?;
+            // A synthetic key's TMDB id is in the key itself: resolve it before
+            // `meta()`. TMDB-native addons do declare `tmdb:`, but their answer can
+            // only redundantly name the id the key already carries — and a miss is
+            // never cached, so asking first taxed every extras call whose candidate
+            // cache had lapsed.
+            let synthetic_id = rk.synthetic_show_tmdb_id().or_else(|| rk.synthetic_tmdb_id());
+            let canon_id = self.canonical_key_for(type_, id);
             let tmdb_id = self
                 .enrich
-                .get(type_, id)
+                .get(type_, &canon_id)
                 .map(|enrich| enrich.tmdb_id)
+                .filter(|tmdb_id| *tmdb_id > 0)
+                .or_else(|| synthetic_id)
                 .or_else(|| self.meta(type_, id).and_then(|m| m.moviedb_id))
-                .or_else(|| rk.synthetic_show_tmdb_id())
-                .or_else(|| rk.synthetic_tmdb_id())
                 .or_else(|| tmdb_id(id, series))?;
+            let appends = if synthetic_id.is_some() {
+                DETAIL_APPENDS_TILE
+            } else {
+                DETAIL_APPENDS_ENRICH
+            };
             if series {
                 client
-                    .tv_details_with(tmdb_id, DETAIL_APPENDS_ENRICH)
+                    .tv_details_with(tmdb_id, appends)
                     .ok()
                     .map(|d| d.videos)
             } else {
                 client
-                    .movie_details_with(tmdb_id, DETAIL_APPENDS_ENRICH)
+                    .movie_details_with(tmdb_id, appends)
                     .ok()
                     .map(|d| d.videos)
             }
@@ -8231,7 +9428,8 @@ impl Shim {
             // unlike the network fallback it runs under test too.
             // Borrow the cached videos out of the shared `Arc<Enrichment>` instead of
             // cloning the whole TMDB videos answer per trailer ask.
-            let cached_enrich = self.enrich.get(&type_, &id);
+            let canon_id = self.canonical_key_for(&type_, &id);
+            let cached_enrich = self.enrich.get(&type_, &canon_id);
             // The TMDB-derived candidates, from (in order) the enrichment
             // row, the dedicated candidates cache, or one live fetch whose
             // settled answer is stored in that cache — so the shelf build,
@@ -8292,6 +9490,7 @@ impl Shim {
                             .trailer_streams
                             .iter()
                             .chain(&imdb_meta.trailers)
+                            .filter(|value| addon_video_wanted(value))
                             .filter_map(youtube_id)
                         {
                             push_candidate(&mut out, yid, "Official Trailer");
@@ -8313,6 +9512,9 @@ impl Shim {
         let mut out = Vec::new();
         if let Some(meta) = self.meta(type_, id) {
             for value in meta.trailer_streams.iter().chain(&meta.trailers) {
+                if !addon_video_wanted(value) {
+                    continue;
+                }
                 let Some(yid) = youtube_id(value) else { continue; };
                 let label = value
                     .get("name")
@@ -8346,6 +9548,9 @@ impl Shim {
         };
         if let Some(meta) = self.meta(&type_, &id) {
             for value in meta.trailer_streams.iter().chain(&meta.trailers) {
+                if !addon_video_wanted(value) {
+                    continue;
+                }
                 let Some(yid) = youtube_id(value) else { continue; };
                 let label = value
                     .get("name")
@@ -8358,15 +9563,73 @@ impl Shim {
         out
     }
 
-    /// The candidates the shelf may show: YouTube's anonymous age gate
-    /// (`LOGIN_REQUIRED`) is permanent for an id, so a blocked one is dropped
-    /// rather than offered as a tile that fails on OK.
-    fn playable_candidates(&self, parent: RatingKey) -> Vec<TrailerCandidate> {
+    /// The candidates the shelf may show.
+    ///
+    /// Every id the metadata named stays a tile, including one YouTube refused
+    /// anonymously. The refusal is remembered for six hours and the resolve walk
+    /// skips it without a network call, but the tile itself must stay: filtering
+    /// the blocked ids out changed the list under a page that had already drawn
+    /// it. Measured on the set with Goodfellas — the quality scan refused the
+    /// title's second and third trailers while resolving the first, `/extras`
+    /// then returned one row while the detail page still drew three cards, and a
+    /// press on either vanished card resolved nothing at all (no `/library/parts`
+    /// request in the log). A refused tile now substitutes on press instead
+    /// (`TrailerState::row_at`).
+    fn shelf_candidates(&self, parent: RatingKey) -> Vec<TrailerCandidate> {
         self.trailer_candidates(parent, true)
             .into_iter()
-            .filter(|candidate| !self.trailers.resolver.blocked(&candidate.youtube_id))
             .take(MAX_TRAILERS)
             .collect()
+    }
+
+    /// The title-search query the age-gate fallback uses, or empty when there is
+    /// no local name to search for.
+    ///
+    /// A real key reads the meta row the detail open already filled, so this
+    /// costs no network. A synthetic key's `tmdb:` id has no local meta row, so
+    /// it pays one addon fetch — but the caller only asks when the fallback is
+    /// actually running (every metadata trailer refused), never on a detail
+    /// open. Without it a synthetic title could not search at all, which is how
+    /// Saw 2's two gated chips failed silently on the set.
+    fn trailer_search_query(&self, parent: RatingKey) -> String {
+        // A synthetic SHOW is keyed by TMDB id, and an IMDb-keyed addon needs the
+        // external-id hop first — `synthetic_show_meta` is the repo's existing
+        // answer to that, so a show does not silently get no query.
+        let meta = match self.keys.ident(parent) {
+            Some(Ident::Title { type_, id }) => self.meta(&type_, &id),
+            // A season or episode names no trailer of its own.
+            Some(Ident::Season { .. }) | Some(Ident::Episode { .. }) => None,
+            None => match parent.synthetic_show_tmdb_id() {
+                Some(tmdb) => self.synthetic_show_meta(tmdb),
+                None => {
+                    let Some(Ident::Title { type_, id }) = synthetic_ident(parent) else {
+                        return String::new();
+                    };
+                    self.meta(&type_, &id)
+                }
+            },
+        };
+        let Some(meta) = meta else {
+            return String::new();
+        };
+        let name = meta.name.trim();
+        if name.is_empty() {
+            return String::new();
+        }
+        let year = meta
+            .release_info
+            .as_deref()
+            .or(meta.released.as_deref())
+            .unwrap_or("");
+        let year = year
+            .get(0..4)
+            .filter(|y| y.chars().all(|c| c.is_ascii_digit()))
+            .unwrap_or("");
+        if year.is_empty() {
+            format!("{name} trailer")
+        } else {
+            format!("{name} {year} trailer")
+        }
     }
 
     /// The beside-state deps the trailer publish path on `TrailerState`
@@ -8383,10 +9646,39 @@ impl Shim {
         self.trailers.set_reacher(r);
     }
 
+    /// Kick off the decipher boot prime (visitor token) on a background
+    /// thread, once per process. Boot calls this right after wiring the shim,
+    /// while the viewer is still on Home; the prime holds the decipher gate
+    /// only while priming, so a trailer click that somehow beats it queues
+    /// behind the prime and then rides the minted token. Failure is silent —
+    /// the first resolve refreshes the token itself.
+    pub fn prime_trailer_decipher(self: &Arc<Self>) {
+        if self
+            .trailers
+            .prime_started
+            .swap(true, std::sync::atomic::Ordering::SeqCst)
+        {
+            return;
+        }
+        let me = Arc::clone(self);
+        let spawned = std::thread::Builder::new()
+            .name("trailer-prime".into())
+            .spawn(move || {
+                let _guard = me.worker_guard();
+                me.trailers.resolver.prime();
+            });
+        if spawned.is_err() {
+            self.trailers
+                .prime_started
+                .store(false, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
     /// Start resolving the first trailer in the background as soon as the
     /// detail shelf is served. The screen commits its fetch at `COMMIT_S` (0.3 s), and
-    /// the resolve is the slow half (Node spawn, visitor fetch, player call,
-    /// tail checks); doing it here means the player's first Part request finds
+    /// the resolve is the slow half (player call, then the publish gate's
+    /// probe + tail reach; the visitor token is already primed at boot);
+    /// doing it here means the player's first Part request finds
     /// the MPD already in `trailer_dash` instead of waiting for it.
     ///
     /// Only the autoplay tile is warmed — though it may resolve several
@@ -8482,17 +9774,21 @@ impl Shim {
     /// Shim wrapper delegating to `TrailerState::best_row` with this
     /// shim's playable candidates (see there for the scan contract).
     fn trailer_row(&self, parent: RatingKey) -> Option<Value> {
-        let candidates = self.playable_candidates(parent);
+        let candidates = self.shelf_candidates(parent);
+        // Deferred: the query is only built when every candidate was refused, so
+        // a synthetic key's meta fetch is paid on the fallback path, not per Part.
+        let query = || self.trailer_search_query(parent);
         self.trailers
-            .best_row(&self.trailer_deps(), parent, &candidates)
+            .best_row(&self.trailer_deps(), parent, &candidates, &query)
     }
 
     /// Shim wrapper delegating to `TrailerState::row_at` with this shim's
     /// playable candidates (see there).
     fn trailer_row_at(&self, parent: RatingKey, index: usize) -> Option<Value> {
-        let candidates = self.playable_candidates(parent);
+        let candidates = self.shelf_candidates(parent);
+        let query = || self.trailer_search_query(parent);
         self.trailers
-            .row_at(&self.trailer_deps(), parent, index, &candidates)
+            .row_at(&self.trailer_deps(), parent, index, &candidates, &query)
     }
 
     /// Shim wrapper delegating to `TrailerState::publish_trailer` (see there).
@@ -8503,13 +9799,15 @@ impl Shim {
         index: usize,
         resolved: crate::shim_trailer::TrailerResolved,
         candidate: &TrailerCandidate,
-    ) -> Option<Value> {
+        deadline: std::time::Instant,
+    ) -> crate::shim_trailer::PublishOutcome {
         self.trailers.publish_trailer(
             &self.trailer_deps(),
             parent,
             index,
             resolved,
             candidate,
+            deadline,
         )
     }
 
@@ -8528,9 +9826,9 @@ impl Shim {
     /// Shelf rows plus the candidate list they were built from, so the
     /// `/extras` caller can hand that list to
     /// [`prefetch_trailer`](Self::prefetch_trailer) instead of asking
-    /// `playable_candidates` a second time on the same request.
+    /// `shelf_candidates` a second time on the same request.
     fn trailer_shelf_rows_counted(&self, parent: RatingKey) -> (Vec<Value>, Vec<TrailerCandidate>) {
-        let candidates = self.playable_candidates(parent);
+        let candidates = self.shelf_candidates(parent);
         let rows = candidates
             .iter()
             .enumerate()
@@ -8559,6 +9857,37 @@ impl Shim {
         (Response::json(&container(json!({"Metadata": rows}))), candidates)
     }
 
+    /// Fetch further TMDB recommendation pages (2, then 3) until the movie
+    /// survivors reach the shelf's ten or TMDB stops answering — a franchise
+    /// can fill most of page 1 (14 of Casino Royale's first 20 recommendations
+    /// are Bond films, leaving 6; page 2 completes the ten). A failed page
+    /// ends the walk with whatever the shelf already has: a short shelf is
+    /// still a shelf, never an error page.
+    fn top_up_related_movies(
+        &self,
+        client: &TmdbClient,
+        tmdb_id: u64,
+        excluded: &[u64],
+        seen: &mut std::collections::HashSet<u64>,
+        survivors: &mut Vec<TmdbMovie>,
+    ) {
+        if tmdb_id == 0 {
+            return;
+        }
+        for page in 2..=3u32 {
+            if survivors.len() >= 10 {
+                break;
+            }
+            let Ok(movies) = client.recommendations_page(tmdb_id, page) else {
+                break;
+            };
+            if movies.is_empty() {
+                break;
+            }
+            survivors.extend(related_survivor_movies(&movies, excluded, seen));
+        }
+    }
+
     fn related_hub(&self, rk: RatingKey) -> Response {
         // A synthetic key or a title ident decides the kind; anything else has no hub.
         let series = rk.synthetic_show_tmdb_id().is_some()
@@ -8582,29 +9911,86 @@ impl Shim {
         // A title this shim enriched before answers its shelf from the persisted enrichment — no
         // TMDB call, and no key needed. The rows are still rebuilt through the normal builders,
         // because building one is what registers the fallback key a click on that card needs.
-        if let Some(Ident::Title { type_, id }) = self.keys.ident(rk) {
+        // A synthetic key resolves through `synthetic_ident` and the canonical key
+        // (its IMDb id when paired) to the same record its item read persists (see
+        // `remember_synthetic_*_enrichment`), so a related title's shelf is a disk
+        // hit on every later open, like a catalog title's.
+        let enrich_key = match self.keys.ident(rk).or_else(|| synthetic_ident(rk)) {
+            Some(Ident::Title { type_, id }) => {
+                let key = self.canonical_key_for(&type_, &id);
+                Some((type_, key))
+            }
+            _ => None,
+        };
+        if let Some((type_, id)) = enrich_key {
             if let Some(cached) = self.enrich.get(&type_, &id) {
                 if let Some(source) = &cached.related {
+                    // The franchise first: Related is capped at ten AFTER the page's own
+                    // collection members (and the page itself) are removed, so a franchise
+                    // title — whose TMDB recommendations are mostly the franchise itself —
+                    // still fills the shelf. Taking ten first and letting the page dedup
+                    // afterwards left franchise titles with 0-4 tiles (measured on Bond).
+                    // Its films are attached by the fresh path below (and reattached here
+                    // when an older entry only kept the reference), so the next open
+                    // builds the shelf from disk too.
+                    let parts = cached.collection.clone().or_else(|| {
+                        cached.collection_ref.as_ref().and_then(|collection| {
+                            self.tmdb_collection(collection.id).map(|parts| {
+                                self.remember_collection(&parts);
+                                self.enrich.remember_collection(&type_, &id, &parts);
+                                parts
+                            })
+                        })
+                    });
+                    let mut excluded: Vec<u64> = vec![cached.tmdb_id];
+                    if let Some(parts) = &parts {
+                        excluded.extend(parts.parts.iter().map(|movie| movie.id));
+                    }
                     let (kind, rows): (&str, Vec<Value>) = match source {
-                        RelatedSource::Movies(movies) => (
-                            "movie",
-                            movies
-                                .iter()
-                                .filter(|movie| {
-                                    movie.id > 0
-                                        && movie.id
-                                            <= i64::MAX as u64 - TMDB_FALLBACK_KEY_BASE.0 as u64
-                                })
-                                .take(10)
-                                .map(|movie| self.tmdb_recommendation_row(movie))
-                                .collect(),
-                        ),
+                        RelatedSource::Movies(movies) => {
+                            let mut seen = std::collections::HashSet::new();
+                            let mut survivors =
+                                related_survivor_movies(movies, &excluded, &mut seen);
+                            // Page 1 alone can leave a franchise title short of ten
+                            // non-members; top up from TMDB's next pages and keep them
+                            // beside the shelf they completed, so later opens are
+                            // disk-only again. No client (unconfigured TMDB) simply
+                            // serves the short shelf.
+                            if survivors.len() < 10 {
+                                if let Some(client) = TmdbClient::from_env() {
+                                    let before = survivors.len();
+                                    self.top_up_related_movies(
+                                        &client,
+                                        cached.tmdb_id,
+                                        &excluded,
+                                        &mut seen,
+                                        &mut survivors,
+                                    );
+                                    if survivors.len() > before {
+                                        self.enrich.remember_related_movies(
+                                            &type_,
+                                            &id,
+                                            &survivors[before..],
+                                        );
+                                    }
+                                }
+                            }
+                            (
+                                "movie",
+                                survivors
+                                    .iter()
+                                    .take(10)
+                                    .map(|movie| self.tmdb_recommendation_row(movie))
+                                    .collect(),
+                            )
+                        }
                         RelatedSource::Shows(shows) => (
                             "show",
                             shows
                                 .iter()
                                 .filter(|show| {
                                     show.id > 0
+                                        && show.id != cached.tmdb_id
                                         && show.id <= i64::MAX as u64 - TMDB_SHOW_KEY_BASE.0 as u64
                                 })
                                 .take(10)
@@ -8613,22 +9999,14 @@ impl Shim {
                         ),
                     };
                     let mut hubs = vec![related_hub_json(kind, rows)];
-                    // The franchise shelf. Its films are attached by the fresh path below (and
-                    // reattached here when an older entry only kept the reference), so the next
-                    // open builds it from disk too.
-                    if let Some(parts) = cached.collection.as_ref() {
+                    if let Some(parts) = &parts {
                         self.remember_collection(parts);
-                        hubs.extend(self.collection_hub_json(parts, cached.tmdb_id, &parts.name));
-                    } else if let Some(collection) = &cached.collection_ref {
-                        if let Some(parts) = self.tmdb_collection(collection.id) {
-                            self.remember_collection(&parts);
-                            hubs.extend(self.collection_hub_json(
-                                &parts,
-                                cached.tmdb_id,
-                                &collection.name,
-                            ));
-                            self.enrich.remember_collection(&type_, &id, &parts);
-                        }
+                        let fallback = cached
+                            .collection_ref
+                            .as_ref()
+                            .map(|collection| collection.name.as_str())
+                            .unwrap_or(&parts.name);
+                        hubs.extend(self.collection_hub_json(parts, cached.tmdb_id, fallback));
                     }
                     return Response::json(&container(json!({"Hub": hubs})));
                 }
@@ -8662,10 +10040,12 @@ impl Shim {
         };
         // The same append rule as `enrich_row`, from the same cached meta: identical URLs mean the
         // item read and this shelf share ONE TMDB request, whether or not the enrichment landed
-        // first. A synthetic key has no addon meta and asks for the whole enrich set.
+        // first. A synthetic key has no addon meta; it asks for the TILE set its item read
+        // (`movie_details`/`tv_details` defaults) already used, so the two parallel legs share
+        // one download instead of paying for two different URLs.
         let appends = match self.keys.ident(rk) {
             Some(Ident::Title { type_, id }) => self.enrich_appends(&type_, &id),
-            _ => DETAIL_APPENDS_ENRICH.to_string(),
+            _ => DETAIL_APPENDS_TILE.to_string(),
         };
         let (rows, collection_hub): (Vec<Value>, Option<Value>) = if series {
             let details = match client.tv_details_with(tmdb_id, &appends) {
@@ -8684,7 +10064,11 @@ impl Shim {
                 .results
                 .iter()
                 .filter(|show| {
-                    show.id > 0 && show.id <= i64::MAX as u64 - TMDB_SHOW_KEY_BASE.0 as u64
+                    // The page itself never tiles its own Related row; filtered
+                    // before the cap for the same reason as the movie branch.
+                    show.id > 0
+                        && show.id != tmdb_id
+                        && show.id <= i64::MAX as u64 - TMDB_SHOW_KEY_BASE.0 as u64
                 })
                 .take(10)
                 .map(|show| self.tmdb_show_recommendation_row(show))
@@ -8702,17 +10086,34 @@ impl Shim {
                     );
                 }
             };
-            let rows = details
-                .recommendations
-                .results
+            // The franchise before the rows, for the cached path's reason: its
+            // member ids (and this film's own) are removed BEFORE the ten-cap,
+            // so the shelf shows ten non-members whenever TMDB listed ten.
+            let (hub, mut excluded) = match self.collection_hub(rk, &details, &client) {
+                Some((hub, members)) => (Some(hub), members),
+                None => (None, Vec::new()),
+            };
+            excluded.push(tmdb_id);
+            let mut seen = std::collections::HashSet::new();
+            let mut survivors = related_survivor_movies(
+                &details.recommendations.results,
+                &excluded,
+                &mut seen,
+            );
+            if survivors.len() < 10 {
+                // Not persisted here: this path runs precisely when no enrichment
+                // row (or no related list in it) exists yet for
+                // `remember_related_movies` to append to, and `enrich_row`'s own
+                // learning lands the page-1 row separately. The next opens take
+                // the cached path, whose top-up does persist — a first-ever open
+                // may therefore pay pages 2-3 twice, never more.
+                self.top_up_related_movies(&client, tmdb_id, &excluded, &mut seen, &mut survivors);
+            }
+            let rows = survivors
                 .iter()
-                .filter(|movie| {
-                    movie.id > 0 && movie.id <= i64::MAX as u64 - TMDB_FALLBACK_KEY_BASE.0 as u64
-                })
                 .take(10)
                 .map(|movie| self.tmdb_recommendation_row(movie))
                 .collect();
-            let hub = self.collection_hub(rk, &details, &client);
             (rows, hub)
         };
         let mut hubs = vec![related_hub_json(kind, rows)];
@@ -8730,12 +10131,14 @@ impl Shim {
     /// app's collection store resolves; the franchise itself is kept in `tmdb_state.collections` so
     /// the heading's page (`/library/sections/{s}/collections` → header → children) answers
     /// without a second TMDB round trip.
+    /// The hub plus the franchise's TMDB member ids: the caller removes those
+    /// ids from Related before its cap (see `related_hub`).
     fn collection_hub(
         &self,
         rk: RatingKey,
         details: &TmdbMovieDetails,
         client: &TmdbClient,
-    ) -> Option<Value> {
+    ) -> Option<(Value, Vec<u64>)> {
         let collection = details
             .movie
             .belongs_to_collection
@@ -8744,12 +10147,15 @@ impl Shim {
         let parts = client.collection_details(collection.id).ok()?;
         self.remember_collection(&parts);
         // Attach the films to the persisted enrichment, so the next open builds this shelf from
-        // disk instead of asking TMDB again.
-        if let Some(Ident::Title { type_, id }) = self.keys.ident(rk) {
-            self.enrich.remember_collection(&type_, &id, &parts);
+        // disk instead of asking TMDB again. A synthetic key attaches under its canonical
+        // (IMDb) key, the record its item read persists.
+        if let Some(Ident::Title { type_, id }) = self.keys.ident(rk).or_else(|| synthetic_ident(rk)) {
+            let key = self.canonical_key_for(&type_, &id);
+            self.enrich.remember_collection(&type_, &key, &parts);
         }
         let hub = self.collection_hub_json(&parts, details.movie.id, &collection.name)?;
-        Some(hub)
+        let members = parts.parts.iter().map(|movie| movie.id).collect();
+        Some((hub, members))
     }
 
     /// The shelf itself, from the franchise TMDB returned: **PURE**, so the two things that can be
@@ -8941,12 +10347,13 @@ impl Shim {
             release_info: movie.release_date.clone(),
             ..MetaPreview::default()
         };
-        let mut row = self.preview_row_card(&preview, false);
+        // `thumb` is final from `preview_row_card_at`: `poster_url` rewrites the
+        // `tmdb:` preview id to its PostersPlus TMDB form and registers the
+        // TMDB poster above as the fetch fallback.
+        let mut row = self.preview_row_card_at(&preview, fallback_key, false);
         row["ratingKey"] = json!(fallback_key.to_string());
         row["key"] = json!(format!("/library/metadata/{fallback_key}"));
-        if let Some(poster) = poster {
-            row["thumb"] = json!(poster);
-        }
+        self.restamp_synthetic_watch(&mut row, fallback_key);
         row
     }
 
@@ -8999,6 +10406,17 @@ impl Shim {
             calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             return Some(row);
         }
+        // The canonical record on disk answers first (photo art and the timeline
+        // snapshot stay available with no TMDB key); the live fetch is the fallback.
+        if let Some(tmdb_id) = rk.synthetic_show_tmdb_id() {
+            if let Some(row) = self.synthetic_cached_row(rk, "series", tmdb_id) {
+                return Some(row);
+            }
+        } else if let Some(tmdb_id) = rk.synthetic_tmdb_id() {
+            if let Some(row) = self.synthetic_cached_row(rk, "movie", tmdb_id) {
+                return Some(row);
+            }
+        }
         let client = TmdbClient::from_env()?;
         if let Some(tmdb_id) = rk.synthetic_show_tmdb_id() {
             let details = client.tv_details(tmdb_id).ok()?;
@@ -9006,6 +10424,148 @@ impl Shim {
         }
         let details = client.movie_details(rk.synthetic_tmdb_id()?).ok()?;
         Some(self.tmdb_details_row(&details, rk))
+    }
+
+    /// Persist a synthetic movie's canonical record — enrichment plus display header —
+    /// under its IMDb id when one resolves (else the legacy `tmdb:<id>` key), the same
+    /// row `enrich_row` writes for a catalog title (`shim_pms.rs::enrich_row`). Learned
+    /// from the details answer the item read already paid for, so no second TMDB call
+    /// is spent. Until this existed a synthetic key could never populate the canonical
+    /// cache: its shelf, trailer candidates, cast fill and (after a restart) its own
+    /// item row re-asked TMDB on every open, while a catalog title answered from disk.
+    fn remember_synthetic_movie_enrichment(&self, tmdb_id: u64, details: &TmdbMovieDetails, row: &Value, imdb_id: Option<&str>) {
+        // The canonical key is the IMDb id when resolved; a title TMDB has no IMDb
+        // id for keeps the legacy `tmdb:<id>` key (nothing canonical can be named).
+        let id = imdb_id.map(str::to_string).unwrap_or_else(|| format!("tmdb:{tmdb_id}"));
+        let existing = self.enrich.get("movie", &id);
+        // Fallback logo source for a TMDB answer that named none: the cached meta's
+        // wordmark for this same title (see `cached_meta_logo`).
+        let meta_logo = self.cached_meta_logo("movie", tmdb_id, imdb_id);
+        let incoming_logo = tmdb_logo(details.images.as_ref()).or_else(|| meta_logo.clone());
+        // `enrich_row` parity: a complete persisted row carrying a header is left
+        // alone, so a franchise `collection` attached by the related read survives
+        // and the row's TTL is not reset by every detail open. (Re-inserting
+        // unconditionally wiped the attached collection whenever the item leg landed
+        // after the attach; a header-less row still refreshes once to gain one.)
+        // One exception: a header that froze WITHOUT a logo heals when this answer
+        // carries one — otherwise the first surface to warm the record decides the
+        // wordmark for its whole TTL and later synthetic opens draw text.
+        if let Some(e) = existing.as_ref().filter(|e| e.is_complete() && e.header.is_some()) {
+            let header_missing_logo = e
+                .header
+                .as_ref()
+                .is_some_and(|h| h.logo.as_deref().is_none_or(|s| s.trim().is_empty() || !drawable_logo(s)));
+            if header_missing_logo {
+                if let Some(logo) = &incoming_logo {
+                    let mut healed = (**e).clone();
+                    if let Some(hd) = &mut healed.header {
+                        hd.logo = Some(logo.clone());
+                    }
+                    // Keep a collection attached in parallel since `existing` was
+                    // read (mirrors the carry-over reads below).
+                    if healed.collection.is_none() {
+                        if let Some(current) = self.enrich.get("movie", &id) {
+                            healed.collection = current.collection.clone();
+                        }
+                    }
+                    self.enrich.insert("movie", &id, healed);
+                }
+            }
+            // The canonical record supersedes any legacy `tmdb:` twin: drop it so the
+            // two folders cannot drift apart as separate copies.
+            if imdb_id.is_some() {
+                self.enrich.remove("movie", &format!("tmdb:{tmdb_id}"));
+            }
+            return;
+        }
+        // Carry an attached franchise over from the target row — or, when the target
+        // has none, from the legacy `tmdb:` twin it is about to supersede (the removal
+        // below would otherwise delete the only copy before the shelf re-attaches).
+        let legacy_collection = |e: &Enrichment| match (&e.collection_ref, &details.movie.belongs_to_collection) {
+            (Some(old), Some(new)) if old.id == new.id => e.collection.clone(),
+            _ => None,
+        };
+        let collection = existing.as_ref().and_then(|e| legacy_collection(e))
+            .or_else(|| self.enrich.get("movie", &format!("tmdb:{tmdb_id}")).and_then(|e| legacy_collection(&e)));
+        self.store_tmdb_candidates("movie", &format!("tmdb:{tmdb_id}"), video_candidates(details.videos.as_ref()));
+        self.enrich.insert(
+            "movie",
+            &id,
+            Enrichment {
+                tmdb_id,
+                header: Some(header_from_movie(&details.movie, details.images.as_ref(), imdb_id.map(str::to_string), None, None, meta_logo)),
+                // An empty cast array must not be stored: applied to a same-title addon
+                // row it would erase real cast names. No `extras`: the synthetic row's
+                // embed synthetic-parent clip keys, and no synthetic reader applies them.
+                roles: match row.get("Role") {
+                    Some(r) if r.as_array().is_some_and(|a| !a.is_empty()) => Some(r.clone()),
+                    _ => None,
+                },
+                videos: details.videos.clone(),
+                related: Some(RelatedSource::Movies(details.recommendations.results.clone())),
+                collection_ref: details.movie.belongs_to_collection.clone(),
+                collection,
+                score: details.movie.vote_average,
+                score_fetched: true,
+                cast_wide: true,
+                ..Default::default()
+            },
+        );
+        if imdb_id.is_some() {
+            self.enrich.remove("movie", &format!("tmdb:{tmdb_id}"));
+        }
+    }
+
+    /// The show twin of [`Self::remember_synthetic_movie_enrichment`], under the
+    /// show's IMDb id when resolved (else the legacy `tmdb:<id>` key).
+    fn remember_synthetic_show_enrichment(&self, tmdb_id: u64, details: &TmdbShowDetails, row: &Value, imdb_id: Option<&str>) {
+        let id = imdb_id.map(str::to_string).unwrap_or_else(|| format!("tmdb:{tmdb_id}"));
+        // Same complete-plus-header guard as the movie twin (and legacy-twin cleanup),
+        // including the logo-heal: a frozen logo-less header gains this answer's logo.
+        let meta_logo = self.cached_meta_logo("series", tmdb_id, imdb_id);
+        let incoming_logo = tmdb_logo(details.images.as_ref()).or_else(|| meta_logo.clone());
+        if let Some(e) = self.enrich.get("series", &id).filter(|e| e.is_complete() && e.header.is_some()) {
+            let header_missing_logo = e
+                .header
+                .as_ref()
+                .is_some_and(|h| h.logo.as_deref().is_none_or(|s| s.trim().is_empty() || !drawable_logo(s)));
+            if header_missing_logo {
+                if let Some(logo) = &incoming_logo {
+                    let mut healed = (*e).clone();
+                    if let Some(hd) = &mut healed.header {
+                        hd.logo = Some(logo.clone());
+                    }
+                    self.enrich.insert("series", &id, healed);
+                }
+            }
+            if imdb_id.is_some() {
+                self.enrich.remove("series", &format!("tmdb:{tmdb_id}"));
+            }
+            return;
+        }
+        self.store_tmdb_candidates("series", &format!("tmdb:{tmdb_id}"), video_candidates(details.videos.as_ref()));
+        self.enrich.insert(
+            "series",
+            &id,
+            Enrichment {
+                tmdb_id,
+                header: Some(header_from_show(&details.show, details.images.as_ref(), imdb_id.map(str::to_string), None, None, meta_logo)),
+                // See the movie twin: no empty cast array, no synthetic-keyed extras.
+                roles: match row.get("Role") {
+                    Some(r) if r.as_array().is_some_and(|a| !a.is_empty()) => Some(r.clone()),
+                    _ => None,
+                },
+                videos: details.videos.clone(),
+                related: Some(RelatedSource::Shows(details.recommendations.results.clone())),
+                score: details.show.vote_average,
+                score_fetched: true,
+                cast_wide: true,
+                ..Default::default()
+            },
+        );
+        if imdb_id.is_some() {
+            self.enrich.remove("series", &format!("tmdb:{tmdb_id}"));
+        }
     }
 
     /// Auto-fetch addon streams for a synthetic movie when its detail page opens.
@@ -9050,12 +10610,10 @@ impl Shim {
             release_info: show.first_air_date.clone(),
             ..MetaPreview::default()
         };
-        let mut row = self.preview_row_card(&preview, false);
+        // `thumb` is final from `preview_row_card_at` (see `poster_url`).
+        let mut row = self.preview_row_card_at(&preview, fallback_key, false);
         row["ratingKey"] = json!(fallback_key.to_string());
         row["key"] = json!(format!("/library/metadata/{fallback_key}"));
-        if let Some(poster) = preview.poster {
-            row["thumb"] = json!(poster);
-        }
         row
     }
 
@@ -9072,7 +10630,7 @@ impl Shim {
             genres: show.genres.iter().map(|genre| genre.name.clone()).collect(),
             ..MetaPreview::default()
         };
-        let mut row = self.preview_row_card(&preview, false);
+        let mut row = self.preview_row_card_at(&preview, rk, false);
         row["ratingKey"] = json!(rk.to_string());
         row["key"] = json!(format!("/library/metadata/{rk}"));
         set_roles(&mut row, &details.credits.cast);
@@ -9086,6 +10644,10 @@ impl Shim {
         }
         if let Some(logo) = tmdb_logo(details.images.as_ref()) {
             row["clearLogo"] = json!(logo);
+        } else if let Some(logo) = self.cached_meta_logo("series", show.id, None) {
+            // TMDB named no wordmark: the cached meta's logo is this title's own
+            // catalog wordmark, so a synthetic open draws the same hero art.
+            row["clearLogo"] = json!(logo);
         }
         // A synthetic row has no addon meta behind it, so TMDB's own vote is its audience score.
         crate::shim_store::merge_tmdb_rating(&mut row, show.vote_average);
@@ -9097,6 +10659,109 @@ impl Shim {
             row["Extras"] = trailer_extras(rk, &candidates);
         }
         row
+    }
+
+    /// A synthetic movie row assembled from its canonical record (header + enrichment)
+    /// instead of a live TMDB details answer — field-for-field what
+    /// `tmdb_details_row` derives from that answer, stamped with the caller's key.
+    fn build_cached_movie_row(&self, rk: RatingKey, header: &TitleHeader, rec: &Enrichment) -> Value {
+        let preview = MetaPreview {
+            id: format!("tmdb:{}", rec.tmdb_id),
+            type_: "movie".into(),
+            name: header.title.clone(),
+            poster: header.poster.clone(),
+            background: header.backdrop.clone(),
+            description: header.overview.clone(),
+            release_info: header.release_date.clone(),
+            genres: header.genres.clone(),
+            logo: header.logo.clone().filter(|s| !s.trim().is_empty() && drawable_logo(s)),
+            imdb_rating: header.imdb_rating.clone(),
+            certification: header.certification.clone(),
+            ..MetaPreview::default()
+        };
+        let mut row = self.preview_row_card_at(&preview, rk, false);
+        row["ratingKey"] = json!(rk.to_string());
+        row["key"] = json!(format!("/library/metadata/{rk}"));
+        if let Some(roles) = &rec.roles {
+            row["Role"] = roles.clone();
+        }
+        row["duration"] = json!(if header.runtime_ms > 0 { header.runtime_ms } else { DEFAULT_MOVIE_MS });
+        if let Some(date) = date_of(header.release_date.as_deref()) {
+            row["originallyAvailableAt"] = json!(date);
+        }
+        crate::shim_store::merge_tmdb_rating(&mut row, rec.score);
+        let candidates = self.trailer_candidates_from_videos(rk, rec.videos.as_ref());
+        if !candidates.is_empty() {
+            row["Extras"] = trailer_extras(rk, &candidates);
+        }
+        self.restamp_synthetic_watch(&mut row, rk);
+        row
+    }
+
+    /// The show twin of [`Self::build_cached_movie_row`], mirroring
+    /// `tmdb_show_details_row` (episode default duration, no detail-level watch stamp).
+    fn build_cached_show_row(&self, rk: RatingKey, header: &TitleHeader, rec: &Enrichment) -> Value {
+        let preview = MetaPreview {
+            id: format!("tmdb:{}", rec.tmdb_id),
+            type_: "series".into(),
+            name: header.title.clone(),
+            poster: header.poster.clone(),
+            background: header.backdrop.clone(),
+            description: header.overview.clone(),
+            release_info: header.release_date.clone(),
+            genres: header.genres.clone(),
+            logo: header.logo.clone().filter(|s| !s.trim().is_empty() && drawable_logo(s)),
+            imdb_rating: header.imdb_rating.clone(),
+            certification: header.certification.clone(),
+            ..MetaPreview::default()
+        };
+        let mut row = self.preview_row_card_at(&preview, rk, false);
+        row["ratingKey"] = json!(rk.to_string());
+        row["key"] = json!(format!("/library/metadata/{rk}"));
+        if let Some(roles) = &rec.roles {
+            row["Role"] = roles.clone();
+        }
+        row["duration"] = json!(DEFAULT_EPISODE_MS);
+        if let Some(date) = date_of(header.release_date.as_deref()) {
+            row["originallyAvailableAt"] = json!(date);
+        }
+        crate::shim_store::merge_tmdb_rating(&mut row, rec.score);
+        let candidates = self.trailer_candidates_from_videos(rk, rec.videos.as_ref());
+        if !candidates.is_empty() {
+            row["Extras"] = trailer_extras(rk, &candidates);
+        }
+        row
+    }
+
+    /// The canonical-record fast path for a synthetic detail open: `Some(row)` when the
+    /// title's canonical record carries a header, built and stamped for this key with
+    /// no fetch on the response path (the background facts fill the preview builder
+    /// may spawn is parity with the live builders). The IMDb map is seeded from the
+    /// header so the caller's marker warm resolves its join key without a live call.
+    fn synthetic_cached_row(&self, rk: RatingKey, kind: &str, tmdb_id: u64) -> Option<Value> {
+        let rec = self.canonical_record(kind, tmdb_id)?;
+        // A synthetic-warmed header never learned the meta-only facts: gain them
+        // from the cached meta now (persisted), so this surface draws the same
+        // wordmark/certification/rating a catalog open of the same title draws.
+        let rec = self.backfill_header_from_cached_meta(kind, tmdb_id, rec);
+        // A record persisted while cast was capped at ten must not answer a
+        // synthetic open either: serving it here would keep the narrow cast
+        // until a catalog open happened to refresh it. Returning None sends
+        // the caller down its live-fetch branch, whose
+        // `remember_synthetic_*_enrichment` rebuilds the row wide (its guard
+        // requires a complete record, so the narrow one never blocks it).
+        if !rec.cast_wide {
+            return None;
+        }
+        let header = rec.header.as_ref()?;
+        if let Some(imdb) = &header.imdb_id {
+            self.seed_imdb_cache(kind, tmdb_id, imdb);
+        }
+        Some(if kind == "series" {
+            self.build_cached_show_row(rk, header, &rec)
+        } else {
+            self.build_cached_movie_row(rk, header, &rec)
+        })
     }
 
     fn tmdb_details_row(&self, details: &TmdbMovieDetails, rk: RatingKey) -> Value {
@@ -9121,16 +10786,17 @@ impl Shim {
                 .collect(),
             ..MetaPreview::default()
         };
-        let mut row = self.preview_row_card(&preview, false);
+        let mut row = self.preview_row_card_at(&preview, rk, false);
         row["ratingKey"] = json!(rk.to_string());
         row["key"] = json!(format!("/library/metadata/{rk}"));
+        // The same twenty-billed cap `set_roles` applies (see there).
         row["Role"] = Value::Array(
             details
                 .credits
                 .cast
                 .iter()
                 .filter_map(tmdb_role)
-                .take(10)
+                .take(20)
                 .collect(),
         );
         row["Genre"] = tags(&preview.genres, false);
@@ -9147,6 +10813,10 @@ impl Shim {
         }
         if let Some(logo) = tmdb_logo(details.images.as_ref()) {
             row["clearLogo"] = json!(logo);
+        } else if let Some(logo) = self.cached_meta_logo("movie", movie.id, None) {
+            // TMDB named no wordmark: the cached meta's logo is this title's own
+            // catalog wordmark, so a synthetic open draws the same hero art.
+            row["clearLogo"] = json!(logo);
         }
         // A synthetic row has no addon meta behind it, so TMDB's own vote is its audience score.
         crate::shim_store::merge_tmdb_rating(&mut row, movie.vote_average);
@@ -9154,6 +10824,7 @@ impl Shim {
         if !candidates.is_empty() {
             row["Extras"] = trailer_extras(rk, &candidates);
         }
+        self.restamp_synthetic_watch(&mut row, rk);
         row
     }
 
@@ -9401,8 +11072,8 @@ impl Shim {
     }
 
     /// The URL to open for a ranked stream: itself, or — for a torrent marker — a URL the streaming
-    /// engine serves (season/episode let it pick the file in a season pack). The in-process C engine
-    /// (`libsbengine.so`) is the only streaming engine; there is no Node `server.js` fallback.
+    /// engine serves (season/episode let it pick the file in a season pack). The in-process seedpipe
+    /// engine is the only streaming engine; there is no Node `server.js` fallback.
     fn open_url(&self, rk: RatingKey, stream: &Stream, url: &str) -> Option<String> {
         self.open_url_inner(rk, stream, url)
     }
@@ -9432,9 +11103,9 @@ impl Shim {
         // that gate must run BEFORE the C-engine branch or a disabled switch would still play.
         let server = self.torrent_server()?;
         let server = server.as_str();
-        // The C engine serves its own 127.0.0.1 Range URLs so no server prefix is required;
+        // The seedpipe engine serves its own 127.0.0.1 Range URLs so no server prefix is required;
         // there is no Node fallback to dial when it cannot load.
-        if let Some(u) = self.resolve_with_sbengine_inner(stream, season, episode) {
+        if let Some(u) = self.resolve_with_torrentengine_inner(stream, season, episode) {
             self.insert_resolved(key, u.clone());
             return Some(u);
         }
@@ -9444,7 +11115,7 @@ impl Shim {
     }
 
     /// The cached resolve for a torrent marker, if it is still usable. An engine URL names one of
-    /// the engine's streams; switching sources calls `sbengine::remember`, which deletes the
+    /// the engine's streams; switching sources calls `torrentengine::remember`, which deletes the
     /// previous torrent and with it that stream, and the engine then answers `/stream/<id>` with
     /// 404 for the rest of the session (the player retried it forever: `ff: http_open FAILED
     /// status=404`, `playback retry: resolving item again`, never recovering). Reuse a cached URL
@@ -9458,8 +11129,8 @@ impl Shim {
             .unwrap_or_else(|e| e.into_inner())
             .get(&key)
             .map(|(_, url)| url.clone())?;
-        if plx_stremio::sbengine::available()
-            && !engine_url_is_current(marker, plx_stremio::sbengine::active_hash().as_deref())
+        if plx_stremio::torrentengine::available()
+            && !engine_url_is_current(marker, plx_stremio::torrentengine::active_hash().as_deref())
         {
             self.stream_state.resolved
                 .lock()
@@ -9479,18 +11150,16 @@ impl Shim {
         Some(cached)
     }
 
-    /// Try the in-process C engine (`libsbengine.so`). `libsbengine.so` links OpenSSL statically
-    /// (graded OK on every webOS release in fwcompat's inventory). Where `available()`
-    /// is false torrents are unavailable on that install — deliberately; there is no Node
-    /// fallback path.
-    fn resolve_with_sbengine_inner(
+    /// Try the in-process seedpipe engine. Where `available()` is false torrents are
+    /// unavailable on that install — deliberately; there is no Node fallback path.
+    fn resolve_with_torrentengine_inner(
         &self,
         stream: &Stream,
         season: Option<u32>,
         episode: Option<u32>,
     ) -> Option<String> {
         use plx_stremio::torrent;
-        if !plx_stremio::sbengine::available() {
+        if !plx_stremio::torrentengine::available() {
             return None;
         }
         let hash = torrent::info_hash(stream)?;
@@ -9529,16 +11198,9 @@ impl Shim {
         // `torrent::info_hash` gives us the engine's lowercased hash; `open`
         // keys on it, so pass it verbatim.
         let preferred = stream.file_idx;
-        let marker = format!("{}{hash}", shim_media::TORRENT_SCHEME);
-        // A durable content-keyed probe hit already proves the container is readable; skip only
-        // the short engine prebuffer wait. Metadata/readiness and the real probe still gate play.
-        let skip_prebuffer = self
-            .probes
-            .cached_for(&marker, preferred, &magnet)
-            .is_some_and(|r| r.is_ok());
         // Season/episode now reach the engine pick too: with no preferred
         // index it matches the episode filename, falling back to the
-        // largest file only when no name matches (see sbengine::pick_file).
+        // largest file only when no name matches (see torrentengine::pick_file).
         // a consecutive season-pack file switch can hit a transient engine
         // EAGAIN while the previous file's stream is still winding down. Re-opening the torrent
         // resets the wrapper's error entry and re-activates the handle; one bounded retry has
@@ -9549,21 +11211,20 @@ impl Shim {
             let remaining = 30_000u64
                 .saturating_sub(started.elapsed().as_millis() as u64)
                 .max(1);
-            let resolved = plx_stremio::sbengine::resolve_stream_with_season(
+            let resolved = plx_stremio::torrentengine::resolve_stream_with_season(
                 &magnet,
                 &hash,
                 preferred,
                 season.map(i64::from),
                 episode.map(i64::from),
                 remaining,
-                skip_prebuffer,
             );
             match resolved {
                 Ok(u) => {
                     // One line per opened stream: the log then says which engine served it, which
-                    // is the only evidence on a TV that the C engine (rather than Node) is in play.
+                    // is the only evidence on a TV that the seedpipe engine (rather than Node) is in play.
                     plx_base::eventlog::log(&format!(
-                        "sbengine: serving {} via engine (file {})",
+                        "torrentengine: serving {} via engine (file {})",
                         &hash[..hash.len().min(12)],
                         preferred.map_or("auto".to_string(), |i| i.to_string())
                     ));
@@ -9572,7 +11233,7 @@ impl Shim {
                 Err(e) => {
                     last_error = e;
                     if attempt == 0 {
-                        let _ = plx_stremio::sbengine::open(&magnet, &hash);
+                        let _ = plx_stremio::torrentengine::open(&magnet, &hash);
                         std::thread::sleep(Duration::from_millis(700));
                         continue;
                     }
@@ -9580,7 +11241,7 @@ impl Shim {
             }
         }
         plx_base::eventlog::log(&format!(
-            "sbengine: resolve failed, torrents unavailable ({last_error})"
+            "torrentengine: resolve failed, torrents unavailable ({last_error})"
         ));
         None
     }
@@ -9696,7 +11357,7 @@ impl Shim {
         // The show's logo rides the episode snapshot: this row is stored whole as the
         // Continue Watching card, and a deck card's title art is baked from the show's
         // clearLogo (see `continue_rows`), so a snapshot without it could never grow one.
-        if let Some(logo) = m.logo.as_deref().filter(|logo| !logo.is_empty()) {
+        if let Some(logo) = m.logo.as_deref().filter(|logo| drawable_logo(logo)) {
             row["clearLogo"] = json!(logo);
         }
         if let Some(d) = date_of(v.released.as_deref()) {
@@ -9719,7 +11380,23 @@ impl Shim {
     /// already in memory, so this never waits on addons or TMDB; the client re-reads the chosen
     /// episode later for its `Media`/versions, so no stream slot is touched here either.
     fn on_deck_row(&self, show_rk: RatingKey, m: &Meta) -> Option<Value> {
-        let candidates: Vec<crate::shim_on_deck::Candidate<'_>> = episodes_of(m)
+        let candidates = self.on_deck_candidates(m);
+        let (season, ep, video) = crate::shim_on_deck::pick(&candidates, &self.watch_sync.watch)?;
+        Some(self.episode_row(show_rk, m, season, ep, video))
+    }
+
+    /// The on-deck choice for a profile whose watch state has not been seated yet (a switch hold):
+    /// read that profile's durable rows for this show's episodes without touching the active one.
+    fn on_deck_row_for_profile(&self, show_rk: RatingKey, m: &Meta, profile: u32) -> Option<Value> {
+        let candidates = self.on_deck_candidates(m);
+        let keys: Vec<RatingKey> = candidates.iter().map(|c| c.rating_key).collect();
+        let snapshot = self.watch_sync.watch.watches_for(profile, &keys);
+        let (season, ep, video) = crate::shim_on_deck::pick_from_snapshot(&candidates, &snapshot)?;
+        Some(self.episode_row(show_rk, m, season, ep, video))
+    }
+
+    fn on_deck_candidates<'a>(&self, m: &'a Meta) -> Vec<crate::shim_on_deck::Candidate<'a>> {
+        episodes_of(m)
             .into_iter()
             .map(|(season, episode, video)| crate::shim_on_deck::Candidate {
                 season,
@@ -9727,9 +11404,7 @@ impl Shim {
                 rating_key: self.episode_key(&m.id, &video.id),
                 video,
             })
-            .collect();
-        let (season, ep, video) = crate::shim_on_deck::pick(&candidates, &self.watch_sync.watch)?;
-        Some(self.episode_row(show_rk, m, season, ep, video))
+            .collect()
     }
 
     /// The series meta behind a season/episode ident, with the show's ratingKey.
@@ -9761,9 +11436,15 @@ impl Shim {
             Ident::Title { type_, id } => {
                 let m = self.metas.get(&type_, &id)?;
                 Some(match kind {
-                    "thumb" => field(Some(self.poster_url(&m.id, m.poster.as_deref()))),
+                    // `m.id`, not the ident id: `meta_row` builds its preview from
+                    // `preview_from_meta(m, &m.id)`, so the cheap thumb names the
+                    // same poster URL the row build stamps even when an addon
+                    // answers with a meta id different from the one asked for.
+                    "thumb" => field(Some(self.poster_url(&type_, &m.id, m.poster.as_deref()))),
                     "art" => field(Some(m.background.clone().unwrap_or_default())),
-                    "clearLogo" => field(m.logo.clone()),
+                    // `/photo` must not hand the decoder a format it cannot read (see
+                    // `drawable_logo`): an SVG reads exactly like an absent logo here.
+                    "clearLogo" => field(m.logo.clone().filter(|logo| drawable_logo(logo))),
                     _ => None,
                 })
             }
@@ -9798,7 +11479,7 @@ impl Shim {
                             .unwrap_or_default(),
                     )),
                     "art" => field(Some(m.background.clone().unwrap_or_default())),
-                    "clearLogo" => field(m.logo.clone()),
+                    "clearLogo" => field(m.logo.clone().filter(|logo| drawable_logo(logo))),
                     _ => None,
                 })
             }
@@ -9975,14 +11656,15 @@ impl Shim {
         };
         let mut verdict = None;
         let mut streams_wait = Duration::ZERO;
-        // The play read's shared sync budget (markers first, then the role fill):
-        // reset where the marker fills arm it, below.
-        let mut fill_deadline = Instant::now() + Duration::from_secs(3);
         if self.stream_target(&ident).is_some() {
             let dur = row["duration"].as_i64().unwrap_or(0);
             // A detail read paints without Media: the placeholder Part below stands in while the
-            // slot's background fetch keeps answering, and a play waits the full deadline at
-            // `/decision` instead. Blocking the page on addons was the 800 ms in the click.
+            // slot's background fetch keeps answering. The play read likewise does not wait for
+            // completeness: it waits only until a playable stream exists (first playable,
+            // a recorded pick, or the slot settling), never for the subtitle grace — the
+            // owner design is fetch-everything-at-detail, and anything still loading at the
+            // click lands in the player through the `/nuvio/streams` poll instead of blocking
+            // the open. (`honor_subs=false` is the Part serve's switch, reused here.)
             let wait = if probe_index.is_some() {
                 self.cfg.stream_deadline
             } else {
@@ -9992,12 +11674,13 @@ impl Shim {
             // A listing read never touches `ranked`: no slot is spawned, so no streams or
             // subs fan-out starts for a title nobody opened (see `item_probed_warm`).
             let ranked_all = if warm {
-                self.ranked(
+                self.ranked_inner(
                     rk,
                     &ident,
                     u32::try_from(dur / 1000).ok(),
                     wait,
                     probe_index.is_some(),
+                    probe_index.is_none(),
                 )
             } else {
                 Ranked {
@@ -10063,7 +11746,7 @@ impl Shim {
                     // Remember the source the viewer actually plays, so a
                     // resume re-selects it while it is still offered.
                     if let Some(Ok(_)) = r.clone() {
-                        self.watch_sync.watch.set_last_stream(rk, Self::last_stream_of(c));
+                        self.watch_sync.watch.set_last_stream(self.canonical_watch_key(rk), Self::last_stream_of(c));
                         // remember this source for the SERIES too, so the next
                         // episode keeps the season-pack torrent instead of re-ranking into a
                         // direct/debrid URL that may already be expired.
@@ -10153,74 +11836,16 @@ impl Shim {
             // Fill whatever the file did not name. IntroDB/SkipDB markers are consumed only
             // by the player, but they are WARMED in the background earlier — a movie at
             // detail open (the `else if` below), an episode when its source picker opens
-            // (`/nuvio/streams`) — so the play read usually finds the settled hit and
-            // never waits on the network. A cold play read still sync-fetches under the
-            // shared deadline. They publish the same PMS Marker shape as a chapter.
+            // (`/nuvio/streams`) — so the play read usually finds the settled hit. The play
+            // read itself never waits on the network for them (cache-only below): anything
+            // still warming is appended to the playing item by the player's streams poll.
+            // They publish the same PMS Marker shape as a chapter.
             let duration = row["duration"].as_i64().unwrap_or(0);
-            // One shared 3 s WALL deadline for the play read's crowd-sourced markers:
-            // IntroDB and SkipDB are independent lookups, so they run IN PARALLEL
-            // against the same deadline (SkipDB on a detached worker beside IntroDB,
-            // joined below only while its answer is still owed) and the read pays the
-            // slower of the two, not the sum. Sequential leftover budgeting starved
-            // SkipDB of whatever IntroDB had already spent — on a title with no data
-            // anywhere, the read burned the full budget in series for two fast nulls.
-            // Preference order is unchanged: chapters first, IntroDB's outro over
-            // SkipDB's, SkipDB only fills a still-missing ending. A leg that times out
-            // inside the deadline caches nothing (see `warm_sync_bounded`); playback
-            // never waits past the deadline.
-            fill_deadline = Instant::now() + Duration::from_secs(3);
-            let marker_remaining_ms = || {
-                fill_deadline.saturating_duration_since(Instant::now()).as_millis() as u64
-            };
             if warm && probe_index.is_some() && (!has_intro || !has_recap || !has_credits) {
-                // SkipDB fills only a still-missing credits outro. A CACHED IntroDB
-                // outro settles that without any network leg, so the parallel thread
-                // spawns only when the cache cannot already answer. A cold IntroDB
-                // fetch may still produce the outro; then the SkipDB answer (fetched
-                // in parallel and cached) is simply not used for the marker.
-                // Parallel only where the TLS layer can actually overlap: on
-                // serial-TLS firmware the two legs would queue on the fallback
-                // lock and each leg's timeout clock starts only after the other
-                // releases it, doubling the 3 s cap — there the sequential
-                // leftover budgeting below is the bound (the old code's shape).
-                let spawn_skipdb = !has_credits
-                    && !self.introdb_cached_outro(&ident, duration)
-                    && plx_net::net::threaded_tls_ready();
-                // A detached, named worker — this file's slot-thread pattern,
-                // worker-guarded so shutdown drains it. `task::beside` cannot
-                // express this shape: its scope joins the sibling on every
-                // exit, but here the join is owed only while IntroDB leaves
-                // the credits marker missing. When IntroDB wins, the handle
-                // drops and the lookup finishes as a background cache warm
-                // (its own ≤ deadline budget) instead of holding the play
-                // read for a discarded answer. A refused spawn falls back to
-                // the inline sequential lookup below.
-                let skip_handle = if spawn_skipdb {
-                    self.skipdb_target(&ident, duration).and_then(|(key, url)| {
-                        let budget_ms = marker_remaining_ms();
-                        let cache = self.skipdb.clone();
-                        let guard = self.worker_guard();
-                        match std::thread::Builder::new()
-                            .name("pmsshim-skipdb-markers".into())
-                            .spawn(move || {
-                                let _guard = guard;
-                                let _ = crate::shim_credits::lookup(
-                                    &cache, key, url, duration, budget_ms,
-                                );
-                            }) {
-                            Ok(h) => Some(h),
-                            Err(e) => {
-                                plx_base::eventlog::log(&format!(
-                                    "skipdb-markers: spawn refused ({e}); lookup runs after IntroDB"
-                                ));
-                                None
-                            }
-                        }
-                    })
-                } else {
-                    None
-                };
-                let intro_seg = self.introdb_segments(&ident, duration, marker_remaining_ms());
+                // Cache-only on the play read (budget 0): a settled hit parses locally,
+                // a miss publishes nothing here and is kicked into the same background
+                // warm below; the player's poll appends it when it lands.
+                let intro_seg = self.introdb_segments(&ident, duration, 0);
                 if let Some(seg) = intro_seg {
                     // Nuvio offers a distinct "Skip Recap" for the "previously
                     // on" segment. Publish the recap as its own marker rather than folding it into
@@ -10230,6 +11855,7 @@ impl Shim {
                     // through, so they coexist and share the intro's skip policy.
                     if !has_recap {
                         if let Some((start, end)) = seg.recap {
+                            has_recap = true;
                             markers.push(json!({
                                 "id": 0, "type": "recap",
                                 "startTimeOffset": start,
@@ -10241,6 +11867,7 @@ impl Shim {
                     }
                     if !has_intro {
                         if let Some((start, end)) = seg.intro {
+                            has_intro = true;
                             markers.push(json!({
                                 "id": 0, "type": "intro",
                                 "startTimeOffset": start,
@@ -10265,24 +11892,10 @@ impl Shim {
                 }
                 // SkipDB's outro is the last crowd-sourced fallback (it can grade a cut that
                 // differs in duration, which IntroDB cannot); it fills only a still-missing
-                // ending. Join the parallel worker only while that answer is owed —
-                // joining also settles its cache insert, so the budget-0 read after it
-                // is a pure cache hit. No worker (spawn refused, serial TLS, or no
-                // lookup target reachable here) runs the lookup inline under whatever
-                // of the deadline is left.
+                // ending, cache-only like IntroDB above.
                 if !has_credits {
-                    let skip_outro = match skip_handle {
-                        Some(h) => {
-                            if h.join().is_err() {
-                                plx_base::eventlog::log(
-                                    "skipdb-markers: detached lookup panicked; no credits marker",
-                                );
-                            }
-                            self.skipdb_credits(&ident, duration, 0)
-                        }
-                        None => self.skipdb_credits(&ident, duration, marker_remaining_ms()),
-                    };
-                    if let Some((start, end)) = skip_outro {
+                    if let Some((start, end)) = self.skipdb_credits(&ident, duration, 0) {
+                        has_credits = true;
                         markers.push(json!({
                             "id": 0, "type": "credits",
                             "startTimeOffset": start,
@@ -10291,6 +11904,11 @@ impl Shim {
                             "Attributes": {"id": 0, "version": 1}
                         }));
                     }
+                }
+                if !has_intro || !has_recap || !has_credits {
+                    // Still warming (or never warmed: a cold resume): start/keep the
+                    // background warm; claims dedupe, so a settled answer is a no-op.
+                    self.warm_markers_background(&ident, duration);
                 }
             } else if warm
                 && probe_index.is_none()
@@ -10312,16 +11930,12 @@ impl Shim {
                 row["Marker"] = json!(markers);
             }
         }
-        // The play read sync-fills TMDB roles when the leaf carries none: a leaf is
-        // built from the addon meta (names only), and the detail read that enriches
-        // it runs AFTER this row on a detail open — but a cold resume or direct play
-        // never opens detail, so the in-player Cast panel read names with blank
-        // headshots. `fill_play_roles` shares the marker fills' budget above: a
-        // complete cache hit is free, a network leg runs only inside what is left
-        // of it and at most once a minute per title.
+        // The play read fills TMDB roles from cache only (budget 0): the detail read's
+        // enrichment is the fill path, and a cold resume's Cast panel may read names
+        // without headshots rather than the open waiting on TMDB. A complete cache
+        // hit still applies for free inside `fill_play_roles`.
         if probe_index.is_some() {
-            let budget_ms = fill_deadline.saturating_duration_since(Instant::now()).as_millis() as u64;
-            self.fill_play_roles(rk, &ident, &mut row, budget_ms);
+            self.fill_play_roles(rk, &ident, &mut row, 0);
         }
         Some((row, verdict, streams_wait))
     }
@@ -10513,25 +12127,82 @@ impl Shim {
 
     // ---- hubs ------------------------------------------------------------------------------
 
-    fn poster_url(&self, id: &str, original: Option<&str>) -> String {
-        let poster = self.backend.poster(id, original).unwrap_or_default();
-        if let Some(original) = original.filter(|u| *u != poster) {
-            let mut fallbacks = self.handoff_state
-                .poster_fallbacks
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
-            // The common tt-row case re-derives the same fallback on every repaint;
-            // only an absent or CHANGED mapping pays for the two fresh Strings (and the
-            // at-capacity clear only ever preceded a real insert, as here).
-            if fallbacks.get(poster.as_str()).is_some_and(|v| v.as_str() == original) {
-                return poster;
-            }
-            if fallbacks.len() >= 4096 {
-                fallbacks.clear();
-            }
-            fallbacks.insert(poster.clone(), original.to_string());
+    /// Remember the art a rewritten poster should fall back to when its fetch
+    /// fails (`/photo` tries the fallback after the rewritten URL). The common
+    /// case re-derives the same mapping on every repaint; only an absent or
+    /// CHANGED mapping pays for the two fresh Strings (and the at-capacity
+    /// clear only ever precedes a real insert, as here).
+    fn register_poster_fallback(&self, poster: &str, original: Option<&str>) {
+        let Some(original) = original.filter(|u| !u.is_empty() && *u != poster) else {
+            return;
+        };
+        let mut fallbacks = self.handoff_state
+            .poster_fallbacks
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if fallbacks.get(poster).is_some_and(|v| v.as_str() == original) {
+            return;
         }
+        if fallbacks.len() >= 4096 {
+            fallbacks.clear();
+        }
+        fallbacks.insert(poster.to_string(), original.to_string());
+    }
+
+    fn poster_url(&self, type_: &str, id: &str, original: Option<&str>) -> String {
+        // A TMDB-identified title (a synthetic/canonical card, or a `tmdb:`
+        // catalog row) draws its poster from PostersPlus' TMDB form: the
+        // server selects artwork and metadata by the TMDB id directly (and
+        // reads the IMDb id back out of TMDB's metadata for its IMDb-keyed
+        // enrichment), so the URL is a pure string build from the id the
+        // card already carries — no IMDb pairing lookup and no network call
+        // on this path, cold or warm. The URL is therefore stable for the
+        // life of the title, and the app's URL-keyed image cache reuses the
+        // one fetched image. The addon/TMDB poster stays registered as the
+        // `/photo` fallback.
+        if let Some(n) = id.strip_prefix("tmdb:").filter(|n| {
+            // Canonical tmdb ids are formatted from a u64 by our builders, so
+            // require exactly that shape: a round-tripping positive parse
+            // rejects degenerate forms (empty, `tmdb:0`, leading zeros, a
+            // leading `+`) that would only build a poster URL that 404s.
+            matches!(n.parse::<u64>(), Ok(v) if v > 0 && v.to_string() == *n)
+        }) {
+            let poster = postersplus_portrait_tmdb_url(if is_series(type_) { "series" } else { "movie" }, n);
+            self.register_poster_fallback(&poster, original);
+            return poster;
+        }
+        let poster = self.backend.poster(id, original).unwrap_or_default();
+        self.register_poster_fallback(&poster, original);
         poster
+    }
+
+    /// The Discover metadata read for one catalog hex (`/library/metadata/{hex}`), answering
+    /// only the cover. In this fork the Discover base is this shim, so the poster worker's
+    /// cover bake — the Continue Watching deck's first rung, Plex's own 16:9 cover with the
+    /// title baked in — reads here. The `coverArt` it finds is the title's PostersPlus
+    /// landscape render (backdrop with the logo already composited), which is why a deck
+    /// card no longer needs the app-side stamp of clearLogo over the backdrop: that
+    /// composite stays only as the lower rung when this read or the render fails. A segment
+    /// that is not one of our NVIO hexes is not claimed (`None`) and falls through to the
+    /// numeric-key metadata route; an NVIO hex whose key names no known title answers 404,
+    /// which the worker records as a definitive no-cover for that hex.
+    fn discover_cover(&self, seg: &str) -> Option<Response> {
+        let rk = RatingKey(rating_key_of_catalog_hex(&decode_catalog_hex(seg)?)?);
+        let ident = synthetic_ident(rk).or_else(|| self.keys.ident(rk));
+        let Some(Ident::Title { type_, id }) = ident else {
+            return Some(Response::json_status(404, &container(json!({"Metadata": []}))));
+        };
+        let (type_word, plex_kind) = if is_series(&type_) { ("series", "show") } else { ("movie", "movie") };
+        let title = self.metas.get(&type_, &id).map(|m| m.name.clone()).unwrap_or_default();
+        Some(Response::json(&container(json!({
+            "Metadata": [{
+                "type": plex_kind,
+                "ratingKey": seg,
+                "guid": format!("plex://{plex_kind}/{seg}"),
+                "title": title,
+                "Image": [{"type": "coverArt", "url": postersplus_landscape_url(type_word, &id)}],
+            }]
+        }))))
     }
 
     fn continue_rows(&self, section: Option<i64>) -> Vec<Value> {
@@ -10547,6 +12218,96 @@ impl Shim {
         } else {
             self.watch_sync.watch.in_progress()
         };
+        // One card per canonical title: a pre-canonicalization record under a handed
+        // key and its canonical twin are the same film — keep the canonical-keyed
+        // entry when both exist (writes land there now), else the newest first wins
+        // as before. Episodes canonicalise to themselves, so grouping is unaffected.
+        let mut deduped: Vec<(RatingKey, Watch, Value)> = Vec::new();
+        let mut canon_pos: HashMap<RatingKey, usize> = HashMap::new();
+        for (rk, w, row) in in_progress {
+            let canon = self.canonical_watch_key(rk);
+            match canon_pos.get(&canon) {
+                None => {
+                    canon_pos.insert(canon, deduped.len());
+                    deduped.push((rk, w, row));
+                }
+                Some(&i) => {
+                    if rk == canon && deduped[i].0 != canon {
+                        deduped[i] = (rk, w, row);
+                    }
+                }
+            }
+        }
+        let in_progress = deduped;
+        // Stamp-aware twin consult (active profile only; the durable hold read above
+        // cannot consult the outgoing profile's in-memory twins): a strictly newer
+        // twin record wins over the kept entry — including an offset-0 twin (a remote
+        // watched/cleared state), which drops the card instead of resurrecting it.
+        let mut in_progress = if hold.in_flight {
+            in_progress
+        } else {
+            let mut kept: Vec<(RatingKey, Watch, Value)> = Vec::new();
+            for (rk, w, row) in in_progress {
+                let canon = self.canonical_watch_key(rk);
+                let mut best = w;
+                let mut twins = vec![canon, rk];
+                if let Some(slot) = self.slot_twin_key(canon) {
+                    if !twins.contains(&slot) {
+                        twins.push(slot);
+                    }
+                }
+                // The newest twin overall decides: an offset-0 record drops the card
+                // only when it is the newest stamp — a still-newer resume on another
+                // flavour (pulled after a local clear) keeps it.
+                let entry_stamp = best.last_viewed_at;
+                for twin in twins {
+                    if twin == rk {
+                        continue;
+                    }
+                    let tw = self.watch_sync.watch.get(twin);
+                    if tw.last_viewed_at > best.last_viewed_at {
+                        best = tw;
+                    }
+                }
+                let drop_card = best.last_viewed_at > entry_stamp && best.offset_ms == 0;
+                if !drop_card {
+                    kept.push((rk, best, row));
+                }
+            }
+            kept
+        };
+        // A show whose episode just finished keeps a Continue Watching card,
+        // naming its next unwatched episode (the shim's OnDeck pick) instead of vanishing.
+        let mut shows_on_card: HashSet<String> = in_progress
+            .iter()
+            .filter_map(|(rk, _, _)| match self.keys.ident(*rk) {
+                Some(Ident::Episode { series, .. }) => Some(series),
+                _ => None,
+            })
+            .collect();
+        let finished = if hold.in_flight {
+            self.watch_sync.watch.recently_finished_for(hold.profile)
+        } else {
+            self.watch_sync.watch.recently_finished()
+        };
+        for (rk, w) in finished {
+            let Some(Ident::Episode { series, .. }) = self.keys.ident(rk) else { continue };
+            if !shows_on_card.insert(series.clone()) {
+                continue;
+            }
+            let Some(meta) = self.metas.get("series", &series) else { continue };
+            let show_rk = self.keys.key_of(&Ident::Title { type_: "series".into(), id: series });
+            let row = if hold.in_flight {
+                self.on_deck_row_for_profile(show_rk, &meta, hold.profile)
+            } else {
+                self.on_deck_row(show_rk, &meta)
+            };
+            let Some(row) = row else { continue };
+            let Some(next_rk) = row["ratingKey"].as_str().and_then(|s| s.parse::<RatingKey>().ok()) else { continue };
+            let next = Watch { last_viewed_at: w.last_viewed_at, ..Default::default() };
+            in_progress.push((next_rk, next, row));
+        }
+        in_progress.sort_by_key(|(_, w, _)| -w.last_viewed_at);
         // A real PMS hub lists ONE episode per show. The client's cross-server grouping
         // (`stores::deck_group`) is a no-op with the shim's single server, so collapse here instead:
         // `in_progress()` is already sorted newest-first, so the first episode of a show wins and
@@ -10571,17 +12332,23 @@ impl Shim {
                     row["duration"] = json!(w.duration_ms);
                 }
                 if let Some(ident) = &ident {
-                    let id = match ident {
-                        Ident::Title { id, .. } => id,
-                        Ident::Season { series, .. } | Ident::Episode { series, .. } => series,
+                    let (type_, id) = match ident {
+                        Ident::Title { type_, id } => (type_.as_str(), id.as_str()),
+                        Ident::Season { series, .. } | Ident::Episode { series, .. } => {
+                            ("series", series.as_str())
+                        }
                     };
-                    row["thumb"] = json!(self.poster_url(&id, row["thumb"].as_str()));
+                    row["thumb"] = json!(self.poster_url(type_, id, row["thumb"].as_str()));
                 }
                 // Speak PMS for the deck's baked card: the app derives the card's composite key
                 // (`/plx/card/…`) only from a server-relative `art` and a stamped clearLogo in
                 // `Image[]`, and it names the SAME art/logo on the item's detail row (see
                 // `speak_pms_art`), so the picture does not change identity when the page lands.
-                self.speak_pms_art(&mut row, rk);
+                // Stamp under the snapshot row's OWN ratingKey (the flavour the click
+                // opens), not the file key it was stored under — they differ exactly
+                // for canonical-keyed records of catalog titles.
+                let stamp_rk = row["ratingKey"].as_str().and_then(|s| s.parse::<RatingKey>().ok()).unwrap_or(rk);
+                self.speak_pms_art(&mut row, stamp_rk);
 
                 if row.get("UltraBlurColors").is_none() {
                     row["UltraBlurColors"] = blur_colors(row["thumb"].as_str().unwrap_or_default());
@@ -10589,6 +12356,67 @@ impl Shim {
                 Some(row)
             })
             .collect()
+    }
+
+    /// The canonical record's wordmark for a title key, cache-only: the header
+    /// logo of the one IMDb-keyed record every surface shares (backfilled from
+    /// the cached meta on a gain, exactly as the synthetic detail row gains it),
+    /// else the cached meta's logo for the same TMDB id. This is the fallback
+    /// `speak_pms_art` needs for a synthetic-keyed snapshot: such a row has no
+    /// `Ident` (so no addon meta lookup) and the timeline fallback row carries
+    /// no `clearLogo` at all, yet the canonical header the detail page draws
+    /// from does — without it a Related-played movie's Continue Watching card
+    /// stamped only its background and baked without its logo.
+    fn canonical_header_logo(&self, rk: RatingKey, ident: &Option<Ident>) -> Option<String> {
+        let logo_from = |rec: &Enrichment| {
+            rec.header
+                .as_ref()
+                .and_then(|h| h.logo.clone())
+                .filter(|s| !s.trim().is_empty() && drawable_logo(s))
+        };
+        if let Some(id) = rk.synthetic_show_tmdb_id() {
+            let rec = self.canonical_record("series", id)?;
+            let imdb = rec.header.as_ref().and_then(|h| h.imdb_id.clone());
+            let rec = self.backfill_header_from_cached_meta("series", id, rec);
+            return logo_from(&rec).or_else(|| self.cached_meta_logo("series", id, imdb.as_deref()));
+        }
+        if let Some(id) = rk.synthetic_tmdb_id() {
+            let rec = self.canonical_record("movie", id)?;
+            let imdb = rec.header.as_ref().and_then(|h| h.imdb_id.clone());
+            let rec = self.backfill_header_from_cached_meta("movie", id, rec);
+            return logo_from(&rec).or_else(|| self.cached_meta_logo("movie", id, imdb.as_deref()));
+        }
+        let (kind, id) = match ident {
+            Some(Ident::Title { type_, id }) => (type_.as_str(), id.as_str()),
+            Some(Ident::Episode { series, .. }) | Some(Ident::Season { series, .. }) => {
+                ("series", series.as_str())
+            }
+            None => return None,
+        };
+        let canon = self.canonical_key_for(kind, id);
+        let rec = self
+            .enrich
+            .get(kind, &canon)
+            .or_else(|| self.enrich.get(kind, id))?;
+        // Agreement guard, mirroring `canonical_record`: a `tmdb:`-form ident
+        // must not borrow (or backfill under) a record naming a different TMDB
+        // id — a poisoned reverse pair would otherwise stamp another film's
+        // wordmark on this row.
+        if let Some(n) = tmdb_content_number(id) {
+            if rec.tmdb_id != 0 && rec.tmdb_id != n {
+                return None;
+            }
+        }
+        let tmdb_id = rec.tmdb_id;
+        let imdb = rec.header.as_ref().and_then(|h| h.imdb_id.clone());
+        let rec = if tmdb_id > 0 {
+            self.backfill_header_from_cached_meta(kind, tmdb_id, rec)
+        } else {
+            rec
+        };
+        logo_from(&rec).or_else(|| {
+            (tmdb_id > 0).then(|| self.cached_meta_logo(kind, tmdb_id, imdb.as_deref())).flatten()
+        })
     }
 
     /// **Speak PMS dialect for artwork**: name a row's background and clearLogo by the STAMPED,
@@ -10642,41 +12470,64 @@ impl Shim {
             None => None,
         };
         let source = |on_row: &str, on_meta: Option<&str>| {
+            let usable = |url: &&str| {
+                !url.trim().is_empty() && url.starts_with("http") && drawable_logo(url)
+            };
+            // Filter each SOURCE, not the winner: a vector meta logo must fall through to the
+            // row's raster (or the header) instead of being picked and then discarded.
             on_meta
-                .filter(|url| !url.is_empty())
-                .or(Some(on_row).filter(|url| !url.is_empty()))
-                .filter(|url| url.starts_with("http"))
+                .filter(usable)
+                .or(Some(on_row).filter(usable))
                 .map(str::to_string)
         };
         let art = source(
             row["art"].as_str().unwrap_or_default(),
             meta.as_ref().and_then(|m| m.background.as_deref()),
         );
-        let logo = source(
+        let from_meta_row = source(
             row["clearLogo"].as_str().unwrap_or_default(),
             meta.as_ref().and_then(|m| m.logo.as_deref()),
         );
-        if art.is_none() && logo.is_none() {
-            return;
-        }
+        // The canonical header is the fallback wordmark source when meta+row name
+        // none. For a synthetic-keyed row (no Ident, hence no meta) it goes
+        // FIRST, ahead of a snapshot row logo: the snapshot may predate a header
+        // heal, and the synthetic detail hero draws the header — stamping the
+        // stale row logo here would blink on landing.
+        let header_logo = || {
+            self.canonical_header_logo(title_rk, &ident)
+                .filter(|url| !url.trim().is_empty() && url.starts_with("http"))
+        };
+        let logo = if ident.is_none() {
+            header_logo().or(from_meta_row)
+        } else {
+            from_meta_row.or_else(header_logo)
+        };
         let mut images = Vec::new();
         if let Some(art) = &art {
             let path = format!("/library/metadata/{title_rk}/art/{}", fnv1a(art));
             images.push(json!({"type": "background", "url": path}));
             row["art"] = json!(path);
+        } else {
+            // No drawable source won: a stale snapshot's vector backdrop must not keep
+            // claiming an image the app can never decode.
+            drop_undrawable_art(row, "art");
         }
         if let Some(logo) = &logo {
             let path = format!("/library/metadata/{title_rk}/clearLogo/{}", fnv1a(logo));
             images.push(json!({"type": "clearLogo", "url": path}));
             row["clearLogo"] = json!(path);
+        } else {
+            drop_undrawable_art(row, "clearLogo");
         }
-        row["Image"] = json!(images);
+        if !images.is_empty() {
+            row["Image"] = json!(images);
+        }
     }
 
     /// Stamp every item row nested anywhere in `value` — a hub list, a children list, a detail read
     /// with its `OnDeck` — through [`speak_pms_art`]. One idiom for every surface the app paints a
-    /// card or a hero from, so a card and the item's own read name one picture (and Home's dwell
-    /// probe warms the key the detail page will draw, instead of fetching the same backdrop twice).
+    /// card or a hero from, so a card and the item's own read name one picture instead of fetching
+    /// the same backdrop twice.
     /// Stamp a `/hubs` body ONCE: Continue Watching rows were already stamped at
     /// row-build time (`continue_rows` → `speak_pms_art`), and `speak_pms_art` is
     /// idempotent (the stamp-twice test pins that), so re-walking those hubs changed
@@ -10766,20 +12617,14 @@ impl Shim {
     /// profile's durable mirror, so a switch hold paints exactly the rows the normal read would.
     fn my_list_entry(&self, p: &MetaPreview) -> MyListEntry {
         MyListEntry {
-            rating_key: self
-                .keys
-                .key_of(&Ident::Title {
-                    type_: p.type_.clone(),
-                    id: p.id.clone(),
-                })
-                .0,
+            rating_key: self.my_list_key(&p.type_, &p.id).0,
             type_: p.type_.to_string(),
             id: p.id.clone(),
             title: p.name.clone(),
             year: year_of(p.release_info.as_deref()).and_then(|y| i32::try_from(y).ok()),
             release: p.release_info.clone(),
             rating: rating_of(p.imdb_rating.as_deref()).map(|r| r as f32),
-            thumb: self.poster_url(&p.id, p.poster.as_deref()),
+            thumb: self.poster_url(&p.type_, &p.id, p.poster.as_deref()),
         }
     }
 
@@ -10864,6 +12709,10 @@ impl Shim {
                 }
             })
         });
+        if let (Some(tmdb_id), Some(imdb)) = (tmdb_id, imdb_id.as_deref()) {
+            self.persist_imdb_tmdb_pair(&saved_type, tmdb_id, imdb);
+            self.seed_imdb_cache(&saved_type, tmdb_id, imdb);
+        }
         let save_id = imdb_id.as_deref().unwrap_or(&saved_id);
         // A removal needs only the account's own `(type, id)`. It must NOT wait on the add-on
         // metadata cache: that cache is in memory with a six-hour TTL, and the Add that warmed it
@@ -11357,10 +13206,61 @@ impl Shim {
         self.route(req)
     }
 
+    /// Whether the seated profile's resolved addon set moved since the last install: the
+    /// fingerprint remembered at that install (`account_addons_fp`, written by the profile
+    /// load) differs from the account's current resolved fingerprint. Pure, so the save
+    /// route's reload decision is gradable without a backend.
+    fn resolution_moved(stored: Option<&[u8]>, now: &str) -> bool {
+        stored != Some(now.as_bytes())
+    }
+
+    /// After a profiles save lands account-side, re-resolve the seated profile off the
+    /// request path if its addon resolution moved (*Share main addons* flip). The check
+    /// itself is backend reads and the reload a manifest-fetching profile load: doing
+    /// either inline held the route's 200 for seconds of sequential RPCs — past the app's
+    /// whole-transfer cutoff, so a landed save reported as failed (and the toggle spun).
+    /// Comparing against the stored fingerprint needs no before-read at all. A faulted
+    /// fingerprint read skips — the boot/sync probe re-resolves later; a rename or avatar
+    /// save fingerprints identically to the stored one and reloads nothing.
+    fn reload_seated_if_changed_async(self: &Arc<Self>) {
+        let me = Arc::clone(self);
+        let fallback = Arc::clone(self);
+        // Guard created before the spawn (the `load_profile` precedent) so a shutdown
+        // drain between spawn and closure entry cannot miss this worker.
+        let guard = me.worker_guard();
+        let spawned = std::thread::Builder::new().name("pmsshim-profile-save".into()).spawn(move || {
+            let _guard = guard;
+            Self::reload_seated_if_changed(&me);
+        });
+        if spawned.is_err() {
+            Self::reload_seated_if_changed(&fallback);
+        }
+    }
+
+    fn reload_seated_if_changed(shim: &Shim) {
+        let Some(fp) = shim.account.account_addons_fingerprint() else {
+            plx_stremio::nuvio::log_account_event(
+                "nuvio: profile save check — fingerprint unavailable, not reloading");
+            return;
+        };
+        let stored = shim.store()
+            .and_then(|s| s.get(plx_nuvio_store::Table::InstallPrefs, "account_addons_fp"));
+        let stored_text: String = stored.as_ref()
+            .map(|b| String::from_utf8_lossy(b).into_owned())
+            .unwrap_or_else(|| "<none>".to_string());
+        let moved = Self::resolution_moved(stored.as_deref(), &fp);
+        plx_stremio::nuvio::log_account_event(&format!(
+            "nuvio: profile save check — now={fp} stored={stored_text} moved={moved}"));
+        if !moved { return; }
+        plx_stremio::nuvio::log_account_event(
+            "nuvio: profile save moved the seated addons — reloading the seated profile");
+        shim.account.reload_seated_profile();
+    }
+
     /// Fork-owned profile management. The Settings screen calls these over the same loopback
     /// server; every account write is a full-roster or full-blob operation, so the pure helpers
     /// validate the payload before any request leaves the box.
-    fn nuvio_profiles_route(&self, req: &Request, segs: &[&str]) -> Response {
+    fn nuvio_profiles_route(self: &Arc<Self>, req: &Request, segs: &[&str]) -> Response {
         match (req.method.as_str(), segs) {
             ("GET", ["nuvio", "profiles"]) => {
                 let Some(session) = self.account.session() else {
@@ -11397,8 +13297,16 @@ impl Shim {
                 let Some(edits) = shim_profiles::profile_edits_from_json(&payload) else {
                     return Response::json_status(400, &json!({"error": "invalid profile roster"}));
                 };
+                // The push can move the seated profile's addon resolution (*Share main
+                // addons*): until now nothing re-resolved it, so the flip applied only
+                // after a manual Sync plus a restart (and off did not clear the borrowed
+                // catalogues at all). The re-resolve check runs off this request path —
+                // see `reload_seated_if_changed_async`.
                 match plx_stremio::nuvio::push_profiles(&session, &edits) {
-                    Ok(()) => Response::json(&json!({"saved": edits.len()})),
+                    Ok(()) => {
+                        self.reload_seated_if_changed_async();
+                        Response::json(&json!({"saved": edits.len()}))
+                    },
                     Err(e) => { crate::shim_account::log_failure("profile save", &e);
                         Response::json_status(503, &json!({"error": "profiles not saved"})) },
                 }
@@ -11538,6 +13446,9 @@ impl Shim {
                 self.section(req, k.parse().unwrap_or(0), rest)
             }
             (_, ["library", "metadata", rk]) => {
+                if let Some(cover) = self.discover_cover(rk) {
+                    return cover;
+                }
                 if let Some(key) = tmdb_rating_key(rk) {
                     if let Some(row) = self.item(key) {
                         return Response::json(&container(json!({"Metadata": [row]})));
@@ -11558,6 +13469,16 @@ impl Shim {
                         })));
                     }
                     if let Some(tmdb_id) = key.synthetic_show_tmdb_id() {
+                        // Canonical fast path: the record already on disk answers with
+                        // no fetch on the response path — the same open a catalog title gets.
+                        if let Some(mut row) = self.synthetic_cached_row(key, "series", tmdb_id) {
+                            if let Some(deck) = self.synthetic_show_on_deck(key, tmdb_id) {
+                                row["OnDeck"] = json!({"Metadata": deck});
+                            }
+                            return Response::json(&container(json!({
+                                "Metadata": [row]
+                            })));
+                        }
                         let Some(client) = TmdbClient::from_env() else {
                             return Response::json_status(
                                 503,
@@ -11567,9 +13488,30 @@ impl Shim {
                             );
                         };
                         return match client.tv_details(tmdb_id) {
-                            Ok(details) => Response::json(&container(json!({
-                                "Metadata": [self.tmdb_show_details_row(&details, key)]
-                            }))),
+                            Ok(details) => {
+                                let mut row = self.tmdb_show_details_row(&details, key);
+                                // Resolve the IMDb identity this title is canonical under
+                                // (one external-ids call, TMDB-cached, permanent after):
+                                // every fetching surface needs it, and the record is
+                                // stored under it so later opens never re-resolve.
+                                let imdb_id = self.learn_imdb_pair("series", tmdb_id, &client);
+                                self.fill_synthetic_row_logo(&mut row, "series", tmdb_id, imdb_id.as_deref());
+                                // Persist the canonical record this answer already paid for, so
+                                // the shelf, extras, cast fill and later item opens answer
+                                // from disk (see `remember_synthetic_show_enrichment`).
+                                self.remember_synthetic_show_enrichment(tmdb_id, &details, &row, imdb_id.as_deref());
+                                // The resume episode, as the real show path stamps it below:
+                                // without an OnDeck the page opens on S1E1 and a synthetic
+                                // show's watch progress is invisible on its own detail.
+                                // Cache-only (see `synthetic_show_on_deck`): never a live
+                                // addon sweep on the item leg.
+                                if let Some(deck) = self.synthetic_show_on_deck(key, tmdb_id) {
+                                    row["OnDeck"] = json!({"Metadata": deck});
+                                }
+                                Response::json(&container(json!({
+                                    "Metadata": [row]
+                                })))
+                            }
                             Err(error) => Response::json_status(
                                 503,
                                 &container(json!({
@@ -11580,6 +13522,18 @@ impl Shim {
                         };
                     }
                     if let Some(tmdb_id) = key.synthetic_tmdb_id() {
+                        // Canonical fast path: the record already on disk answers with
+                        // no fetch on the response path — the same open a catalog title gets.
+                        if let Some(row) = self.synthetic_cached_row(key, "movie", tmdb_id) {
+                            self.warm_synthetic_streams(key);
+                            if let Some(ident) = synthetic_ident(key) {
+                                let duration_ms = row["duration"].as_i64().unwrap_or(0);
+                                self.warm_markers_background(&ident, duration_ms);
+                            }
+                            return Response::json(&container(json!({
+                                "Metadata": [row]
+                            })));
+                        }
                         let Some(client) = TmdbClient::from_env() else {
                             return Response::json_status(
                                 503,
@@ -11597,7 +13551,17 @@ impl Shim {
                                 // from. Non-blocking (`slot()` never waits on addons), and
                                 // deduped by the slot map + `STREAM_TTL`.
                                 self.warm_synthetic_streams(key);
-                                let row = self.tmdb_details_row(&details, key);
+                                let mut row = self.tmdb_details_row(&details, key);
+                                // Resolve the IMDb identity this title is canonical under
+                                // (one external-ids call, TMDB-cached, permanent after):
+                                // every fetching surface needs it, and the record is
+                                // stored under it so later opens never re-resolve.
+                                let imdb_id = self.learn_imdb_pair("movie", tmdb_id, &client);
+                                self.fill_synthetic_row_logo(&mut row, "movie", tmdb_id, imdb_id.as_deref());
+                                // Persist the canonical record this answer already paid for, so
+                                // the shelf, extras, cast fill and later item opens answer
+                                // from disk (see `remember_synthetic_movie_enrichment`).
+                                self.remember_synthetic_movie_enrichment(tmdb_id, &details, &row, imdb_id.as_deref());
                                 // Same background marker warm as an addon movie's
                                 // detail open (see `item_probed_warm`): this branch
                                 // never reaches it, and a Related-movie play would
@@ -12046,8 +14010,36 @@ impl Shim {
                             }
                         }
                     }
+                    // A synthetic show key never resolves through the key table, so the
+                    // expansion above misses it entirely — marking such a show watched
+                    // marked nothing (locally or in the cloud push, whose per-episode
+                    // identities are the only thing a series scrobble can send). Expand
+                    // from the same meta the seasons leg resolves, keyed by the meta's
+                    // own series id like every other surface's episodes.
+                    if let Some(tmdb_id) = rk.synthetic_show_tmdb_id() {
+                        if let Some(m) = self.synthetic_show_meta(tmdb_id) {
+                            for (_, _, v) in episodes_of(&m) {
+                                keys.push(self.episode_key(&m.id, &v.id));
+                            }
+                        }
+                    }
                     let watched = p == "/:/scrobble";
-                    self.watch_sync.watch.scrobble_many(&keys, watched);
+                    // Locally the title lands under its canonical key AND the handed
+                    // key (when they differ), so no legacy-flavoured record can
+                    // resurrect the resume point the scrobble just cleared. Episodes
+                    // in `keys` are already canonical by ident and pass through.
+                    let canon = self.canonical_watch_key(rk);
+                    let mut store_keys = vec![canon];
+                    if canon != rk {
+                        store_keys.push(rk);
+                    }
+                    if let Some(slot) = self.slot_twin_key(canon) {
+                        if !store_keys.contains(&slot) {
+                            store_keys.push(slot);
+                        }
+                    }
+                    store_keys.extend(keys.iter().skip(1).copied());
+                    self.watch_sync.watch.scrobble_many(&store_keys, watched);
                     // Mirror the manual mark to the account's watched history
                     // (per leaf key, from the identity the progress push binds).
                     // The local scrobble already landed; a failed mirror queues
@@ -12058,7 +14050,16 @@ impl Shim {
             }
             (_, ["actions", "removeFromContinueWatching"]) => {
                 if let Some(rk) = req.q("ratingKey").and_then(|v| v.parse().ok()) {
-                    self.watch_sync.watch.clear_progress(rk);
+                    let canon = self.canonical_watch_key(rk);
+                    let mut clear_keys = vec![canon, rk];
+                    if let Some(slot) = self.slot_twin_key(canon) {
+                        if !clear_keys.contains(&slot) {
+                            clear_keys.push(slot);
+                        }
+                    }
+                    for key in clear_keys {
+                        self.watch_sync.watch.clear_progress(key);
+                    }
                     // Delete the account's resume point outright. The local
                     // clear and its tombstone stamp stand regardless of the
                     // outcome (a failed delete queues in the watch outbox), and
@@ -12102,16 +14103,20 @@ impl Shim {
                 }
                 let Ranked { streams: ranked, subs, done, subs_done, subs_faulted, faulted, failed, retry_after_ms } =
                     self.ranked(rk, &ident, None, Duration::ZERO, false);
-                // An episode click reaches this poll when the source picker opens:
-                // warm that episode's crowd markers in the background NOW, so the
-                // play that follows the pick reads settled hits (or joins the flight
-                // inside its marker deadline) instead of fetching cold at play time.
-                // After `ranked` (the poll's actual answer) and deduped inside
-                // `warm_markers_background` (settled, claimed, or warm-attempted),
-                // so repeat polls are no-ops after the first.
-                if matches!(ident, Ident::Episode { .. }) && self.marker_warm_pending(&ident) {
-                    let duration_ms =
-                        self.row(rk).and_then(|r| r["duration"].as_i64()).unwrap_or(0);
+                // Every poll (picker or player) keeps the crowd-marker warm moving:
+                // an episode click reaches this poll when its source picker opens, and
+                // a movie play's poll re-kicks a warm whose transport failed (nothing
+                // cached, nothing attempted) instead of polling a dead leg forever.
+                // Deduped inside `warm_markers_background` (settled, claimed, or
+                // warm-attempted at this duration), so repeat polls are no-ops while a
+                // warm is in flight or settled.
+                let duration_ms = req
+                    .q("durationMs")
+                    .and_then(|v| v.parse::<i64>().ok())
+                    .filter(|d| *d > 0)
+                    .or_else(|| self.row(rk).and_then(|r| r["duration"].as_i64()))
+                    .unwrap_or(0);
+                if self.marker_warm_pending(&ident, duration_ms) {
                     self.warm_markers_background(&ident, duration_ms);
                 }
                 // The sidecars ride the same answer: a play that starts before the subtitle addons
@@ -12120,12 +14125,18 @@ impl Shim {
                 // the streams — the play-start poll stops on BOTH flags, because subtitle addons
                 // routinely answer seconds after the last stream. A fault is reported separately:
                 // an empty list from a dead addon is NOT the same as a title with no streams.
+                // Each sidecar also carries the delivery key/codec its decision-time Stream row
+                // had, so a late append builds the same row. The crowd markers ride along the
+                // same way (cache-only; `markersComplete` when both legs have settled).
+                let (markers, markers_complete) = self.cached_markers(&ident, duration_ms);
                 Response::json(&json!({"ratingKey": rk.0, "complete": done,
                     "subtitlesComplete": subs_done, "subtitlesFaulted": subs_faulted,
                     "faulted": faulted, "failed": failed, "retryAfterMs": retry_after_ms,
+                    "markers": markers, "markersComplete": markers_complete,
                     "streams": ranked.iter().map(|(i, c)| shim_media::summary_json(*i, c)).collect::<Vec<_>>(),
                     "subtitles": subs.iter().map(|s| json!({
-                        "id": s.id, "lang": s.lang, "title": s.title, "selected": s.selected
+                        "id": s.id, "lang": s.lang, "title": s.title, "selected": s.selected,
+                        "key": format!("/library/streams/{}.srt", s.id), "codec": "srt"
                     })).collect::<Vec<_>>()}))
             }
             (_, ["nuvio", "select"]) => {
@@ -12184,7 +14195,7 @@ impl Shim {
     /// `None` with no resume point or no remembered torrent source — the
     /// shared extraction for the swarm warm.
     fn remembered_torrent(&self, rk: RatingKey) -> Option<(String, Option<u32>)> {
-        let watch = self.watch_sync.watch.get(rk);
+        let watch = self.picked_watch(rk);
         if watch.offset_ms <= 0 {
             return None;
         }
@@ -12215,7 +14226,7 @@ impl Shim {
         // the engine and removes every torrent (`stop_background`), so the
         // claim outlived its swarm and every later detail read skipped the
         // spawn over a closed engine, reopening the torrent only at click
-        // time with peers still dialling (dev-set log: one `sbengine: warm`
+        // time with peers still dialling (dev-set log: one `torrentengine: warm`
         // line against three `engine stopped` lines). An engine `open` on
         // an already-warming swarm is a cheap no-op; the spawn per read is
         // the price of the swarm being dialled before Play.
@@ -12230,9 +14241,9 @@ impl Shim {
                 // speculative swarm warm has no deadline; the presenting frame
                 // does. Same policy as the shim's request and poster workers.
                 plx_base::task::yield_to_frame_thread();
-                let ok = plx_stremio::sbengine::warm(&ih);
+                let ok = plx_stremio::torrentengine::warm(&ih);
                 plx_base::eventlog::log(&format!(
-                    "sbengine: warm {tag} — {}",
+                    "torrentengine: warm {tag} — {}",
                     if ok {
                         "swarm opened (no stream, no payload)"
                     } else {
@@ -12622,17 +14633,53 @@ impl Shim {
         }
     }
 
+    /// The addon meta behind a synthetic show: TMDB's external ids name the IMDb id the
+    /// addons serve episodes under, falling back to the `tmdb:<id>` meta a TMDB-native
+    /// addon may answer. Shared by the synthetic seasons/leaves reads only — the item
+    /// read's OnDeck is cache-only (`synthetic_show_on_deck`), never a live sweep.
+    fn synthetic_show_meta(&self, tmdb_id: u64) -> Option<Arc<Meta>> {
+        let client = TmdbClient::from_env();
+        let mut meta = client
+            .as_ref()
+            .and_then(|client| client.tv_external_ids(tmdb_id).ok().flatten())
+            .and_then(|imdb_id| self.meta("series", &imdb_id));
+        if meta.is_none() {
+            meta = self.meta("series", &format!("tmdb:{tmdb_id}"));
+        }
+        meta
+    }
+
+    /// The OnDeck episode for a synthetic show's item read, from CACHE ONLY. The item
+    /// leg must not pay `synthetic_show_meta`'s live addon sweep (a miss is never
+    /// negatively cached, so an unserved show would re-pay it on every open, before
+    /// the detail paints): the seasons leg running beside this read populates `metas`
+    /// with the same meta, and any show with real progress has it cached already. A
+    /// cache miss simply omits OnDeck this open; the next open nominates correctly.
+    fn synthetic_show_on_deck(&self, rk: RatingKey, tmdb_id: u64) -> Option<Value> {
+        // Canonical order, mirroring `synthetic_show_meta`: the IMDb meta first (the
+        // identity leaves/episodes are keyed by), the `tmdb:` meta as fallback. The
+        // IMDb id comes from the permanent reverse map or the seeded in-memory map —
+        // cache only, no live external-ids call on this fast path.
+        let meta = self.cached_imdb_for_tmdb("series", tmdb_id)
+            .and_then(|imdb| self.metas.get("series", &imdb))
+            .or_else(|| {
+                // The `tmdb:` meta only nominates when its episodes are keyed the
+                // canonical (IMDb) way — otherwise the leaves leg, which live-fetches
+                // the IMDb meta, keys episodes differently and this open's OnDeck
+                // would pick against the wrong watch records.
+                self.metas.get("series", &format!("tmdb:{tmdb_id}")).filter(|m| {
+                    match self.cached_imdb_for_tmdb("series", tmdb_id) {
+                        Some(imdb) => m.id == imdb,
+                        None => is_imdb_id(&m.id),
+                    }
+                })
+            })?;
+        self.on_deck_row(rk, &meta)
+    }
+
     fn children(&self, rk: RatingKey) -> Vec<Value> {
         if let Some(tmdb_id) = rk.synthetic_show_tmdb_id() {
-            let client = TmdbClient::from_env();
-            let mut meta = client
-                .as_ref()
-                .and_then(|client| client.tv_external_ids(tmdb_id).ok().flatten())
-                .and_then(|imdb_id| self.meta("series", &imdb_id));
-            if meta.is_none() {
-                meta = self.meta("series", &format!("tmdb:{tmdb_id}"));
-            }
-            let Some(m) = meta else { return Vec::new() };
+            let Some(m) = self.synthetic_show_meta(tmdb_id) else { return Vec::new() };
             return self.season_rows(rk, &m);
         }
         match self.keys.ident(rk) {
@@ -12701,15 +14748,7 @@ impl Shim {
 
     fn leaves(&self, rk: RatingKey) -> Vec<Value> {
         if let Some(tmdb_id) = rk.synthetic_show_tmdb_id() {
-            let client = TmdbClient::from_env();
-            let mut meta = client
-                .as_ref()
-                .and_then(|client| client.tv_external_ids(tmdb_id).ok().flatten())
-                .and_then(|imdb_id| self.meta("series", &imdb_id));
-            if meta.is_none() {
-                meta = self.meta("series", &format!("tmdb:{tmdb_id}"));
-            }
-            let Some(m) = meta else { return Vec::new() };
+            let Some(m) = self.synthetic_show_meta(tmdb_id) else { return Vec::new() };
             return self.episode_rows(rk, &m, episodes_of(&m));
         }
         match self.keys.ident(rk) {
@@ -13073,7 +15112,8 @@ impl Shim {
             // a Part index minted before a restart can be stale when this slot
             // is rebuilt in a different arrival order. Fall back to the remembered source's
             // stable identity in the fresh ranking rather than answering 502 on a valid resume.
-            Self::part_stream(&ranked, by_index, self.watch_sync.watch.get(rk).last_stream.as_ref())
+            let picked = self.picked_watch(rk);
+            Self::part_stream(&ranked, by_index, picked.last_stream.as_ref())
         };
         // A Part id is a stream's arrival index: the player asks for the
         // Media it was given. Preferring the remembered stream here would
@@ -13143,7 +15183,7 @@ impl Shim {
                 &container(json!({"Stream": [], "error": "subtitle search failed"})),
             );
         }
-        let want = req.q("language").unwrap_or("").trim().to_ascii_lowercase();
+        let want = shim_media::lang_key(req.q("language").unwrap_or(""));
         let mut hits = builtin.unwrap_or_default();
         let mut seen: HashSet<String> = hits.iter().map(|s| s.url.clone()).collect();
         for sub in own.rows {
@@ -13276,7 +15316,7 @@ impl Shim {
                             .parse()
                             .ok()
                             .and_then(|rk| self.row(rk).or_else(|| self.tmdb_synthetic_row(rk)));
-                        let Some(row) = row else {
+                        let Some(mut row) = row else {
                             // The metadata row is not ready yet (or its TMDB rebuild answered nothing).
                             // That is a WAIT, not a missing asset: a 404 here latches in the poster store
                             // as final, so the tile stays blank even after the row lands. 5xx is the
@@ -13284,6 +15324,32 @@ impl Shim {
                             // to the 404 below.
                             return Response::bytes(503, "text/plain", Vec::new());
                         };
+                        // The memoized synthetic row may predate the wordmark becoming
+                        // known (the item route learned the pair, a meta landed): for
+                        // the logo only, rebuild fresh once instead of serving the
+                        // stale memo's settled miss. Art/thumb keep the memo above.
+                        if kind == "clearLogo"
+                            && row["clearLogo"].as_str().is_none_or(|s| s.trim().is_empty())
+                        {
+                            if let Ok(n) = rk.parse::<RatingKey>() {
+                                if let Some(fresh) = self.build_tmdb_synthetic_row(n) {
+                                    if fresh["clearLogo"].as_str().is_some_and(|s| !s.trim().is_empty()) {
+                                        // Adopt into the memo too, so the next ask
+                                        // (any kind) serves the logo-bearing row.
+                                        let mut rows = self.tmdb_state.synthetic_rows.lock().unwrap_or_else(|e| e.into_inner());
+                                        if rows.len() >= SYNTHETIC_ROW_MAX {
+                                            rows.retain(|_, (at, _)| at.elapsed() < SYNTHETIC_ROW_TTL);
+                                            if rows.len() >= SYNTHETIC_ROW_MAX {
+                                                rows.clear();
+                                            }
+                                        }
+                                        rows.insert(n, (Instant::now(), fresh.clone()));
+                                        drop(rows);
+                                        row = fresh;
+                                    }
+                                }
+                            }
+                        }
                         row[kind]
                             .as_str()
                             .filter(|s| !s.is_empty())
@@ -13293,8 +15359,30 @@ impl Shim {
             }
             None => None,
         };
+        // A synthetic wordmark that is still unresolved (no meta for this title
+        // seen yet) is a WAIT, not a settled miss: the item route may still be
+        // learning the IMDb pair / fetching the meta that carries it, and a 404
+        // here latches in the poster store for the session. 503 is its retryable
+        // class; a synthetic row whose meta WAS seen (and named no logo) keeps
+        // the settled 404 below.
+        if resolved.is_none() {
+            if let Some((rk_str, "clearLogo")) = metadata_art(local) {
+                if let Ok(n) = rk_str.parse::<RatingKey>() {
+                    if self.synthetic_logo_unresolved(n) {
+                        return Response::bytes(503, "text/plain", Vec::new());
+                    }
+                }
+            }
+        }
         let url = resolved.as_deref().unwrap_or(source);
         if !(url.starts_with("http://") || url.starts_with("https://")) {
+            return Response::not_found();
+        }
+        // The last gate before bytes leave: a vector wordmark can still arrive from a stale
+        // Continue Watching snapshot, an addon meta or a caller-supplied URL. The app's decoder
+        // ships JPEG/PNG/WebP only, so serving an SVG is a guaranteed decode failure — an honest
+        // 404 (the settled-miss class) beats a fetch the hero cannot draw.
+        if !drawable_logo(url) {
             return Response::not_found();
         }
         // Logos are served exactly as they came: the app sizes and windows the mark by
@@ -13310,7 +15398,12 @@ impl Shim {
             .unwrap_or_else(|e| e.into_inner())
             .get(url)
             .cloned();
-        let urls = photo_candidates(sized, url, fallback, box_width);
+        // Fallback candidates (a provider's original poster) are tried after the primary, so
+        // they take the same format gate: a vector candidate is never fetched.
+        let urls: Vec<String> = photo_candidates(sized, url, fallback, box_width)
+            .into_iter()
+            .filter(|candidate| drawable_logo(candidate))
+            .collect();
         let mut status = 502;
         for url in urls {
             if let Some(r) = plx_net::net::request(
@@ -13542,10 +15635,10 @@ mod meta_flight_tests {
         }
     }
 
-    /// The focus prefetch and the click it was warming ask for the same title at the same time;
-    /// the addon must see one read, and both callers must get the answered meta.
+    /// Two concurrent detail reads ask for the same title at the same time; the addon must
+    /// see one read, and both callers must get the answered meta.
     #[test]
-    fn a_prefetch_and_a_detail_read_share_one_addon_meta_fetch() {
+    fn concurrent_detail_reads_share_one_addon_meta_fetch() {
         let backend = Arc::new(SlowMetaBackend {
             calls: AtomicUsize::new(0),
             fail_empty: false,
@@ -13623,12 +15716,13 @@ mod meta_flight_tests {
         );
         let opened = shim.meta("series", "tt-stale-show").expect("the series answered");
         assert_eq!(opened.name, "Stale Episodes", "the open serves stale without waiting for the fetch");
-        // The background fetch (150 ms backend) lands the fresh row.
+        // The background fetch (150 ms backend) lands the fresh row. Wait on THIS
+        // shim's refresh generation, not on the name appearing in the cache: the
+        // store is process-wide across these tests, so a parallel test's landing
+        // can make "Slow Meta" visible before this shim's own worker has landed
+        // (and bumped) — polling the name raced the bump.
         let deadline = Instant::now() + Duration::from_secs(5);
-        loop {
-            if shim.metas.get("series", "tt-stale-show").is_some_and(|m| m.name == "Slow Meta") {
-                break;
-            }
+        while shim.meta_refresh_generation() == 0 {
             assert!(Instant::now() < deadline, "the background revalidate never landed");
             std::thread::sleep(Duration::from_millis(10));
         }
@@ -13690,6 +15784,65 @@ mod meta_flight_tests {
         std::thread::sleep(Duration::from_millis(300));
         assert_eq!(backend.calls.load(Ordering::SeqCst), 1, "the attempt stamp suppresses a second spawn");
         assert_eq!(shim.meta_refresh_generation(), 0, "still no bump: the loop cannot sustain itself");
+    }
+
+    /// An unchanged series revalidation must not rewrite the large cached row
+    /// (or churn redb COW pages): the old clock stays until renewal is due,
+    /// yet the row no longer reads as due for a facts refetch.
+    #[test]
+    fn an_unchanged_series_revalidation_does_not_rewrite_the_cached_row() {
+        let backend = Arc::new(SlowMetaBackend {
+            calls: AtomicUsize::new(0),
+            fail_empty: false,
+        });
+        let age = crate::shim_store::META_SERIES_REFRESH_AFTER.as_secs() as i64 + 3600;
+        let shim = shim_with_series_age(backend.clone(), age, "Slow Meta", true);
+        let before = shim.metas.row_at("series", "tt-stale-show").expect("the seeded row has a clock");
+        assert!(shim.metas.series_refresh_due("series", "tt-stale-show"), "the row starts past its refresh window");
+        let durable_before = shim.store().expect("the helper installs a store")
+            .get(plx_nuvio_store::Table::MetaCache, "series\ttt-stale-show")
+            .expect("the seeded row is durable");
+        let opened = shim.meta("series", "tt-stale-show").expect("the series answered");
+        assert_eq!(opened.name, "Slow Meta");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while backend.calls.load(Ordering::SeqCst) == 0 || shim.metas.series_refresh_due("series", "tt-stale-show") {
+            assert!(Instant::now() < deadline, "the background revalidate never landed");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(
+            shim.metas.row_at("series", "tt-stale-show"),
+            Some(before),
+            "an unchanged revalidation must not rewrite the multi-megabyte row"
+        );
+        assert_eq!(
+            shim.store().expect("the helper installs a store")
+                .get(plx_nuvio_store::Table::MetaCache, "series\ttt-stale-show"),
+            Some(durable_before),
+            "neither the durable row nor its envelope may be rewritten"
+        );
+        assert_eq!(shim.meta_refresh_generation(), 0, "identical episodes owe no re-read");
+    }
+
+    /// Once an unchanged series row is past half its 30-day TTL, the
+    /// successful revalidation renews the row so it cannot expire at 30 days.
+    #[test]
+    fn an_unchanged_series_revalidation_renews_a_half_lived_row() {
+        let backend = Arc::new(SlowMetaBackend {
+            calls: AtomicUsize::new(0),
+            fail_empty: false,
+        });
+        let age = crate::shim_store::META_TTL_SERIES.as_secs() as i64 / 2 + 3600;
+        let shim = shim_with_series_age(backend.clone(), age, "Slow Meta", true);
+        let before = shim.metas.row_at("series", "tt-stale-show").expect("the seeded row has a clock");
+        let opened = shim.meta("series", "tt-stale-show").expect("the series answered");
+        assert_eq!(opened.name, "Slow Meta");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while shim.metas.row_at("series", "tt-stale-show") == Some(before) {
+            assert!(Instant::now() < deadline, "the renewal insert never landed");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(shim.metas.row_at("series", "tt-stale-show").is_some_and(|at| at > before));
+        assert_eq!(shim.meta_refresh_generation(), 0, "an unchanged episode list still owes no re-read");
     }
 
     /// When the background revalidation fetch answers nothing, opens keep
@@ -13843,6 +15996,7 @@ mod enrich_cache_tests {
                 // the vote was asked for and kept too: a complete row, score included.
                 score: Some(8.4),
                 score_fetched: true,
+                cast_wide: true,
                 ..Default::default()
             },
         );
@@ -13888,6 +16042,7 @@ mod enrich_cache_tests {
                 related: Some(RelatedSource::Movies(Vec::new())),
                 videos: Some(plx_stremio::addons_tmdb::TmdbVideos::default()),
                 score_fetched: true,
+                cast_wide: true,
                 ..Default::default()
             },
         );
@@ -13942,6 +16097,7 @@ mod enrich_cache_tests {
                 videos: Some(plx_stremio::addons_tmdb::TmdbVideos::default()),
                 score: Some(8.4),
                 score_fetched: true,
+                cast_wide: true,
                 ..Default::default()
             },
         );
@@ -14025,6 +16181,7 @@ mod enrich_cache_tests {
                 related: Some(RelatedSource::Movies(Vec::new())),
                 videos: Some(plx_stremio::addons_tmdb::TmdbVideos::default()),
                 score_fetched: true,
+                cast_wide: true,
                 ..Default::default()
             },
         );
@@ -14062,6 +16219,1882 @@ mod enrich_cache_tests {
         let hub = &body["MediaContainer"]["Hub"][0];
         assert_eq!(hub["title"], "More Like This");
         assert_eq!(hub["Metadata"][0]["title"], "Recommended");
+    }
+
+    /// A franchise title's recommendations are mostly the franchise itself, so
+    /// the ten-cap must run AFTER the collection members (and the page itself)
+    /// are removed: fourteen members and the page ahead of ten outsiders still
+    /// fill the shelf with the ten outsiders, and the franchise keeps its own hub.
+    #[test]
+    fn a_related_shelf_dedups_collection_members_before_its_ten_cap() {
+        let shim = Arc::new(Shim::new(Arc::new(NoBackend), Config::default()));
+        let rk = shim.keys.key_of(&Ident::Title {
+            type_: "movie".into(),
+            id: "tt-bond".into(),
+        });
+        let member = |id: u64| TmdbMovie {
+            id,
+            title: format!("Member {id}"),
+            ..Default::default()
+        };
+        let outsider = |id: u64| TmdbMovie {
+            id,
+            title: format!("Outsider {id}"),
+            ..Default::default()
+        };
+        let members: Vec<u64> = (100..=113).collect();
+        let mut related = vec![member(999)];
+        related.extend(members.iter().map(|id| member(*id)));
+        related.extend((200..=209).map(outsider));
+        let mut parts = vec![member(999)];
+        parts.extend(members.iter().map(|id| member(*id)));
+        shim.enrich.insert(
+            "movie",
+            "tt-bond",
+            Enrichment {
+                tmdb_id: 999,
+                related: Some(RelatedSource::Movies(related)),
+                collection: Some(plx_stremio::addons_tmdb::TmdbCollection {
+                    id: 10,
+                    name: "Saga".into(),
+                    parts,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        );
+        let response = shim.related_hub(rk);
+        assert_eq!(response.status, 200);
+        let body: Value = serde_json::from_slice(&response.body).unwrap();
+        let hubs = body["MediaContainer"]["Hub"].as_array().expect("hubs");
+        let rows = hubs[0]["Metadata"].as_array().expect("related rows");
+        assert_eq!(rows.len(), 10, "ten survivors after dedup, not ten-minus-members");
+        assert_eq!(rows[0]["title"], "Outsider 200");
+        assert_eq!(rows[9]["title"], "Outsider 209");
+        let rks: Vec<&str> = rows.iter().filter_map(|row| row["ratingKey"].as_str()).collect();
+        for id in members.iter().chain(std::iter::once(&999u64)) {
+            let member_rk = (TMDB_FALLBACK_KEY_BASE.0 + *id as i64).to_string();
+            assert!(!rks.contains(&member_rk.as_str()), "member {id} is not a Related tile");
+        }
+        assert_eq!(hubs.len(), 2, "the franchise keeps its own shelf");
+        assert_eq!(hubs[1]["title"], "Saga");
+    }
+
+    /// TMDB cast is kept at twenty billed names on both row builders — the
+    /// enrichment path (`set_roles`, persisted) and the synthetic detail row.
+    #[test]
+    fn tmdb_cast_is_kept_at_twenty_billed() {
+        let cast: Vec<plx_stremio::addons_tmdb::TmdbCast> = (1..=25u64)
+            .map(|id| plx_stremio::addons_tmdb::TmdbCast {
+                id,
+                name: format!("Actor {id}"),
+                character: "Role".into(),
+                profile_path: None,
+            })
+            .collect();
+        let mut row = json!({});
+        set_roles(&mut row, &cast);
+        let roles = row["Role"].as_array().expect("roles");
+        assert_eq!(roles.len(), 20);
+        assert_eq!(roles[0]["tag"], "Actor 1");
+        assert_eq!(roles[19]["tag"], "Actor 20");
+
+        let shim = Arc::new(Shim::new(Arc::new(NoBackend), Config::default()));
+        let rk = RatingKey(TMDB_FALLBACK_KEY_BASE.0 + 700);
+        let details = TmdbMovieDetails {
+            movie: TmdbMovie {
+                id: 700,
+                title: "Ensemble".into(),
+                ..Default::default()
+            },
+            credits: plx_stremio::addons_tmdb::TmdbCredits {
+                cast,
+                crew: Vec::new(),
+            },
+            recommendations: plx_stremio::addons_tmdb::TmdbRecommendations::default(),
+            videos: Some(plx_stremio::addons_tmdb::TmdbVideos::default()),
+            ..Default::default()
+        };
+        let row = shim.tmdb_details_row(&details, rk);
+        assert_eq!(row["Role"].as_array().expect("roles").len(), 20);
+    }
+
+    /// The top-up walk's pure half: survivors accumulate across TMDB pages
+    /// without repeating a tile or admitting a collection member, and pages
+    /// fetched to complete a shelf are remembered in the persisted related
+    /// list (once — a second remember does not duplicate them).
+    #[test]
+    fn related_survivors_accumulate_across_pages_and_extras_are_remembered() {
+        let movie = |id: u64| TmdbMovie {
+            id,
+            title: format!("Movie {id}"),
+            ..Default::default()
+        };
+        let excluded = vec![999u64, 100, 101];
+        let mut seen = std::collections::HashSet::new();
+        let page1 = vec![movie(999), movie(100), movie(200), movie(101), movie(201)];
+        let first = related_survivor_movies(&page1, &excluded, &mut seen);
+        let first_ids: Vec<u64> = first.iter().map(|m| m.id).collect();
+        assert_eq!(first_ids, vec![200, 201]);
+        // Page 2 repeats 200 and the member 100; only the new outsider survives.
+        let page2 = vec![movie(200), movie(100), movie(202)];
+        let second = related_survivor_movies(&page2, &excluded, &mut seen);
+        let second_ids: Vec<u64> = second.iter().map(|m| m.id).collect();
+        assert_eq!(second_ids, vec![202]);
+
+        let shim = Arc::new(Shim::new(Arc::new(NoBackend), Config::default()));
+        shim.enrich.insert(
+            "movie",
+            "tt-topup",
+            Enrichment {
+                tmdb_id: 999,
+                related: Some(RelatedSource::Movies(page1)),
+                ..Default::default()
+            },
+        );
+        shim.enrich.remember_related_movies("movie", "tt-topup", &second);
+        shim.enrich.remember_related_movies("movie", "tt-topup", &second);
+        let cached = shim.enrich.get("movie", "tt-topup").expect("the topped-up row");
+        match &cached.related {
+            Some(RelatedSource::Movies(list)) => {
+                let ids: Vec<u64> = list.iter().map(|m| m.id).collect();
+                assert_eq!(ids, vec![999, 100, 200, 101, 201, 202]);
+            }
+            other => panic!("expected the persisted movie shelf, got {other:?}"),
+        }
+    }
+
+    /// A show's own id is removed before the ten-cap on the cached path too:
+    /// the page itself first in TMDB's list still leaves a full shelf of ten.
+    #[test]
+    fn a_related_show_shelf_skips_the_page_itself_before_its_ten_cap() {
+        use plx_stremio::addons_tmdb::TmdbShow;
+        let shim = Arc::new(Shim::new(Arc::new(NoBackend), Config::default()));
+        let rk = RatingKey(TMDB_SHOW_KEY_BASE.0 + 1399);
+        let mut shows = vec![TmdbShow {
+            id: 1399,
+            name: "The Show Itself".into(),
+            ..Default::default()
+        }];
+        shows.extend((1400..=1409).map(|id| TmdbShow {
+            id,
+            name: format!("Other Show {id}"),
+            ..Default::default()
+        }));
+        shim.enrich.insert(
+            "series",
+            "tmdb:1399",
+            Enrichment {
+                tmdb_id: 1399,
+                related: Some(RelatedSource::Shows(shows)),
+                ..Default::default()
+            },
+        );
+        let response = shim.related_hub(rk);
+        assert_eq!(response.status, 200);
+        let body: Value = serde_json::from_slice(&response.body).unwrap();
+        let rows = body["MediaContainer"]["Hub"][0]["Metadata"]
+            .as_array()
+            .expect("related rows");
+        assert_eq!(rows.len(), 10);
+        assert_eq!(rows[0]["title"], "Other Show 1400");
+        assert!(rows.iter().all(|row| row["title"] != "The Show Itself"));
+    }
+
+    /// A canonical record persisted at the ten-cast cap does not answer a
+    /// synthetic open: `synthetic_cached_row` declines it (the live branch
+    /// rebuilds it wide), while the same record marked wide answers again.
+    #[test]
+    fn a_synthetic_cached_row_declines_a_record_kept_at_the_ten_cast_cap() {
+        let shim = Arc::new(Shim::new(Arc::new(NoBackend), Config::default()));
+        let rk = RatingKey(TMDB_FALLBACK_KEY_BASE.0 + 603);
+        let record = |cast_wide: bool| Enrichment {
+            tmdb_id: 603,
+            header: Some(TitleHeader {
+                title: "The Matrix".into(),
+                ..Default::default()
+            }),
+            roles: Some(json!([{"tag": "Keanu Reeves"}])),
+            related: Some(RelatedSource::Movies(Vec::new())),
+            videos: Some(plx_stremio::addons_tmdb::TmdbVideos::default()),
+            score_fetched: true,
+            cast_wide,
+            ..Default::default()
+        };
+        shim.enrich.insert("movie", "tmdb:603", record(false));
+        assert!(
+            shim.synthetic_cached_row(rk, "movie", 603).is_none(),
+            "a narrow-cast record is declined so the live branch rebuilds it wide"
+        );
+        shim.enrich.insert("movie", "tmdb:603", record(true));
+        let row = shim
+            .synthetic_cached_row(rk, "movie", 603)
+            .expect("a wide record answers from disk");
+        assert_eq!(row["Role"][0]["tag"], "Keanu Reeves");
+    }
+
+    /// A synthetic (related) key's shelf answers from the enrichment its item read
+    /// persisted under `("movie", "tmdb:<id>")` — the test binary has no TMDB key, so a
+    /// 200 with the card proves no live fetch was needed and the card carries the
+    /// synthetic key a click opens.
+    #[test]
+    fn a_synthetic_related_shelf_answers_from_persisted_enrichment_without_tmdb() {
+        let shim = Arc::new(Shim::new(Arc::new(NoBackend), Config::default()));
+        let rk = RatingKey(TMDB_FALLBACK_KEY_BASE.0 + 999);
+        shim.enrich.insert(
+            "movie",
+            "tmdb:999",
+            Enrichment {
+                tmdb_id: 999,
+                related: Some(RelatedSource::Movies(vec![TmdbMovie {
+                    id: 603,
+                    title: "Recommended".into(),
+                    ..Default::default()
+                }])),
+                ..Default::default()
+            },
+        );
+        let response = shim.related_hub(rk);
+        assert_eq!(response.status, 200);
+        let body: Value = serde_json::from_slice(&response.body).unwrap();
+        let card = &body["MediaContainer"]["Hub"][0]["Metadata"][0];
+        assert_eq!(card["title"], "Recommended");
+        assert_eq!(card["ratingKey"], (TMDB_FALLBACK_KEY_BASE.0 + 603).to_string());
+    }
+
+    /// The synthetic item answer persists its enrichment: the row built from the details
+    /// just fetched is the cache row, complete enough that no later read re-asks TMDB.
+    #[test]
+    fn a_synthetic_item_answer_persists_its_enrichment() {
+        let shim = Arc::new(Shim::new(Arc::new(NoBackend), Config::default()));
+        let rk = RatingKey(TMDB_FALLBACK_KEY_BASE.0 + 603);
+        let details = TmdbMovieDetails {
+            movie: TmdbMovie {
+                id: 603,
+                title: "The Matrix".into(),
+                vote_average: Some(8.7),
+                ..Default::default()
+            },
+            credits: plx_stremio::addons_tmdb::TmdbCredits {
+                cast: vec![plx_stremio::addons_tmdb::TmdbCast {
+                    id: 6384,
+                    name: "Keanu Reeves".into(),
+                    character: "Neo".into(),
+                    profile_path: Some("/keanu.jpg".into()),
+                }],
+                crew: Vec::new(),
+            },
+            recommendations: plx_stremio::addons_tmdb::TmdbRecommendations {
+                results: vec![TmdbMovie {
+                    id: 604,
+                    title: "Sequel".into(),
+                    ..Default::default()
+                }],
+            },
+            videos: Some(plx_stremio::addons_tmdb::TmdbVideos::default()),
+            ..Default::default()
+        };
+        let row = shim.tmdb_details_row(&details, rk);
+        shim.remember_synthetic_movie_enrichment(603, &details, &row, Some("tt0133093"));
+        let cached = shim.enrich.get("movie", "tt0133093").expect("the canonical persisted row");
+        assert!(cached.is_complete(), "related + videos + score were all kept");
+        let header = cached.header.as_ref().expect("the header was kept");
+        assert_eq!(header.title, "The Matrix");
+        assert_eq!(header.imdb_id.as_deref(), Some("tt0133093"));
+        assert_eq!(header.runtime_ms, 0, "no runtime named: the builder substitutes the default");
+        assert_eq!(cached.roles.as_ref().unwrap()[0]["tag"], "Keanu Reeves");
+        match &cached.related {
+            Some(RelatedSource::Movies(movies)) => assert_eq!(movies[0].title, "Sequel"),
+            other => panic!("expected the persisted movie shelf, got {other:?}"),
+        }
+    }
+
+    /// The play-read cast fill for a synthetic key: the row it is handed is the bare
+    /// fallback preview (no `Role`), and `enrich_row` would bail on the key's missing
+    /// key-table ident — the persisted enrichment must land on the row instead, so the
+    /// in-player Cast panel shows somebody.
+    #[test]
+    fn the_play_read_fills_cast_for_a_synthetic_title() {
+        let shim = Arc::new(Shim::new(Arc::new(NoBackend), Config::default()));
+        let rk = RatingKey(TMDB_FALLBACK_KEY_BASE.0 + 603);
+        shim.enrich.insert(
+            "movie",
+            "tmdb:603",
+            Enrichment {
+                tmdb_id: 603,
+                roles: Some(json!([{
+                    "tag": "Keanu Reeves",
+                    "role": "Neo",
+                    "thumb": "https://image.tmdb.org/t/p/w185/keanu.jpg"
+                }])),
+                related: Some(RelatedSource::Movies(Vec::new())),
+                videos: Some(plx_stremio::addons_tmdb::TmdbVideos::default()),
+                score_fetched: true,
+                cast_wide: true,
+                ..Default::default()
+            },
+        );
+        let ident = synthetic_ident(rk).expect("a synthetic ident");
+        let mut row = json!({"title": "The Matrix"});
+        shim.fill_play_roles(rk, &ident, &mut row, 1_000);
+        assert_eq!(row["Role"][0]["tag"], "Keanu Reeves", "the cast fill landed");
+        assert_eq!(row["Role"][0]["thumb"], "https://image.tmdb.org/t/p/w185/keanu.jpg");
+        assert!(row.get("Extras").is_none(), "a play row keeps roles only");
+    }
+
+    /// A resume point recorded under a synthetic key shows on that title's own rows,
+    /// and progress recorded under another key (here a catalog slot key) must not
+    /// leak onto the synthetic row.
+    #[test]
+    fn a_synthetic_row_carries_its_own_watch_progress() {
+        let shim = Arc::new(Shim::new(Arc::new(NoBackend), Config::default()));
+        let rk = RatingKey(TMDB_FALLBACK_KEY_BASE.0 + 603);
+        shim.watch_sync.watch.progress(rk, 120_000, 1_000_000, None);
+        let row = shim.tmdb_fallback_row(
+            &TmdbMovie {
+                id: 603,
+                title: "The Matrix".into(),
+                ..Default::default()
+            },
+            rk,
+        );
+        assert_eq!(row["ratingKey"], rk.to_string());
+        assert_eq!(row["viewOffset"], 120_000, "the synthetic key's resume point");
+        // Progress under a slot key is a different title-key's record: it must not
+        // appear on the synthetic row.
+        let other = RatingKey(TMDB_FALLBACK_KEY_BASE.0 + 604);
+        let slot = shim.keys.key_of(&Ident::Title {
+            type_: "movie".into(),
+            id: "tmdb:604".into(),
+        });
+        shim.watch_sync.watch.progress(slot, 300_000, 1_000_000, None);
+        let row = shim.tmdb_fallback_row(
+            &TmdbMovie {
+                id: 604,
+                title: "Sequel".into(),
+                ..Default::default()
+            },
+            other,
+        );
+        assert!(row.get("viewOffset").is_none(), "the slot key's progress stays off this row");
+        // The detail builder itself (`tmdb_details_row`) re-stamps the same way.
+        let det_rk = RatingKey(TMDB_FALLBACK_KEY_BASE.0 + 605);
+        shim.watch_sync.watch.progress(det_rk, 240_000, 1_000_000, None);
+        let details = TmdbMovieDetails {
+            movie: TmdbMovie {
+                id: 605,
+                title: "Third".into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let row = shim.tmdb_details_row(&details, det_rk);
+        assert_eq!(row["viewOffset"], 240_000, "the detail row's resume point");
+    }
+
+    /// H1: a synthetic movie's timeline report must land in Continue Watching. The
+    /// worker's snapshot row used to be `row(rk)` alone — `None` for a synthetic key —
+    /// so the offset was stored with no snapshot and `in_progress` dropped it forever.
+    #[test]
+    fn a_synthetic_timeline_report_lands_in_continue_watching() {
+        let shim = Arc::new(Shim::new(Arc::new(NoBackend), Config::default()));
+        let rk = RatingKey(TMDB_FALLBACK_KEY_BASE.0 + 603);
+        shim.insert_tmdb_fallback(
+            rk,
+            TmdbMovie {
+                id: 603,
+                title: "The Matrix".into(),
+                ..Default::default()
+            },
+        );
+        shim.submit_timeline(rk, 120_000, 1_000_000, "paused".into());
+        shim.timeline_drain();
+        let rows = shim.continue_rows(None);
+        assert!(
+            rows.iter().any(|r| r["ratingKey"] == rk.to_string() && r["viewOffset"] == 120_000),
+            "the synthetic report is on Continue Watching: {rows:?}"
+        );
+    }
+
+    /// M1: an episode play read fills cast from the synthetic show's `tmdb:<id>` row,
+    /// through `item_probed` — the path that interns the series title key while
+    /// building the leaf, so the fill must resolve the TMDB identity from the cached
+    /// meta rather than from a key-table miss that never happens.
+    #[test]
+    fn an_episode_play_read_fills_cast_from_the_synthetic_show_row() {
+        let shim = Arc::new(Shim::new(Arc::new(NoBackend), Config::default()));
+        shim.metas.insert(
+            "series",
+            "tt8501",
+            Arc::new(Meta {
+                id: "tt8501".into(),
+                type_: "series".into(),
+                name: "Show".into(),
+                moviedb_id: Some(1399),
+                cast: vec!["Addon Actor".into()],
+                videos: vec![Video {
+                    id: "tt8501:1:1".into(),
+                    title: Some("Pilot".into()),
+                    season: Some(1),
+                    episode: Some(1),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }),
+        );
+        shim.enrich.insert(
+            "series",
+            "tmdb:1399",
+            Enrichment {
+                tmdb_id: 1399,
+                roles: Some(json!([{
+                    "tag": "TMDB Actor",
+                    "role": "Lead",
+                    "thumb": "https://image.tmdb.org/t/p/w185/actor.jpg"
+                }])),
+                related: Some(RelatedSource::Shows(Vec::new())),
+                videos: Some(plx_stremio::addons_tmdb::TmdbVideos::default()),
+                score_fetched: true,
+                cast_wide: true,
+                ..Default::default()
+            },
+        );
+        let ep_rk = shim.episode_key("tt8501", "tt8501:1:1");
+        let (row, _, _) = shim.item_probed(ep_rk, Some(0)).expect("the episode leaf");
+        assert_eq!(row["Role"][0]["tag"], "TMDB Actor", "cast came from the tmdb: row");
+        assert_eq!(row["Role"][0]["thumb"], "https://image.tmdb.org/t/p/w185/actor.jpg");
+    }
+
+    /// M4: stored roles fill the play row even when the enrichment row is incomplete
+    /// (no related shelf/videos kept) — roles are the fill's whole job — and
+    /// `enrich_row` itself applies a complete cached row for a synthetic key.
+    #[test]
+    fn incomplete_cached_roles_still_fill_and_enrich_row_applies_for_synthetic() {
+        let shim = Arc::new(Shim::new(Arc::new(NoBackend), Config::default()));
+        let rk = RatingKey(TMDB_FALLBACK_KEY_BASE.0 + 604);
+        shim.enrich.insert(
+            "movie",
+            "tmdb:604",
+            Enrichment {
+                tmdb_id: 604,
+                roles: Some(json!([{"tag": "Partial Actor", "thumb": "https://image.tmdb.org/t/p/w185/p.jpg"}])),
+                cast_wide: true,
+                ..Default::default()
+            },
+        );
+        let ident = synthetic_ident(rk).expect("a synthetic ident");
+        let mut row = json!({"title": "Sequel"});
+        shim.fill_play_roles(rk, &ident, &mut row, 1_000);
+        assert_eq!(row["Role"][0]["tag"], "Partial Actor", "incomplete row, roles present");
+        // `enrich_row` direct: a complete row applies under the synthetic key.
+        let rk2 = RatingKey(TMDB_FALLBACK_KEY_BASE.0 + 700);
+        shim.enrich.insert(
+            "movie",
+            "tmdb:700",
+            Enrichment {
+                tmdb_id: 700,
+                roles: Some(json!([{"tag": "Complete Actor"}])),
+                related: Some(RelatedSource::Movies(Vec::new())),
+                videos: Some(plx_stremio::addons_tmdb::TmdbVideos::default()),
+                score_fetched: true,
+                cast_wide: true,
+                ..Default::default()
+            },
+        );
+        let mut row = json!({"ratingKey": rk2.0});
+        shim.enrich_row(rk2, &mut row);
+        assert_eq!(row["Role"][0]["tag"], "Complete Actor");
+    }
+
+    /// M3: re-remembering a synthetic movie must not wipe a franchise collection the
+    /// related read attached — a complete row is left alone, and an incomplete row
+    /// carries its collection over when the franchise ref still matches.
+    #[test]
+    fn remembering_a_synthetic_movie_preserves_its_collection() {
+        let shim = Arc::new(Shim::new(Arc::new(NoBackend), Config::default()));
+        let saga = || plx_stremio::addons_tmdb::TmdbCollectionRef { id: 10, name: "Saga".into() };
+        let parts = || plx_stremio::addons_tmdb::TmdbCollection {
+            id: 10,
+            name: "Saga".into(),
+            ..Default::default()
+        };
+        // Complete existing row: the re-remember is a no-op for it.
+        let rk = RatingKey(TMDB_FALLBACK_KEY_BASE.0 + 603);
+        shim.enrich.insert(
+            "movie",
+            "tmdb:603",
+            Enrichment {
+                tmdb_id: 603,
+                roles: Some(json!([{"tag": "Old Actor"}])),
+                videos: Some(plx_stremio::addons_tmdb::TmdbVideos::default()),
+                related: Some(RelatedSource::Movies(Vec::new())),
+                collection_ref: Some(saga()),
+                collection: Some(parts()),
+                score_fetched: true,
+                cast_wide: true,
+                header: Some(TitleHeader {
+                    title: "The Matrix".into(),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        );
+        let details = TmdbMovieDetails {
+            movie: TmdbMovie {
+                id: 603,
+                title: "The Matrix".into(),
+                belongs_to_collection: Some(saga()),
+                ..Default::default()
+            },
+            videos: Some(plx_stremio::addons_tmdb::TmdbVideos::default()),
+            ..Default::default()
+        };
+        let row = shim.tmdb_details_row(&details, rk);
+        shim.remember_synthetic_movie_enrichment(603, &details, &row, None);
+        let cached = shim.enrich.get("movie", "tmdb:603").expect("the kept row");
+        assert_eq!(cached.roles.as_ref().unwrap()[0]["tag"], "Old Actor", "a complete row is not rewritten");
+        assert_eq!(cached.collection.as_ref().map(|c| c.id), Some(10), "the franchise survived");
+        // Incomplete existing row: roles refresh, the collection carries over.
+        let rk2 = RatingKey(TMDB_FALLBACK_KEY_BASE.0 + 604);
+        shim.enrich.insert(
+            "movie",
+            "tmdb:604",
+            Enrichment {
+                tmdb_id: 604,
+                related: Some(RelatedSource::Movies(Vec::new())),
+                collection_ref: Some(saga()),
+                collection: Some(parts()),
+                ..Default::default()
+            },
+        );
+        let details2 = TmdbMovieDetails {
+            movie: TmdbMovie {
+                id: 604,
+                title: "Sequel".into(),
+                belongs_to_collection: Some(saga()),
+                ..Default::default()
+            },
+            credits: plx_stremio::addons_tmdb::TmdbCredits {
+                cast: vec![plx_stremio::addons_tmdb::TmdbCast {
+                    id: 1,
+                    name: "New Actor".into(),
+                    character: "Hero".into(),
+                    profile_path: None,
+                }],
+                crew: Vec::new(),
+            },
+            videos: Some(plx_stremio::addons_tmdb::TmdbVideos::default()),
+            ..Default::default()
+        };
+        let row2 = shim.tmdb_details_row(&details2, rk2);
+        shim.remember_synthetic_movie_enrichment(604, &details2, &row2, None);
+        let cached2 = shim.enrich.get("movie", "tmdb:604").expect("the refreshed row");
+        assert_eq!(cached2.collection.as_ref().map(|c| c.id), Some(10), "the franchise carried over");
+        assert_eq!(cached2.roles.as_ref().unwrap()[0]["tag"], "New Actor", "roles refreshed");
+    }
+
+    /// M2: the synthetic show's OnDeck comes from the cached meta only, nominating the
+    /// first unwatched episode — a cache miss omits it rather than sweeping addons on
+    /// the item leg.
+    #[test]
+    fn a_synthetic_show_on_deck_comes_from_the_cached_meta() {
+        let shim = Arc::new(Shim::new(Arc::new(NoBackend), Config::default()));
+        shim.metas.insert(
+            "series",
+            "tmdb:1399",
+            Arc::new(Meta {
+                id: "tt8501".into(),
+                type_: "series".into(),
+                name: "Show".into(),
+                videos: vec![
+                    Video {
+                        id: "tt8501:1:1".into(),
+                        title: Some("Pilot".into()),
+                        season: Some(1),
+                        episode: Some(1),
+                        ..Default::default()
+                    },
+                    Video {
+                        id: "tt8501:1:2".into(),
+                        title: Some("Second".into()),
+                        season: Some(1),
+                        episode: Some(2),
+                        ..Default::default()
+                    },
+                ],
+                ..Default::default()
+            }),
+        );
+        let first = shim.episode_key("tt8501", "tt8501:1:1");
+        shim.watch_sync.watch.progress(first, 950_000, 1_000_000, None);
+        let rk = RatingKey(TMDB_SHOW_KEY_BASE.0 + 1399);
+        let deck = shim.synthetic_show_on_deck(rk, 1399).expect("the next unwatched episode");
+        assert_eq!(deck["ratingKey"], shim.episode_key("tt8501", "tt8501:1:2").to_string());
+        assert!(shim.synthetic_show_on_deck(rk, 7777).is_none(), "a cache miss omits OnDeck");
+        // Canonical-first: an IMDb-keyed meta (the identity leaves are keyed by) wins
+        // via the seeded IMDb map, with no live external-ids call.
+        shim.metas.insert(
+            "series",
+            "tt8502",
+            Arc::new(Meta {
+                id: "tt8502".into(),
+                type_: "series".into(),
+                name: "Other Show".into(),
+                videos: vec![
+                    Video {
+                        id: "tt8502:1:1".into(),
+                        title: Some("Pilot".into()),
+                        season: Some(1),
+                        episode: Some(1),
+                        ..Default::default()
+                    },
+                    Video {
+                        id: "tt8502:1:2".into(),
+                        title: Some("Second".into()),
+                        season: Some(1),
+                        episode: Some(2),
+                        ..Default::default()
+                    },
+                ],
+                ..Default::default()
+            }),
+        );
+        shim.seed_imdb_cache("series", 1400, "tt8502");
+        let first2 = shim.episode_key("tt8502", "tt8502:1:1");
+        shim.watch_sync.watch.progress(first2, 950_000, 1_000_000, None);
+        let rk2 = RatingKey(TMDB_SHOW_KEY_BASE.0 + 1400);
+        let deck2 = shim.synthetic_show_on_deck(rk2, 1400).expect("the canonical OnDeck");
+        assert_eq!(deck2["ratingKey"], shim.episode_key("tt8502", "tt8502:1:2").to_string());
+        // Both metas cached for one show: the IMDb-keyed meta wins (episodes keyed the
+        // canonical way), and a tmdb:-id'd meta is refused once the pair is known.
+        shim.metas.insert(
+            "series",
+            "tt8503",
+            Arc::new(Meta {
+                id: "tt8503".into(),
+                type_: "series".into(),
+                name: "Competing Show".into(),
+                videos: vec![
+                    Video { id: "tt8503:1:1".into(), season: Some(1), episode: Some(1), ..Default::default() },
+                    Video { id: "tt8503:1:2".into(), season: Some(1), episode: Some(2), ..Default::default() },
+                ],
+                ..Default::default()
+            }),
+        );
+        shim.metas.insert(
+            "series",
+            "tmdb:1401",
+            Arc::new(Meta {
+                id: "tmdb:1401".into(),
+                type_: "series".into(),
+                name: "Competing Show".into(),
+                videos: vec![
+                    Video { id: "tmdb:1401:1:1".into(), season: Some(1), episode: Some(1), ..Default::default() },
+                    Video { id: "tmdb:1401:1:2".into(), season: Some(1), episode: Some(2), ..Default::default() },
+                ],
+                ..Default::default()
+            }),
+        );
+        shim.seed_imdb_cache("series", 1401, "tt8503");
+        let first3 = shim.episode_key("tt8503", "tt8503:1:1");
+        shim.watch_sync.watch.progress(first3, 950_000, 1_000_000, None);
+        let deck3 = shim.synthetic_show_on_deck(RatingKey(TMDB_SHOW_KEY_BASE.0 + 1401), 1401).expect("the canonical OnDeck");
+        assert_eq!(deck3["ratingKey"], shim.episode_key("tt8503", "tt8503:1:2").to_string(), "the IMDb meta nominates");
+        shim.metas.insert(
+            "series",
+            "tmdb:1402",
+            Arc::new(Meta {
+                id: "tmdb:1402".into(),
+                type_: "series".into(),
+                name: "Tmdb Only".into(),
+                videos: vec![Video { id: "tmdb:1402:1:1".into(), season: Some(1), episode: Some(1), ..Default::default() }],
+                ..Default::default()
+            }),
+        );
+        shim.seed_imdb_cache("series", 1402, "tt8504");
+        assert!(
+            shim.synthetic_show_on_deck(RatingKey(TMDB_SHOW_KEY_BASE.0 + 1402), 1402).is_none(),
+            "a tmdb-keyed meta is refused once the IMDb pair is known"
+        );
+        // Same show, both metas cached with different episode-id flavours: the
+        // canonical (IMDb) meta nominates — its watched E1 advances to its E2,
+        // never the tmdb-flavoured E1.
+        shim.metas.insert(
+            "series",
+            "tt8505",
+            Arc::new(Meta {
+                id: "tt8505".into(),
+                type_: "series".into(),
+                name: "Flavour Show".into(),
+                videos: vec![
+                    Video { id: "tt8505:1:1".into(), season: Some(1), episode: Some(1), ..Default::default() },
+                    Video { id: "tt8505:1:2".into(), season: Some(1), episode: Some(2), ..Default::default() },
+                ],
+                ..Default::default()
+            }),
+        );
+        shim.metas.insert(
+            "series",
+            "tmdb:1403",
+            Arc::new(Meta {
+                id: "tmdb:1403".into(),
+                type_: "series".into(),
+                name: "Flavour Show".into(),
+                videos: vec![
+                    Video { id: "tmdb:1403:1:1".into(), season: Some(1), episode: Some(1), ..Default::default() },
+                    Video { id: "tmdb:1403:1:2".into(), season: Some(1), episode: Some(2), ..Default::default() },
+                ],
+                ..Default::default()
+            }),
+        );
+        shim.seed_imdb_cache("series", 1403, "tt8505");
+        let first5 = shim.episode_key("tt8505", "tt8505:1:1");
+        shim.watch_sync.watch.progress(first5, 950_000, 1_000_000, None);
+        let deck5 = shim.synthetic_show_on_deck(RatingKey(TMDB_SHOW_KEY_BASE.0 + 1403), 1403).expect("the canonical OnDeck");
+        assert_eq!(deck5["ratingKey"], shim.episode_key("tt8505", "tt8505:1:2").to_string());
+    }
+
+    /// The show twin persists under `("series", "tmdb:<id>")` and its shelf answers
+    /// from that row — the synthetic show key a click on the card carries.
+    #[test]
+    fn a_synthetic_show_answer_persists_and_answers_its_shelf() {
+        let shim = Arc::new(Shim::new(Arc::new(NoBackend), Config::default()));
+        let rk = RatingKey(TMDB_SHOW_KEY_BASE.0 + 1399);
+        let details = TmdbShowDetails {
+            show: TmdbShow {
+                id: 1399,
+                name: "A Show".into(),
+                vote_average: Some(9.0),
+                ..Default::default()
+            },
+            credits: plx_stremio::addons_tmdb::TmdbCredits {
+                cast: vec![plx_stremio::addons_tmdb::TmdbCast {
+                    id: 2,
+                    name: "Lead Actor".into(),
+                    character: "Lead".into(),
+                    profile_path: Some("/lead.jpg".into()),
+                }],
+                crew: Vec::new(),
+            },
+            recommendations: plx_stremio::addons_tmdb::TmdbShowRecommendations {
+                results: vec![TmdbShow {
+                    id: 1400,
+                    name: "Sequel Show".into(),
+                    ..Default::default()
+                }],
+            },
+            videos: Some(plx_stremio::addons_tmdb::TmdbVideos::default()),
+            ..Default::default()
+        };
+        let row = shim.tmdb_show_details_row(&details, rk);
+        shim.remember_synthetic_show_enrichment(1399, &details, &row, Some("tt8501"));
+        let cached = shim.enrich.get("series", "tt8501").expect("the canonical persisted show row");
+        assert!(cached.is_complete());
+        let response = shim.related_hub(rk);
+        assert_eq!(response.status, 200);
+        let body: Value = serde_json::from_slice(&response.body).unwrap();
+        let card = &body["MediaContainer"]["Hub"][0]["Metadata"][0];
+        assert_eq!(card["title"], "Sequel Show");
+        assert_eq!(card["ratingKey"], (TMDB_SHOW_KEY_BASE.0 + 1400).to_string());
+        // Show parity: the cached build matches the live-built row's display fields.
+        let cached = shim.synthetic_cached_row(rk, "series", 1399).expect("the canonical show row");
+        for field in ["ratingKey", "title", "thumb", "art", "duration", "Role"] {
+            assert_eq!(cached[field], row[field], "show field {field} matches the live row");
+        }
+    }
+
+    /// B5: a row built from the canonical record matches the live-built row field for
+    /// field, and building it seeds the IMDb join key the marker warm consumes — so a
+    /// restart open is both fast and marker-warmable with no live resolution.
+    #[test]
+    fn a_cached_row_matches_the_live_row_and_seeds_the_imdb_key() {
+        let shim = Arc::new(Shim::new(Arc::new(NoBackend), Config::default()));
+        let rk = RatingKey(TMDB_FALLBACK_KEY_BASE.0 + 603);
+        let details = TmdbMovieDetails {
+            movie: TmdbMovie {
+                id: 603,
+                title: "The Matrix".into(),
+                poster_path: Some("/m.jpg".into()),
+                backdrop_path: Some("/b.jpg".into()),
+                runtime: Some(136),
+                vote_average: Some(8.7),
+                genres: vec![plx_stremio::addons_tmdb::TmdbGenre {
+                    name: "Sci-Fi".into(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+            credits: plx_stremio::addons_tmdb::TmdbCredits {
+                cast: vec![plx_stremio::addons_tmdb::TmdbCast {
+                    id: 6384,
+                    name: "Keanu Reeves".into(),
+                    character: "Neo".into(),
+                    profile_path: Some("/k.jpg".into()),
+                }],
+                crew: Vec::new(),
+            },
+            images: Some(plx_stremio::addons_tmdb::TmdbImages {
+                logos: vec![plx_stremio::addons_tmdb::TmdbLogo {
+                    file_path: Some("/logo.png".into()),
+                    iso_639_1: Some("en".into()),
+                }],
+            }),
+            videos: Some(plx_stremio::addons_tmdb::TmdbVideos::default()),
+            ..Default::default()
+        };
+        let live = shim.tmdb_details_row(&details, rk);
+        shim.remember_synthetic_movie_enrichment(603, &details, &live, Some("tt0133093"));
+        let cached = shim.synthetic_cached_row(rk, "movie", 603).expect("the canonical fast path");
+        for field in ["ratingKey", "title", "thumb", "art", "clearLogo", "duration", "Role", "Genre", "Rating"] {
+            assert_eq!(cached[field], live[field], "field {field} matches the live row");
+        }
+        assert_eq!(
+            shim.skipdb_key(&synthetic_ident(rk).unwrap()),
+            Some(("tt0133093".to_string(), None, None)),
+            "the marker join key resolves from the stored IMDb id"
+        );
+    }
+
+    /// B5 cross-surface: a record warmed under the IMDb key (as a Home/catalog open
+    /// writes it) answers a synthetic related shelf — one cache for the same title
+    /// whichever surface warmed it.
+    #[test]
+    fn a_synthetic_shelf_answers_from_the_imdb_keyed_record() {
+        let shim = Arc::new(Shim::new(Arc::new(NoBackend), Config::default()));
+        shim.enrich.insert(
+            "movie",
+            "tt0133093",
+            Enrichment {
+                tmdb_id: 603,
+                related: Some(RelatedSource::Movies(vec![TmdbMovie {
+                    id: 604,
+                    title: "Sequel".into(),
+                    ..Default::default()
+                }])),
+                ..Default::default()
+            },
+        );
+        let response = shim.related_hub(RatingKey(TMDB_FALLBACK_KEY_BASE.0 + 603));
+        assert_eq!(response.status, 200);
+        let body: Value = serde_json::from_slice(&response.body).unwrap();
+        let card = &body["MediaContainer"]["Hub"][0]["Metadata"][0];
+        assert_eq!(card["title"], "Sequel");
+        assert_eq!(card["ratingKey"], (TMDB_FALLBACK_KEY_BASE.0 + 604).to_string());
+    }
+
+    /// B5 route level: a synthetic detail open answered from the canonical record
+    /// alone — this binary has no TMDB key, so the pre-B5 code could only 503 here.
+    #[test]
+    fn a_synthetic_detail_open_answers_from_the_canonical_record_without_tmdb() {
+        let shim = Arc::new(Shim::new(Arc::new(NoBackend), Config::default()));
+        shim.enrich.insert(
+            "movie",
+            "tt0133093",
+            Enrichment {
+                tmdb_id: 603,
+                header: Some(TitleHeader {
+                    title: "The Matrix".into(),
+                    poster: Some("https://image.tmdb.org/t/p/w300/m.jpg".into()),
+                    genres: vec!["Sci-Fi".into()],
+                    runtime_ms: 8_160_000,
+                    imdb_id: Some("tt0133093".into()),
+                    ..Default::default()
+                }),
+                roles: Some(json!([{"tag": "Keanu Reeves", "thumb": "https://image.tmdb.org/t/p/w300/k.jpg"}])),
+                videos: Some(plx_stremio::addons_tmdb::TmdbVideos::default()),
+                related: Some(RelatedSource::Movies(Vec::new())),
+                score: Some(8.7),
+                score_fetched: true,
+                cast_wide: true,
+                ..Default::default()
+            },
+        );
+        let rk = RatingKey(TMDB_FALLBACK_KEY_BASE.0 + 603);
+        let response = shim.handle(&Request {
+            method: "GET".into(),
+            path: format!("/library/metadata/{rk}"),
+            query: HashMap::new(),
+            headers: HashMap::new(),
+            body: Vec::new(),
+        });
+        assert_eq!(response.status, 200, "the canonical record answered with no TMDB key");
+        let body: Value = serde_json::from_slice(&response.body).unwrap();
+        let row = &body["MediaContainer"]["Metadata"][0];
+        assert_eq!(row["title"], "The Matrix");
+        assert_eq!(row["ratingKey"], rk.to_string());
+        assert_eq!(row["duration"], 8_160_000);
+        assert_eq!(row["Role"][0]["tag"], "Keanu Reeves");
+    }
+
+    /// H1: a catalog-warmed header whose TMDB answer carried no images (the addon
+    /// meta already had a wordmark, so `enrich_row` skipped the append) falls back
+    /// to the meta logo instead of freezing a logo-less record; a TMDB logo when
+    /// present still wins.
+    #[test]
+    fn a_header_falls_back_to_the_meta_logo_when_tmdb_has_none() {
+        let movie = TmdbMovie {
+            id: 603,
+            title: "The Matrix".into(),
+            ..Default::default()
+        };
+        let fallback = header_from_movie(
+            &movie,
+            None,
+            None,
+            None,
+            None,
+            Some("https://meta.example/logo.png".into()),
+        );
+        assert_eq!(fallback.logo.as_deref(), Some("https://meta.example/logo.png"));
+        let with_images = header_from_movie(
+            &movie,
+            Some(&plx_stremio::addons_tmdb::TmdbImages {
+                logos: vec![plx_stremio::addons_tmdb::TmdbLogo {
+                    file_path: Some("/tmdb-logo.png".into()),
+                    iso_639_1: Some("en".into()),
+                }],
+            }),
+            None,
+            None,
+            None,
+            Some("https://meta.example/logo.png".into()),
+        );
+        assert_eq!(with_images.logo.as_deref(), Some("https://image.tmdb.org/t/p/w500/tmdb-logo.png"));
+    }
+
+    /// H2: a real title resolving to a synthetic-warmed record (extras deliberately
+    /// not stored) still gets its inline trailer Extras stamped from the cached
+    /// videos, under its own key.
+    #[test]
+    fn a_real_title_gets_inline_extras_from_a_synthetic_warmed_record() {
+        let shim = Arc::new(Shim::new(Arc::new(NoBackend), Config::default()));
+        let rk = shim.keys.key_of(&Ident::Title {
+            type_: "movie".into(),
+            id: "tt0133093".into(),
+        });
+        shim.metas.insert(
+            "movie",
+            "tt0133093",
+            Arc::new(Meta {
+                id: "tt0133093".into(),
+                type_: "movie".into(),
+                name: "The Matrix".into(),
+                ..Default::default()
+            }),
+        );
+        shim.enrich.insert(
+            "movie",
+            "tt0133093",
+            Enrichment {
+                tmdb_id: 603,
+                roles: Some(json!([{"tag": "Keanu Reeves"}])),
+                videos: Some(plx_stremio::addons_tmdb::TmdbVideos {
+                    results: vec![plx_stremio::addons_tmdb::TmdbVideo {
+                        id: "v1".into(),
+                        key: "dQw4w9WgXcQ".into(),
+                        site: "YouTube".into(),
+                        name: "Official Trailer".into(),
+                        type_: "Trailer".into(),
+                    }],
+                }),
+                related: Some(RelatedSource::Movies(Vec::new())),
+                score_fetched: true,
+                cast_wide: true,
+                ..Default::default()
+            },
+        );
+        let mut row = json!({"ratingKey": rk.to_string(), "title": "The Matrix"});
+        shim.enrich_row(rk, &mut row);
+        assert_eq!(row["Role"][0]["tag"], "Keanu Reeves");
+        assert_eq!(row["Extras"]["size"], 1, "the inline shelf was stamped from cached videos");
+        assert!(
+            row["Extras"]["Video"][0]["thumb"].as_str().unwrap().contains("dQw4w9WgXcQ"),
+            "the trailer is the cached one: {row:?}"
+        );
+    }
+
+    /// F2: a complete synthetic-warmed record gains the meta-only header facts
+    /// (certification, IMDb rating, logo) from the cached meta on the next real
+    /// read, instead of staying divergent for the record's whole life.
+    #[test]
+    fn a_complete_record_backfills_its_header_from_the_cached_meta() {
+        let shim = Arc::new(Shim::new(Arc::new(NoBackend), Config::default()));
+        let rk = shim.keys.key_of(&Ident::Title {
+            type_: "movie".into(),
+            id: "tt0133093".into(),
+        });
+        shim.metas.insert(
+            "movie",
+            "tt0133093",
+            Arc::new(Meta {
+                id: "tt0133093".into(),
+                type_: "movie".into(),
+                name: "The Matrix".into(),
+                logo: Some("https://meta.example/logo.png".into()),
+                certification: Some("R".into()),
+                imdb_rating: Some("8.7".into()),
+                ..Default::default()
+            }),
+        );
+        shim.enrich.insert(
+            "movie",
+            "tt0133093",
+            Enrichment {
+                tmdb_id: 603,
+                header: Some(TitleHeader {
+                    title: "The Matrix".into(),
+                    imdb_id: Some("tt0133093".into()),
+                    ..Default::default()
+                }),
+                roles: Some(json!([{"tag": "Keanu Reeves"}])),
+                videos: Some(plx_stremio::addons_tmdb::TmdbVideos::default()),
+                related: Some(RelatedSource::Movies(Vec::new())),
+                score_fetched: true,
+                cast_wide: true,
+                ..Default::default()
+            },
+        );
+        let mut row = json!({"ratingKey": rk.to_string()});
+        shim.enrich_row(rk, &mut row);
+        let header = shim.enrich.get("movie", "tt0133093").unwrap().header.clone().expect("the header");
+        assert_eq!(header.certification.as_deref(), Some("R"));
+        assert_eq!(header.imdb_rating.as_deref(), Some("8.7"));
+        assert_eq!(header.logo.as_deref(), Some("https://meta.example/logo.png"));
+    }
+
+    /// A synthetic-warmed canonical record whose TMDB answer carried no logo must not
+    /// stay logo-less on the synthetic surfaces: the cached meta's wordmark is the same
+    /// title's logo a catalog open would draw, so the cached-row builder backfills it
+    /// (the synthetic twin of the `enrich_row` F2 backfill, which synthetic opens bypass).
+    #[test]
+    fn a_synthetic_cached_row_backfills_a_missing_logo_from_the_cached_meta() {
+        let shim = Arc::new(Shim::new(Arc::new(NoBackend), Config::default()));
+        shim.metas.insert(
+            "movie",
+            "tt0133093",
+            Arc::new(Meta {
+                id: "tt0133093".into(),
+                type_: "movie".into(),
+                name: "The Matrix".into(),
+                logo: Some("https://meta.example/logo.png".into()),
+                ..Default::default()
+            }),
+        );
+        shim.enrich.insert(
+            "movie",
+            "tt0133093",
+            Enrichment {
+                tmdb_id: 603,
+                header: Some(TitleHeader {
+                    title: "The Matrix".into(),
+                    imdb_id: Some("tt0133093".into()),
+                    ..Default::default()
+                }),
+                roles: Some(json!([{"tag": "Keanu Reeves"}])),
+                videos: Some(plx_stremio::addons_tmdb::TmdbVideos::default()),
+                related: Some(RelatedSource::Movies(Vec::new())),
+                score_fetched: true,
+                cast_wide: true,
+                ..Default::default()
+            },
+        );
+        let rk = RatingKey(TMDB_FALLBACK_KEY_BASE.0 + 603);
+        let row = shim.synthetic_cached_row(rk, "movie", 603).expect("the canonical row");
+        assert_eq!(
+            row["clearLogo"], "https://meta.example/logo.png",
+            "the synthetic surface draws the meta wordmark the header lacked: {row:?}"
+        );
+    }
+
+    /// A cold synthetic hero can ask `/photo` for the wordmark before the item
+    /// route has landed the meta that carries it: while no meta for the title has
+    /// been seen the answer is retryable (503), never a latching 404; once a meta
+    /// WAS seen and named no logo, the settled 404 stands.
+    #[test]
+    fn an_unresolved_synthetic_logo_answers_retryable_not_settled() {
+        let shim = Arc::new(Shim::new(Arc::new(NoBackend), Config::default()));
+        shim.enrich.insert(
+            "movie",
+            "tt0133093",
+            Enrichment {
+                tmdb_id: 603,
+                header: Some(TitleHeader {
+                    title: "The Matrix".into(),
+                    imdb_id: Some("tt0133093".into()),
+                    ..Default::default()
+                }),
+                roles: Some(json!([{"tag": "Keanu Reeves"}])),
+                videos: Some(plx_stremio::addons_tmdb::TmdbVideos::default()),
+                related: Some(RelatedSource::Movies(Vec::new())),
+                score_fetched: true,
+                cast_wide: true,
+                ..Default::default()
+            },
+        );
+        let rk = RatingKey(TMDB_FALLBACK_KEY_BASE.0 + 603);
+        let ask = |shim: &Arc<Shim>| {
+            shim.photo(&Request {
+                method: "GET".into(),
+                path: "/photo/:/transcode".into(),
+                query: HashMap::from([(
+                    "url".into(),
+                    format!("/library/metadata/{rk}/clearLogo"),
+                )]),
+                headers: HashMap::new(),
+                body: Vec::new(),
+            })
+        };
+        assert_eq!(ask(&shim).status, 503, "unresolved: no meta seen yet, so a wait");
+        shim.metas.insert(
+            "movie",
+            "tt0133093",
+            Arc::new(Meta {
+                id: "tt0133093".into(),
+                type_: "movie".into(),
+                name: "The Matrix".into(),
+                ..Default::default()
+            }),
+        );
+        assert_eq!(ask(&shim).status, 404, "settled: a meta was seen and named no logo");
+    }
+
+    /// A complete synthetic-warmed header that froze without a logo heals when a later
+    /// synthetic answer carries one (a TMDB logo, or the cached meta's wordmark): the
+    /// complete-plus-header guard must not refuse the gain for the record's whole TTL.
+    #[test]
+    fn remembering_a_synthetic_movie_heals_a_logo_less_complete_header() {
+        let shim = Arc::new(Shim::new(Arc::new(NoBackend), Config::default()));
+        shim.enrich.insert(
+            "movie",
+            "tt0133093",
+            Enrichment {
+                tmdb_id: 603,
+                header: Some(TitleHeader {
+                    title: "The Matrix".into(),
+                    imdb_id: Some("tt0133093".into()),
+                    ..Default::default()
+                }),
+                roles: Some(json!([{"tag": "Keanu Reeves"}])),
+                videos: Some(plx_stremio::addons_tmdb::TmdbVideos::default()),
+                related: Some(RelatedSource::Movies(Vec::new())),
+                score_fetched: true,
+                cast_wide: true,
+                ..Default::default()
+            },
+        );
+        let details = TmdbMovieDetails {
+            movie: TmdbMovie {
+                id: 603,
+                title: "The Matrix".into(),
+                ..Default::default()
+            },
+            images: Some(plx_stremio::addons_tmdb::TmdbImages {
+                logos: vec![plx_stremio::addons_tmdb::TmdbLogo {
+                    file_path: Some("/logo.png".into()),
+                    iso_639_1: Some("en".into()),
+                }],
+            }),
+            videos: Some(plx_stremio::addons_tmdb::TmdbVideos::default()),
+            ..Default::default()
+        };
+        let row = shim.tmdb_details_row(&details, RatingKey(TMDB_FALLBACK_KEY_BASE.0 + 603));
+        shim.remember_synthetic_movie_enrichment(603, &details, &row, Some("tt0133093"));
+        let rec = shim.enrich.get("movie", "tt0133093").unwrap();
+        let header = rec.header.as_ref().expect("the header");
+        assert_eq!(
+            header.logo.as_deref(),
+            Some("https://image.tmdb.org/t/p/w500/logo.png"),
+            "the later TMDB logo heals the frozen header"
+        );
+    }
+
+    /// LOW-1 audit follow-up: a tt-keyed record with no header IMDb and no known
+    /// pair is backfilled IN PLACE under its scan key, not duplicated under
+    /// `tmdb:<id>` (which canonical readers would never prefer).
+    #[test]
+    fn a_backfill_inserts_under_the_scan_key_when_no_imdb_is_known() {
+        let shim = Arc::new(Shim::new(Arc::new(NoBackend), Config::default()));
+        shim.enrich.insert(
+            "movie",
+            "tt9999999",
+            Enrichment {
+                tmdb_id: 603,
+                header: Some(TitleHeader {
+                    title: "The Matrix".into(),
+                    ..Default::default()
+                }),
+                roles: Some(json!([{"tag": "Keanu Reeves"}])),
+                videos: Some(plx_stremio::addons_tmdb::TmdbVideos::default()),
+                related: Some(RelatedSource::Movies(Vec::new())),
+                score_fetched: true,
+                cast_wide: true,
+                ..Default::default()
+            },
+        );
+        shim.metas.insert(
+            "movie",
+            "tt9999999",
+            Arc::new(Meta {
+                id: "tt9999999".into(),
+                type_: "movie".into(),
+                name: "The Matrix".into(),
+                logo: Some("https://meta.example/logo.png".into()),
+                ..Default::default()
+            }),
+        );
+        let rk = RatingKey(TMDB_FALLBACK_KEY_BASE.0 + 603);
+        let row = shim.synthetic_cached_row(rk, "movie", 603).expect("the canonical row");
+        assert_eq!(row["clearLogo"], "https://meta.example/logo.png");
+        let rec = shim.enrich.get("movie", "tt9999999").expect("backfilled in place");
+        assert_eq!(rec.header.as_ref().unwrap().logo.as_deref(), Some("https://meta.example/logo.png"));
+        assert!(shim.enrich.get("movie", "tmdb:603").is_none(), "no tmdb:<id> duplicate was minted");
+    }
+
+    /// LOW-4 audit follow-up: a meta filed under this title's id but naming a
+    /// DIFFERENT TMDB id never supplies the synthetic wordmark.
+    #[test]
+    fn a_meta_naming_another_tmdb_id_supplies_no_synthetic_logo() {
+        let shim = Arc::new(Shim::new(Arc::new(NoBackend), Config::default()));
+        shim.metas.insert(
+            "movie",
+            "tt0133093",
+            Arc::new(Meta {
+                id: "tt0133093".into(),
+                type_: "movie".into(),
+                name: "The Matrix".into(),
+                moviedb_id: Some(999),
+                logo: Some("https://meta.example/wrong-logo.png".into()),
+                ..Default::default()
+            }),
+        );
+        shim.enrich.insert(
+            "movie",
+            "tt0133093",
+            Enrichment {
+                tmdb_id: 603,
+                header: Some(TitleHeader {
+                    title: "The Matrix".into(),
+                    imdb_id: Some("tt0133093".into()),
+                    ..Default::default()
+                }),
+                roles: Some(json!([{"tag": "Keanu Reeves"}])),
+                videos: Some(plx_stremio::addons_tmdb::TmdbVideos::default()),
+                related: Some(RelatedSource::Movies(Vec::new())),
+                score_fetched: true,
+                cast_wide: true,
+                ..Default::default()
+            },
+        );
+        let rk = RatingKey(TMDB_FALLBACK_KEY_BASE.0 + 603);
+        let row = shim.synthetic_cached_row(rk, "movie", 603).expect("the canonical row");
+        assert!(row.get("clearLogo").is_none(), "the mismatched meta's logo was not borrowed: {row:?}");
+    }
+
+    /// F5 durable leg: a canonical record + reverse pair written by one Shim instance
+    /// answer a synthetic open from a fresh instance over the same store — the
+    /// post-restart path with no TMDB key configured.
+    #[test]
+    fn a_canonical_record_survives_into_a_fresh_shim_over_the_same_store() {
+        let store = temp_test_store();
+        let cfg = Config { store: Some(store.clone()), ..Default::default() };
+        let shim1 = Arc::new(Shim::new(Arc::new(NoBackend), cfg));
+        shim1.persist_imdb_tmdb_pair("movie", 603, "tt0133093");
+        shim1.enrich.insert(
+            "movie",
+            "tt0133093",
+            Enrichment {
+                tmdb_id: 603,
+                header: Some(TitleHeader {
+                    title: "The Matrix".into(),
+                    runtime_ms: 8_160_000,
+                    imdb_id: Some("tt0133093".into()),
+                    ..Default::default()
+                }),
+                roles: Some(json!([{"tag": "Keanu Reeves"}])),
+                videos: Some(plx_stremio::addons_tmdb::TmdbVideos::default()),
+                related: Some(RelatedSource::Movies(Vec::new())),
+                score_fetched: true,
+                cast_wide: true,
+                ..Default::default()
+            },
+        );
+        let shim2 = Arc::new(Shim::new(
+            Arc::new(NoBackend),
+            Config { store: Some(store), ..Default::default() },
+        ));
+        let rk = RatingKey(TMDB_FALLBACK_KEY_BASE.0 + 603);
+        let row = shim2.synthetic_cached_row(rk, "movie", 603).expect("the durable canonical row");
+        assert_eq!(row["title"], "The Matrix");
+        assert_eq!(row["duration"], 8_160_000);
+    }
+
+    /// F5 show route: a synthetic show detail open answered from the canonical
+    /// record, with OnDeck nominated from the cache-only meta.
+    #[test]
+    fn a_synthetic_show_detail_open_answers_from_the_canonical_record() {
+        let shim = Arc::new(Shim::new(Arc::new(NoBackend), Config::default()));
+        shim.metas.insert(
+            "series",
+            "tt8501",
+            Arc::new(Meta {
+                id: "tt8501".into(),
+                type_: "series".into(),
+                name: "A Show".into(),
+                videos: vec![
+                    Video { id: "tt8501:1:1".into(), season: Some(1), episode: Some(1), ..Default::default() },
+                    Video { id: "tt8501:1:2".into(), season: Some(1), episode: Some(2), ..Default::default() },
+                ],
+                ..Default::default()
+            }),
+        );
+        shim.enrich.insert(
+            "series",
+            "tt8501",
+            Enrichment {
+                tmdb_id: 1399,
+                header: Some(TitleHeader {
+                    title: "A Show".into(),
+                    imdb_id: Some("tt8501".into()),
+                    ..Default::default()
+                }),
+                roles: Some(json!([{"tag": "Lead Actor"}])),
+                videos: Some(plx_stremio::addons_tmdb::TmdbVideos::default()),
+                related: Some(RelatedSource::Shows(Vec::new())),
+                score_fetched: true,
+                cast_wide: true,
+                ..Default::default()
+            },
+        );
+        let first = shim.episode_key("tt8501", "tt8501:1:1");
+        shim.watch_sync.watch.progress(first, 950_000, 1_000_000, None);
+        let rk = RatingKey(TMDB_SHOW_KEY_BASE.0 + 1399);
+        let response = shim.handle(&Request {
+            method: "GET".into(),
+            path: format!("/library/metadata/{rk}"),
+            query: HashMap::new(),
+            headers: HashMap::new(),
+            body: Vec::new(),
+        });
+        assert_eq!(response.status, 200, "the canonical show record answered with no TMDB key");
+        let body: Value = serde_json::from_slice(&response.body).unwrap();
+        let row = &body["MediaContainer"]["Metadata"][0];
+        assert_eq!(row["title"], "A Show");
+        assert_eq!(row["OnDeck"]["Metadata"]["ratingKey"], shim.episode_key("tt8501", "tt8501:1:2").to_string());
+    }
+
+    /// B6: an IMDb title's canonical watch key is its synthetic key, resolved from
+    /// the cached meta's TMDB number; synthetic keys and episode keys pass through.
+    #[test]
+    fn a_watch_key_canonicalises_a_tt_title_to_its_synthetic_key() {
+        let shim = Arc::new(Shim::new(Arc::new(NoBackend), Config::default()));
+        shim.metas.insert(
+            "movie",
+            "tt0133093",
+            Arc::new(Meta {
+                id: "tt0133093".into(),
+                type_: "movie".into(),
+                name: "The Matrix".into(),
+                moviedb_id: Some(603),
+                ..Default::default()
+            }),
+        );
+        let slot = shim.keys.key_of(&Ident::Title {
+            type_: "movie".into(),
+            id: "tt0133093".into(),
+        });
+        let synth = RatingKey(TMDB_FALLBACK_KEY_BASE.0 + 603);
+        assert_eq!(shim.canonical_watch_key(slot), synth);
+        assert_eq!(shim.canonical_watch_key(synth), synth);
+        let ep = shim.episode_key("tt0133093", "tt0133093:1:1");
+        assert_eq!(shim.canonical_watch_key(ep), ep, "episodes are already canonical by ident");
+        let unknown = shim.keys.key_of(&Ident::Title {
+            type_: "movie".into(),
+            id: "local:1".into(),
+        });
+        assert_eq!(shim.canonical_watch_key(unknown), unknown, "unresolvable keys pass through");
+    }
+
+    /// B6: progress recorded under one surface's key shows on a row built for the
+    /// other surface's key — and a legacy handed-key record still reads when no
+    /// canonical record exists yet.
+    #[test]
+    fn watch_fields_read_across_surfaces_and_fall_back_to_legacy() {
+        let shim = Arc::new(Shim::new(Arc::new(NoBackend), Config::default()));
+        shim.metas.insert(
+            "movie",
+            "tt0133093",
+            Arc::new(Meta {
+                id: "tt0133093".into(),
+                type_: "movie".into(),
+                name: "The Matrix".into(),
+                moviedb_id: Some(603),
+                ..Default::default()
+            }),
+        );
+        let slot = shim.keys.key_of(&Ident::Title {
+            type_: "movie".into(),
+            id: "tt0133093".into(),
+        });
+        let synth = RatingKey(TMDB_FALLBACK_KEY_BASE.0 + 603);
+        shim.watch_sync.watch.progress(synth, 120_000, 1_000_000, None);
+        let mut row = json!({});
+        shim.watch_fields(&mut row, slot);
+        assert_eq!(row["viewOffset"], 120_000, "related-recorded progress shows on the Home row");
+        // Legacy only: the handed-key record still answers for a synthetic row.
+        let shim2 = Arc::new(Shim::new(Arc::new(NoBackend), Config::default()));
+        shim2.metas.insert(
+            "movie",
+            "tt0133093",
+            Arc::new(Meta {
+                id: "tt0133093".into(),
+                type_: "movie".into(),
+                name: "The Matrix".into(),
+                moviedb_id: Some(603),
+                ..Default::default()
+            }),
+        );
+        let slot2 = shim2.keys.key_of(&Ident::Title {
+            type_: "movie".into(),
+            id: "tt0133093".into(),
+        });
+        // The record a Home-warmed title carries (its tmdb_id names the twin).
+        shim2.enrich.insert(
+            "movie",
+            "tt0133093",
+            Enrichment {
+                tmdb_id: 603,
+                ..Default::default()
+            },
+        );
+        shim2.watch_sync.watch.progress(slot2, 100_000, 1_000_000, None);
+        let mut row2 = json!({});
+        shim2.watch_fields(&mut row2, synth);
+        assert_eq!(row2["viewOffset"], 100_000, "pre-canonical progress still shows");
+    }
+
+    /// B6: Continue Watching shows one card per canonical title, preferring the
+    /// canonical-keyed record over its legacy twin.
+    #[test]
+    fn continue_watching_dedupes_a_title_across_key_flavours() {
+        let shim = Arc::new(Shim::new(Arc::new(NoBackend), Config::default()));
+        shim.metas.insert(
+            "movie",
+            "tt0133093",
+            Arc::new(Meta {
+                id: "tt0133093".into(),
+                type_: "movie".into(),
+                name: "The Matrix".into(),
+                moviedb_id: Some(603),
+                ..Default::default()
+            }),
+        );
+        let slot = shim.keys.key_of(&Ident::Title {
+            type_: "movie".into(),
+            id: "tt0133093".into(),
+        });
+        let synth = RatingKey(TMDB_FALLBACK_KEY_BASE.0 + 603);
+        let snap = |rk: RatingKey| {
+            Some(json!({
+                "ratingKey": rk.to_string(),
+                "title": "The Matrix",
+                "librarySectionID": 1,
+            }))
+        };
+        shim.watch_sync.watch.progress(slot, 100_000, 1_000_000, snap(slot));
+        shim.watch_sync.watch.progress(synth, 200_000, 1_000_000, snap(synth));
+        let rows = shim.continue_rows(None);
+        let matrix: Vec<_> = rows.iter().filter(|r| r["title"] == "The Matrix").collect();
+        assert_eq!(matrix.len(), 1, "one card for the one film: {rows:?}");
+        assert_eq!(matrix[0]["viewOffset"], 200_000, "the canonical record wins");
+    }
+
+    /// B6: a scrobble through one surface's key marks both records, so no
+    /// legacy-flavoured copy can resurrect the resume point afterwards.
+    #[test]
+    fn a_scrobble_marks_the_canonical_and_handed_keys() {
+        let shim = Arc::new(Shim::new(Arc::new(NoBackend), Config::default()));
+        shim.metas.insert(
+            "movie",
+            "tt0133093",
+            Arc::new(Meta {
+                id: "tt0133093".into(),
+                type_: "movie".into(),
+                name: "The Matrix".into(),
+                moviedb_id: Some(603),
+                ..Default::default()
+            }),
+        );
+        let slot = shim.keys.key_of(&Ident::Title {
+            type_: "movie".into(),
+            id: "tt0133093".into(),
+        });
+        let synth = RatingKey(TMDB_FALLBACK_KEY_BASE.0 + 603);
+        shim.watch_sync.watch.progress(slot, 100_000, 1_000_000, None);
+        let response = shim.handle(&Request {
+            method: "GET".into(),
+            path: "/:/scrobble".into(),
+            query: HashMap::from([
+                ("ratingKey".into(), slot.to_string()),
+                ("key".into(), format!("/library/metadata/{slot}")),
+            ]),
+            headers: HashMap::new(),
+            body: Vec::new(),
+        });
+        assert_eq!(response.status, 200);
+        assert_eq!(shim.watch_sync.watch.get(slot).view_count, 1);
+        assert_eq!(shim.watch_sync.watch.get(synth).view_count, 1, "the canonical twin was marked too");
+        assert_eq!(shim.watch_sync.watch.get(synth).offset_ms, 0, "and its resume point cleared");
+    }
+
+    /// HIGH-1: the remembered torrent reads through the picked record — progress
+    /// and its source recorded under the canonical key warm a resume opened
+    /// through the catalog (slot) key, instead of seeing offset 0.
+    #[test]
+    fn a_remembered_torrent_reads_across_key_flavours() {
+        let shim = Arc::new(Shim::new(Arc::new(NoBackend), Config::default()));
+        shim.metas.insert(
+            "movie",
+            "tt0133093",
+            Arc::new(Meta {
+                id: "tt0133093".into(),
+                type_: "movie".into(),
+                name: "The Matrix".into(),
+                moviedb_id: Some(603),
+                ..Default::default()
+            }),
+        );
+        let slot = shim.keys.key_of(&Ident::Title {
+            type_: "movie".into(),
+            id: "tt0133093".into(),
+        });
+        let synth = RatingKey(TMDB_FALLBACK_KEY_BASE.0 + 603);
+        let hash = "0123456789abcdef0123456789abcdef01234567";
+        shim.watch_sync.watch.progress(synth, 500_000, 1_000_000, None);
+        shim.watch_sync.watch.set_last_stream(
+            synth,
+            LastStream {
+                info_hash: Some(hash.into()),
+                file_idx: Some(2),
+                ..Default::default()
+            },
+        );
+        assert_eq!(
+            shim.remembered_torrent(slot),
+            Some((hash.to_string(), Some(2))),
+            "the slot surface finds the canonical record's torrent"
+        );
+    }
+
+    /// MEDIUM-1: a scrobble handed in through the synthetic key also marks the
+    /// slot twin, so its resume cannot resurrect the Continue Watching card.
+    #[test]
+    fn a_synthetic_handed_scrobble_marks_the_slot_twin() {
+        let shim = Arc::new(Shim::new(Arc::new(NoBackend), Config::default()));
+        shim.metas.insert(
+            "movie",
+            "tt0133093",
+            Arc::new(Meta {
+                id: "tt0133093".into(),
+                type_: "movie".into(),
+                name: "The Matrix".into(),
+                moviedb_id: Some(603),
+                ..Default::default()
+            }),
+        );
+        shim.seed_imdb_cache("movie", 603, "tt0133093");
+        let slot = shim.keys.key_of(&Ident::Title {
+            type_: "movie".into(),
+            id: "tt0133093".into(),
+        });
+        let synth = RatingKey(TMDB_FALLBACK_KEY_BASE.0 + 603);
+        shim.watch_sync.watch.progress(slot, 100_000, 1_000_000, None);
+        let response = shim.handle(&Request {
+            method: "GET".into(),
+            path: "/:/scrobble".into(),
+            query: HashMap::from([
+                ("ratingKey".into(), synth.to_string()),
+                ("key".into(), format!("/library/metadata/{synth}")),
+            ]),
+            headers: HashMap::new(),
+            body: Vec::new(),
+        });
+        assert_eq!(response.status, 200);
+        assert_eq!(shim.watch_sync.watch.get(slot).view_count, 1, "the slot twin was marked");
+        assert_eq!(shim.watch_sync.watch.get(slot).offset_ms, 0, "and its resume point cleared");
+        assert_eq!(shim.watch_sync.watch.get(synth).view_count, 1);
+    }
+
+    /// MEDIUM-2: a header backfill that gains nothing from the cached meta does not
+    /// rewrite the record (no clone, no durable insert, no TTL reset) on every open.
+    #[test]
+    fn a_no_gain_header_backfill_leaves_the_record_untouched() {
+        let shim = Arc::new(Shim::new(Arc::new(NoBackend), Config::default()));
+        let rk = shim.keys.key_of(&Ident::Title {
+            type_: "movie".into(),
+            id: "tt0133093".into(),
+        });
+        shim.metas.insert(
+            "movie",
+            "tt0133093",
+            Arc::new(Meta {
+                id: "tt0133093".into(),
+                type_: "movie".into(),
+                name: "The Matrix".into(),
+                ..Default::default()
+            }),
+        );
+        shim.enrich.insert(
+            "movie",
+            "tt0133093",
+            Enrichment {
+                tmdb_id: 603,
+                header: Some(TitleHeader {
+                    title: "The Matrix".into(),
+                    imdb_id: Some("tt0133093".into()),
+                    ..Default::default()
+                }),
+                roles: Some(json!([{"tag": "Keanu Reeves"}])),
+                videos: Some(plx_stremio::addons_tmdb::TmdbVideos::default()),
+                related: Some(RelatedSource::Movies(Vec::new())),
+                score_fetched: true,
+                cast_wide: true,
+                ..Default::default()
+            },
+        );
+        let before = shim.enrich.get("movie", "tt0133093").unwrap();
+        let mut row = json!({"ratingKey": rk.to_string()});
+        shim.enrich_row(rk, &mut row);
+        let after = shim.enrich.get("movie", "tt0133093").unwrap();
+        assert!(Arc::ptr_eq(&before, &after), "no gain, no rewrite");
+    }
+
+    /// HIGH-2 freshness: a legacy twin with a strictly newer stamp beats an older
+    /// canonical record (pulled state is never shadowed by a stale canonical resume).
+    #[test]
+    fn watch_fields_pick_the_strictly_newer_twin() {
+        let store = temp_test_store();
+        let item = |offset_ms: i64, last_viewed_at: i64| {
+            json!({
+                "offset_ms": offset_ms,
+                "duration_ms": 1_000_000,
+                "last_viewed_at": last_viewed_at,
+                "view_count": 0,
+                "last_stream": null,
+            })
+        };
+        // Placeholder slot/synth decimals are resolved after interning below via a
+        // first shim over the same store is overkill: slot keys are sequential from
+        // the Keys table the shim opens over this store, so seed by opening one.
+        let seed_shim = Arc::new(Shim::new(
+            Arc::new(NoBackend),
+            Config { store: Some(store.clone()), ..Default::default() },
+        ));
+        let slot = seed_shim.keys.key_of(&Ident::Title {
+            type_: "movie".into(),
+            id: "tt0133093".into(),
+        });
+        let synth = RatingKey(TMDB_FALLBACK_KEY_BASE.0 + 603);
+        let file = json!({
+            "items": {
+                slot.to_string(): item(222_000, 2_000),
+                synth.to_string(): item(111_000, 1_000),
+            },
+            "rows": {},
+            "account_keys": {},
+        });
+        store
+            .put(
+                plx_nuvio_store::Table::Watch,
+                "state:1",
+                &serde_json::to_vec(&file).unwrap(),
+            )
+            .unwrap();
+        let shim = Arc::new(Shim::new(
+            Arc::new(NoBackend),
+            Config { store: Some(store), ..Default::default() },
+        ));
+        shim.metas.insert(
+            "movie",
+            "tt0133093",
+            Arc::new(Meta {
+                id: "tt0133093".into(),
+                type_: "movie".into(),
+                name: "The Matrix".into(),
+                moviedb_id: Some(603),
+                ..Default::default()
+            }),
+        );
+        shim.seed_imdb_cache("movie", 603, "tt0133093");
+        let slot2 = shim.keys.key_of(&Ident::Title {
+            type_: "movie".into(),
+            id: "tt0133093".into(),
+        });
+        assert_eq!(slot2, slot, "the slot key is stable across instances over one store");
+        let mut row = json!({});
+        shim.watch_fields(&mut row, slot2);
+        assert_eq!(row["viewOffset"], 222_000, "the newer legacy record wins over the older canonical");
+        let mut row2 = json!({});
+        shim.watch_fields(&mut row2, synth);
+        assert_eq!(row2["viewOffset"], 222_000, "from the synthetic surface too");
+    }
+
+    /// LOW-5: the enrich-record and permanent-map branches of canonical resolution.
+    #[test]
+    fn a_watch_key_resolves_via_the_enrich_record_and_the_permanent_map() {
+        // Enrich-record branch: no meta, the record's own tmdb_id names the pair.
+        let shim = Arc::new(Shim::new(Arc::new(NoBackend), Config::default()));
+        let slot = shim.keys.key_of(&Ident::Title {
+            type_: "movie".into(),
+            id: "tt0133093".into(),
+        });
+        shim.enrich.insert(
+            "movie",
+            "tt0133093",
+            Enrichment {
+                tmdb_id: 603,
+                ..Default::default()
+            },
+        );
+        assert_eq!(shim.canonical_watch_key(slot), RatingKey(TMDB_FALLBACK_KEY_BASE.0 + 603));
+        // Permanent-map branch: only the durable pair, no meta, no enrich record.
+        let store = temp_test_store();
+        crate::shim_tmdb_ids::persist_id_pair(Some(&store), "movie", 603, "tt0133093");
+        let shim2 = Arc::new(Shim::new(
+            Arc::new(NoBackend),
+            Config { store: Some(store), ..Default::default() },
+        ));
+        let slot2 = shim2.keys.key_of(&Ident::Title {
+            type_: "movie".into(),
+            id: "tt0133093".into(),
+        });
+        assert_eq!(shim2.canonical_watch_key(slot2), RatingKey(TMDB_FALLBACK_KEY_BASE.0 + 603));
+    }
+
+    /// L-d: removing from Continue Watching through the synthetic key clears the
+    /// slot twin too, so its card cannot resurrect on the next read.
+    #[test]
+    fn a_remove_from_continue_watching_clears_the_slot_twin() {
+        let shim = Arc::new(Shim::new(Arc::new(NoBackend), Config::default()));
+        shim.metas.insert(
+            "movie",
+            "tt0133093",
+            Arc::new(Meta {
+                id: "tt0133093".into(),
+                type_: "movie".into(),
+                name: "The Matrix".into(),
+                moviedb_id: Some(603),
+                ..Default::default()
+            }),
+        );
+        shim.seed_imdb_cache("movie", 603, "tt0133093");
+        let slot = shim.keys.key_of(&Ident::Title {
+            type_: "movie".into(),
+            id: "tt0133093".into(),
+        });
+        let synth = RatingKey(TMDB_FALLBACK_KEY_BASE.0 + 603);
+        shim.watch_sync.watch.progress(slot, 100_000, 1_000_000, None);
+        shim.watch_sync.watch.progress(synth, 120_000, 1_000_000, None);
+        let response = shim.handle(&Request {
+            method: "GET".into(),
+            path: "/actions/removeFromContinueWatching".into(),
+            query: HashMap::from([("ratingKey".into(), synth.to_string())]),
+            headers: HashMap::new(),
+            body: Vec::new(),
+        });
+        assert_eq!(response.status, 200);
+        assert_eq!(shim.watch_sync.watch.get(slot).offset_ms, 0, "the slot twin cleared");
+        assert_eq!(shim.watch_sync.watch.get(synth).offset_ms, 0, "the canonical record cleared");
+    }
+
+    /// L-d: the alias-backfill path stamps inline Extras under the caller's key
+    /// (the second stamp call site) and retires the legacy twin it copied from.
+    #[test]
+    fn an_alias_backfilled_record_stamps_extras_and_retires_the_twin() {
+        let shim = Arc::new(Shim::new(Arc::new(NoBackend), Config::default()));
+        let rk = shim.keys.key_of(&Ident::Title {
+            type_: "movie".into(),
+            id: "tt0133093".into(),
+        });
+        shim.metas.insert(
+            "movie",
+            "tt0133093",
+            Arc::new(Meta {
+                id: "tt0133093".into(),
+                type_: "movie".into(),
+                name: "The Matrix".into(),
+                moviedb_id: Some(603),
+                ..Default::default()
+            }),
+        );
+        shim.enrich.insert(
+            "movie",
+            "tmdb:603",
+            Enrichment {
+                tmdb_id: 603,
+                roles: Some(json!([{"tag": "Keanu Reeves"}])),
+                videos: Some(plx_stremio::addons_tmdb::TmdbVideos {
+                    results: vec![plx_stremio::addons_tmdb::TmdbVideo {
+                        id: "v1".into(),
+                        key: "dQw4w9WgXcQ".into(),
+                        site: "YouTube".into(),
+                        name: "Official Trailer".into(),
+                        type_: "Trailer".into(),
+                    }],
+                }),
+                related: Some(RelatedSource::Movies(Vec::new())),
+                score_fetched: true,
+                cast_wide: true,
+                ..Default::default()
+            },
+        );
+        let mut row = json!({"ratingKey": rk.to_string(), "title": "The Matrix"});
+        shim.enrich_row(rk, &mut row);
+        assert_eq!(row["Extras"]["size"], 1, "the alias record's videos stamped inline Extras");
+        assert!(shim.enrich.get("movie", "tt0133093").is_some(), "backfilled under the canonical key");
+        assert!(shim.enrich.get("movie", "tmdb:603").is_none(), "the legacy twin was retired");
+    }
+
+    /// A synthetic show-title scrobble expands to its episodes: locally every
+    /// episode is marked, and each episode key resolves to the IMDb series
+    /// identity the cloud push needs (a series row itself pushes nothing).
+    #[test]
+    fn a_synthetic_show_scrobble_expands_to_its_episodes() {
+        let shim = Arc::new(Shim::new(Arc::new(NoBackend), Config::default()));
+        shim.metas.insert(
+            "series",
+            "tmdb:1399",
+            Arc::new(Meta {
+                id: "tt8501".into(),
+                type_: "series".into(),
+                name: "A Show".into(),
+                videos: vec![
+                    Video { id: "tt8501:1:1".into(), season: Some(1), episode: Some(1), ..Default::default() },
+                    Video { id: "tt8501:1:2".into(), season: Some(1), episode: Some(2), ..Default::default() },
+                ],
+                ..Default::default()
+            }),
+        );
+        let rk = RatingKey(TMDB_SHOW_KEY_BASE.0 + 1399);
+        let ep1 = shim.episode_key("tt8501", "tt8501:1:1");
+        let ep2 = shim.episode_key("tt8501", "tt8501:1:2");
+        let response = shim.handle(&Request {
+            method: "GET".into(),
+            path: "/:/scrobble".into(),
+            query: HashMap::from([
+                ("ratingKey".into(), rk.to_string()),
+                ("key".into(), format!("/library/metadata/{rk}")),
+            ]),
+            headers: HashMap::new(),
+            body: Vec::new(),
+        });
+        assert_eq!(response.status, 200);
+        assert_eq!(shim.watch_sync.watch.get(ep1).view_count, 1, "episode 1 marked");
+        assert_eq!(shim.watch_sync.watch.get(ep2).view_count, 1, "episode 2 marked");
+        assert_eq!(shim.watch_sync.watch.get(rk).view_count, 1, "the show record marked too");
+        let identity = shim.nuvio_watch_identity(ep1).expect("a cloud identity");
+        assert_eq!(identity.content_id, "tt8501");
+        assert_eq!(identity.season, Some(1));
+        assert_eq!(identity.episode, Some(1));
     }
 }
 
@@ -14435,6 +18468,37 @@ mod playback_regressions {
         let credits = markers.iter().find(|m| m["type"] == "credits").expect("credits");
         assert_eq!(credits["startTimeOffset"], 1_200_000);
         assert_eq!(credits["final"], true);
+    }
+
+    /// **The poll's cached-markers answer** (Fork Nuvio): unsettled legs report
+    /// incomplete with whatever is cached, and once IntroDB settles its outro wins
+    /// over SkipDB's and both legs read settled.
+    #[test]
+    fn cached_markers_reports_settled_legs_and_outro_preference() {
+        let shim = Shim::new(Arc::new(crate::shim_fake::FakeBackend), Config::default());
+        let ident = Ident::Title { type_: "movie".into(), id: "tt1254207".into() };
+        let key = "tt1254207|None|None";
+        let (markers, complete) = shim.cached_markers(&ident, 1_260_000);
+        assert!(markers.is_empty() && !complete, "cold caches: nothing, not settled");
+        shim.skipdb.put_for_test(key.into(), Some((1_200_000, 1_260_000)));
+        let (markers, complete) = shim.cached_markers(&ident, 1_260_000);
+        assert_eq!(markers.len(), 1, "the SkipDB outro rides the poll");
+        assert_eq!(markers[0]["type"], "credits");
+        assert_eq!(markers[0]["startTimeOffset"], 1_200_000);
+        assert!(!complete, "IntroDB has not settled yet");
+        shim.introdb.put_for_test(
+            key.into(),
+            Some(crate::shim_introdb::Segments {
+                intro: Some((2_500, 58_000)),
+                recap: None,
+                outro: Some((1_100_000, 1_260_000)),
+            }),
+        );
+        let (markers, complete) = shim.cached_markers(&ident, 1_260_000);
+        assert!(complete, "both legs settled");
+        let types: Vec<&str> = markers.iter().filter_map(|m| m["type"].as_str()).collect();
+        assert_eq!(types, ["intro", "credits"]);
+        assert_eq!(markers[1]["startTimeOffset"], 1_100_000, "IntroDB's outro wins over SkipDB's");
     }
 
     /// Nuvio shows a distinct Skip Recap for the "previously on" segment. A
@@ -14984,6 +19048,29 @@ mod playback_regressions {
         out
     }
 
+    /// A vector wordmark must never leave `/photo`: the poster decoder ships JPEG/PNG/WebP only, so
+    /// the honest answer is the settled-miss class rather than bytes the hero cannot draw. This is
+    /// the last gate — a stale Continue Watching snapshot, an addon meta or a caller-supplied URL
+    /// can still name an SVG after every row builder has filtered.
+    #[test]
+    fn the_photo_route_refuses_a_vector_wordmark() {
+        let shim = Shim::new(Arc::new(crate::shim_fake::FakeBackend), Config::default());
+        let ask = |url: &str| Request {
+            method: "GET".into(),
+            path: "/photo/:/transcode".into(),
+            query: HashMap::from([("url".into(), url.to_string())]),
+            headers: HashMap::new(),
+            body: vec![],
+        };
+        for url in [
+            "https://image.tmdb.org/t/p/w500/wordmark.svg",
+            "https://image.tmdb.org/t/p/w500/WORDMARK.SVG?x=1",
+            "https://cdn.example/animated.gif",
+        ] {
+            assert_eq!(shim.photo(&ask(url)).status, 404, "{url} must not be served");
+        }
+    }
+
     /// **The `photo` route serves a clearLogo exactly as it came** — the app never asks
     /// for a logo by CDN URL, it asks for `/library/metadata/{rk}/clearLogo`, and that is
     /// the path this route sees. The ink sizing/windowing happens app-side on the poster
@@ -15078,7 +19165,7 @@ mod playback_regressions {
         );
     }
 
-    /// Counts addon `meta` reads and rewrites `tt…` posters (BetterPosters shape), so a
+    /// Counts addon `meta` reads and rewrites `tt…` posters (PostersPlus shape), so a
     /// test can tell a title `thumb` (poster_url) from a season `thumb` (raw poster).
     struct CountingMetaBackend {
         calls: std::sync::atomic::AtomicUsize,
@@ -15349,6 +19436,64 @@ mod playback_regressions {
         assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1, "the second /photo must hit the memo");
         assert_eq!(photo(RatingKey(1_000_000_604)).status, 200);
         assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2, "a different key fetches again");
+        server.join().unwrap();
+    }
+
+    /// A stale logo-less synthetic memo must not settle the wordmark as missing:
+    /// once the meta carrying the logo lands, the next clearLogo ask rebuilds the
+    /// row fresh (backfilling the canonical header) and serves the logo.
+    #[test]
+    fn a_synthetic_photo_rebuilds_a_stale_logo_less_memo_for_clearlogo() {
+        let image = b"\x89PNG\r\n\x1a\nfixture".to_vec();
+        let (base, _accepts, server) = counting_image_server(image.clone(), 1);
+        let shim = Arc::new(Shim::new(Arc::new(crate::shim_fake::FakeBackend), Config::default()));
+        shim.enrich.insert(
+            "movie",
+            "tt0133093",
+            Enrichment {
+                tmdb_id: 603,
+                header: Some(TitleHeader {
+                    title: "The Matrix".into(),
+                    imdb_id: Some("tt0133093".into()),
+                    ..Default::default()
+                }),
+                roles: Some(json!([{"tag": "Keanu Reeves"}])),
+                videos: Some(plx_stremio::addons_tmdb::TmdbVideos::default()),
+                related: Some(RelatedSource::Movies(Vec::new())),
+                score_fetched: true,
+                cast_wide: true,
+                ..Default::default()
+            },
+        );
+        let rk = RatingKey(TMDB_FALLBACK_KEY_BASE.0 + 603);
+        let ask = |shim: &Arc<Shim>| {
+            shim.photo(&Request {
+                method: "GET".into(),
+                path: "/photo/:/transcode".into(),
+                query: HashMap::from([(
+                    "url".into(),
+                    format!("/library/metadata/{rk}/clearLogo"),
+                )]),
+                headers: HashMap::new(),
+                body: Vec::new(),
+            })
+        };
+        // First ask: row built + memoized without a logo, unresolved -> retryable.
+        assert_eq!(ask(&shim).status, 503);
+        shim.metas.insert(
+            "movie",
+            "tt0133093",
+            Arc::new(Meta {
+                id: "tt0133093".into(),
+                type_: "movie".into(),
+                name: "The Matrix".into(),
+                logo: Some(format!("{base}/logo.png")),
+                ..Default::default()
+            }),
+        );
+        let logo = ask(&shim);
+        assert_eq!(logo.status, 200, "the stale memo did not settle a miss");
+        assert_eq!(logo.body, image);
         server.join().unwrap();
     }
 
@@ -15806,6 +19951,7 @@ mod rating_tests {
             videos: Some(plx_stremio::addons_tmdb::TmdbVideos::default()),
             score: Some(8.4),
             score_fetched: true,
+            cast_wide: true,
             ..Default::default()
         });
         shim.enrich_row(rk, &mut row);
@@ -16235,6 +20381,45 @@ mod account_progress_tests {
         assert_eq!(computes(&slot), 5, "changed torrent_server re-ranks");
     }
 
+    /// A title played first from source A and then from source B must resume B, including the
+    /// same torrent file index, rather than falling back to A or the top-ranked source C. The
+    /// store's own test (`last_stream_survives_a_reopen_and_clears_with_the_resume_point`) covers
+    /// that the fingerprint survives an app restart; this covers the ranking used on resume.
+    #[test]
+    fn the_latest_played_source_file_wins_on_resume_if_still_offered() {
+        let hash_a = "a".repeat(40);
+        let hash_b = "b".repeat(40);
+        let hash_c = "c".repeat(40);
+        let mut a = cache_stream("a", "https://x/a.mkv");
+        a.info_hash = Some(hash_a.clone());
+        let mut b = cache_stream("b", "https://x/b.mkv");
+        b.info_hash = Some(hash_b.clone());
+        b.file_idx = Some(2);
+        let mut c = cache_stream("c", "https://x/c.mkv");
+        c.info_hash = Some(hash_c.clone());
+        let (shim, rk, ident, _slot) = ranked_cache_fixture(vec![a, b, c]);
+        shim.watch_sync.watch.progress(rk, 60_000, 3_600_000, None);
+
+        shim.watch_sync.watch.set_last_stream(
+            rk,
+            LastStream { addon: "Torrentio".into(), info_hash: Some(hash_a.clone()), file_idx: Some(0), ..Default::default() },
+        );
+        let first = shim.ranked(rk, &ident, None, Duration::ZERO, false);
+        assert_eq!(first.streams[0].1.stream.info_hash.as_deref(), Some(hash_a.as_str()));
+
+        shim.watch_sync.watch.set_last_stream(
+            rk,
+            LastStream { addon: "Torrentio".into(), info_hash: Some(hash_b.clone()), file_idx: Some(2), ..Default::default() },
+        );
+        let resumed = shim.ranked(rk, &ident, None, Duration::ZERO, false);
+        assert_eq!(
+            resumed.streams[0].1.stream.info_hash.as_deref(),
+            Some(hash_b.as_str()),
+            "the latest played source wins over the earlier one and the normal ranking"
+        );
+        assert_eq!(resumed.streams[0].1.stream.file_idx, Some(2), "and keeps its file index");
+    }
+
     /// **A Part request (the seek-reopen path) resolves the same first playable
     /// stream from the cache as a fresh ranking would, every time.** The Part id
     /// names the arrival index `ranked` minted; `part` must 302 to that stream's
@@ -16321,6 +20506,87 @@ mod account_progress_tests {
             t0.elapsed() >= Duration::from_millis(550),
             "control ranked() on a filling slot should still burn the grace, took only {:?}",
             t0.elapsed()
+        );
+    }
+
+    /// **The play (decision) read must not burn the subtitle grace either.** Detail
+    /// warms the slot in the background; a click while the subtitle addons are still
+    /// pending plays the stream already in hand, and the late sidecars arrive through
+    /// the player's streams poll. The Part serve already had this exemption; the
+    /// decision read now honors it too (a playable stream in hand ends the wait).
+    #[test]
+    fn decision_does_not_wait_out_the_subtitle_grace() {
+        let cfg = Config { stream_grace: Duration::from_millis(600), ..Config::default() };
+        let shim = Arc::new(Shim::new(Arc::new(crate::shim_fake::FakeBackend), cfg));
+        shim.account.set_subtitle_prefs_for_test(2, "en");
+        let rk = shim.keys.key_of(&Ident::Title {
+            type_: "movie".into(),
+            id: "tt1254207".into(),
+        });
+        shim.stream_state.streams.lock().unwrap().insert(
+            rk,
+            Arc::new(StreamSlot {
+                started: Instant::now(),
+                state: Mutex::new(SlotState {
+                    streams: vec![Stream {
+                        url: Some("https://example.invalid/media.mkv".into()),
+                        ..Default::default()
+                    }],
+                    // Streams settled, subtitle addons still pending: the old play
+                    // read burned the full grace here before answering.
+                    done: true,
+                    subs_done: false,
+                    ..Default::default()
+                }),
+                cv: Condvar::new(),
+            }),
+        );
+        shim.probes.set_prober(Arc::new(|_, _| {
+            Ok(crate::shim_probe::ProbeInfo {
+                container: "mkv".into(),
+                duration_ms: 90000,
+                size: 1000,
+                video_decodable: true,
+                video: Some(crate::shim_probe::Video {
+                    codec: "hevc".into(),
+                    width: 3840,
+                    height: 2160,
+                    fps: 23.976,
+                    ..Default::default()
+                }),
+                audio: vec![crate::shim_probe::Audio {
+                    codec: "eac3".into(),
+                    channels: 6,
+                    decodable: true,
+                    ..Default::default()
+                }],
+                subtitles: Vec::new(),
+                chapters: Vec::new(),
+            })
+        }));
+        let request = Request {
+            method: "GET".into(),
+            path: "/video/:/transcode/universal/decision".into(),
+            query: HashMap::from([
+                ("path".into(), format!("/library/metadata/{rk}")),
+                ("mediaIndex".into(), "0".into()),
+            ]),
+            headers: HashMap::new(),
+            body: vec![],
+        };
+        let t0 = Instant::now();
+        let response = shim.handle(&request);
+        assert!(
+            t0.elapsed() < Duration::from_millis(300),
+            "decision waited out the subtitle grace ({:?})",
+            t0.elapsed()
+        );
+        assert_eq!(response.status, 200);
+        let body: Value = serde_json::from_slice(&response.body).unwrap();
+        assert_eq!(body["MediaContainer"]["generalDecisionCode"], 1000);
+        assert_eq!(
+            body["MediaContainer"]["Metadata"][0]["Media"][0]["videoCodec"],
+            "hevc"
         );
     }
 
@@ -16647,7 +20913,9 @@ mod poster_provider_tests {
     }
 
     /// keep the old fork's poster rule intact — the provider's identity is the
-    /// item's own id. A `tmdb:` id keeps the addon's artwork; a `tt…` id gets a BetterPoster.
+    /// item's own id. A `tt…` id gets the IMDb-form PostersPlus poster; a
+    /// `tmdb:` id gets the TMDB form (PostersPlus selects by TMDB id
+    /// server-side), with the addon's poster kept as the fetch fallback.
     #[test]
     fn the_items_own_id_is_the_poster_lookup_identity() {
         let backend = Arc::new(crate::shim_backend::AddonBackend::new(
@@ -16655,12 +20923,210 @@ mod poster_provider_tests {
         ));
         let shim = Shim::new(backend, Config::default());
         assert_eq!(
-            shim.poster_url("tmdb:603", Some("https://addon/poster.jpg")),
-            "https://addon/poster.jpg"
+            shim.poster_url("movie", "tmdb:603", Some("https://addon/poster.jpg")),
+            postersplus_portrait_tmdb_url("movie", "603")
         );
+        assert_eq!(
+            shim.poster_url("series", "tmdb:1399", Some("https://addon/poster.jpg")),
+            postersplus_portrait_tmdb_url("series", "1399")
+        );
+        // Degenerate tmdb forms are not canonical ids: they keep the original
+        // instead of building a poster URL that can only 404.
+        for degenerate in ["tmdb:0", "tmdb:0603", "tmdb:", "tmdb:603:1:1"] {
+            assert_eq!(
+                shim.poster_url("movie", degenerate, Some("https://addon/poster.jpg")),
+                "https://addon/poster.jpg",
+                "{degenerate} is not a canonical tmdb id"
+            );
+        }
         assert!(shim
-            .poster_url("tt1254207", Some("https://addon/poster.jpg"))
-            .starts_with("https://btttr.cc/poster/imdb/poster-default/tt1254207.jpg"));
+            .poster_url("movie", "tt1254207", Some("https://addon/poster.jpg"))
+            .starts_with("https://postersplus.cc/poster?imdb_id=tt1254207&"));
+        let fallbacks = shim.handoff_state.poster_fallbacks.lock().unwrap();
+        assert_eq!(
+            fallbacks.get(&postersplus_portrait_tmdb_url("movie", "603")).map(String::as_str),
+            Some("https://addon/poster.jpg"),
+            "the TMDB form keeps the addon's poster as its /photo fallback"
+        );
+    }
+
+    fn postersplus_shim() -> Arc<Shim> {
+        Arc::new(Shim::new(
+            Arc::new(crate::shim_backend::AddonBackend::new(
+                plx_stremio::addons::AddonSet::defaults(),
+            )),
+            Config::default(),
+        ))
+    }
+
+    /// Every canonical (synthetic TMDB-keyed) card draws its PostersPlus poster from
+    /// the TMDB form — cold, with no pairing known and no lookup made: the URL
+    /// is a string build from the card's own TMDB id.
+    #[test]
+    fn a_related_movie_card_draws_the_tmdb_form_postersplus_cold() {
+        let shim = postersplus_shim();
+        let row = shim.tmdb_recommendation_row(&plx_stremio::addons_tmdb::TmdbMovie {
+            id: 603,
+            title: "The Matrix".into(),
+            poster_path: Some("/matrix.jpg".into()),
+            ..Default::default()
+        });
+        assert_eq!(row["ratingKey"], "1000000603");
+        assert_eq!(
+            row["thumb"], postersplus_portrait_tmdb_url("movie", "603"),
+            "the canonical card draws the PostersPlus poster, not the TMDB poster: {row:?}"
+        );
+        let fallbacks = shim.handoff_state.poster_fallbacks.lock().unwrap();
+        assert_eq!(
+            fallbacks.get(&postersplus_portrait_tmdb_url("movie", "603")).map(String::as_str),
+            Some("https://image.tmdb.org/t/p/w300/matrix.jpg"),
+            "the TMDB poster is the fetch fallback"
+        );
+    }
+
+    /// The show twin, and the stability pin: learning the IMDb pairing later
+    /// does NOT change the URL — the same link serves the cached image forever
+    /// (the app's image cache is keyed by URL), instead of refetching under
+    /// the IMDb form.
+    #[test]
+    fn a_related_show_card_draws_the_tmdb_form_and_keeps_it_when_paired() {
+        let shim = postersplus_shim();
+        let show = plx_stremio::addons_tmdb::TmdbShow {
+            id: 1399,
+            name: "A Show".into(),
+            poster_path: Some("/show.jpg".into()),
+            ..Default::default()
+        };
+        let cold = shim.tmdb_show_recommendation_row(&show);
+        assert_eq!(cold["ratingKey"], "2000001399");
+        assert_eq!(
+            cold["thumb"], postersplus_portrait_tmdb_url("series", "1399")
+        );
+        shim.seed_imdb_cache("series", 1399, "tt1399001");
+        let warm = shim.tmdb_show_recommendation_row(&show);
+        assert_eq!(
+            warm["thumb"], cold["thumb"],
+            "the pairing arriving later does not switch forms or refetch: {warm:?}"
+        );
+    }
+
+    /// A canonical card whose TMDB answer carried no poster at all still gets
+    /// a poster: the TMDB-form URL exists independently of `poster_path`.
+    #[test]
+    fn a_related_card_without_a_tmdb_poster_still_draws_a_postersplus_poster() {
+        let shim = postersplus_shim();
+        let row = shim.tmdb_recommendation_row(&plx_stremio::addons_tmdb::TmdbMovie {
+            id: 603,
+            title: "The Matrix".into(),
+            ..Default::default()
+        });
+        assert_eq!(
+            row["thumb"], postersplus_portrait_tmdb_url("movie", "603"),
+            "{row:?}"
+        );
+    }
+
+    /// The canonical detail row (built from the persisted record, whose header
+    /// poster is the TMDB image) draws from the same TMDB form.
+    #[test]
+    fn a_canonical_detail_row_draws_the_tmdb_form_postersplus() {
+        let shim = postersplus_shim();
+        shim.enrich.insert(
+            "movie",
+            "tt0133093",
+            Enrichment {
+                tmdb_id: 603,
+                header: Some(TitleHeader {
+                    title: "The Matrix".into(),
+                    poster: Some("https://image.tmdb.org/t/p/w300/matrix.jpg".into()),
+                    imdb_id: Some("tt0133093".into()),
+                    ..Default::default()
+                }),
+                roles: Some(json!([])),
+                videos: Some(plx_stremio::addons_tmdb::TmdbVideos::default()),
+                related: Some(RelatedSource::Movies(Vec::new())),
+                score_fetched: true,
+                cast_wide: true,
+                ..Default::default()
+            },
+        );
+        let rk = RatingKey(TMDB_FALLBACK_KEY_BASE.0 + 603);
+        let row = shim.synthetic_cached_row(rk, "movie", 603).expect("the canonical row");
+        assert_eq!(
+            row["thumb"], postersplus_portrait_tmdb_url("movie", "603"),
+            "even with the IMDb pairing known, the canonical detail poster is the stable TMDB form: {row:?}"
+        );
+    }
+
+    /// The Discover cover read the Continue Watching deck's poster worker makes
+    /// (`GET /library/metadata/{hex}` on this shim) answers the title's PostersPlus
+    /// landscape as its `coverArt`, so the deck draws that render — logo already
+    /// composited — instead of the app-side backdrop+clearLogo stamp.
+    #[test]
+    fn a_discover_cover_read_answers_the_postersplus_landscape() {
+        let shim = postersplus_shim();
+        let hex_of = |rk: RatingKey| -> String {
+            // The fork's catalog-id encoding (`NVIO` + key, big-endian), spelled out here
+            // because the shim may not name the crate that defines it.
+            let mut bytes = [0u8; 12];
+            bytes[..4].copy_from_slice(b"NVIO");
+            bytes[4..].copy_from_slice(&rk.0.to_be_bytes());
+            bytes.iter().map(|b| format!("{b:02x}")).collect()
+        };
+        let get = |seg: &str| {
+            shim.handle(&Request {
+                method: "GET".into(),
+                path: format!("/library/metadata/{seg}"),
+                query: HashMap::new(),
+                headers: HashMap::new(),
+                body: Vec::new(),
+            })
+        };
+        // A canonical synthetic movie key: no keys.tsv row, resolved by synthetic_ident.
+        let movie = RatingKey(TMDB_FALLBACK_KEY_BASE.0 + 603);
+        let resp = get(&hex_of(movie));
+        assert_eq!(resp.status, 200);
+        let body: Value = serde_json::from_slice(&resp.body).unwrap();
+        let image = &body["MediaContainer"]["Metadata"][0]["Image"][0];
+        assert_eq!(image["type"], "coverArt");
+        assert_eq!(
+            image["url"],
+            postersplus_landscape_url("movie", "tmdb:603"),
+            "the cover is the PostersPlus landscape render for the title: {body}"
+        );
+        // A canonical synthetic show key takes the series form.
+        let show = RatingKey(TMDB_SHOW_KEY_BASE.0 + 1396);
+        let resp = get(&hex_of(show));
+        let body: Value = serde_json::from_slice(&resp.body).unwrap();
+        assert_eq!(
+            body["MediaContainer"]["Metadata"][0]["Image"][0]["url"],
+            postersplus_landscape_url("series", "tmdb:1396"),
+            "a show's CW cover is the show's landscape: {body}"
+        );
+        // An NVIO hex whose key was never interned names no title: a definitive
+        // no-cover (404), not a fall-through to the numeric route's empty answer.
+        let unknown = get(&hex_of(RatingKey(999_999)));
+        assert_eq!(unknown.status, 404);
+        // Segments that are not a single NVIO hex are not claimed here at all, so the
+        // numeric/tmdb/CSV listing routes below keep their answers: a numeric key, a
+        // `tmdb:` key, a CSV batch and a non-NVIO 24-hex all fall through.
+        for seg in ["10069", "tmdb:603", "10069,10070", "000000000000000000000000"] {
+            assert!(shim.discover_cover(seg).is_none(), "{seg} is not a cover read");
+        }
+        // A handed (non-synthetic) title key resolves through the keys table to its
+        // IMDb form.
+        let handed = shim.keys.key_of(&Ident::Title { type_: "movie".into(), id: "tt9999999".into() });
+        let resp = get(&hex_of(handed));
+        assert_eq!(resp.status, 200);
+        let body: Value = serde_json::from_slice(&resp.body).unwrap();
+        assert_eq!(
+            body["MediaContainer"]["Metadata"][0]["Image"][0]["url"],
+            postersplus_landscape_url("movie", "tt9999999"),
+            "a handed IMDb title's cover is the IMDb-form landscape: {body}"
+        );
+        // A Season ident is not a title cover: a definitive miss, claimed as 404.
+        let season = shim.keys.key_of(&Ident::Season { series: "tt9999999".into(), n: 1 });
+        assert_eq!(shim.discover_cover(&hex_of(season)).map(|r| r.status), Some(404));
     }
 }
 
@@ -17522,6 +21988,22 @@ mod profile_switch_cache_tests {
         }
     }
 
+    /// The seated reload after a save fires exactly when the account's current resolved
+    /// fingerprint differs from the one the last install remembered — share-main-addons
+    /// flips reload, renames/avatars (same fingerprint) do not, and a never-installed
+    /// baseline reloads (the boot probe's seed-or-reload rule, one comparison).
+    #[test]
+    fn a_resolution_moved_compares_now_against_the_stored_fingerprint() {
+        assert!(Shim::resolution_moved(Some(b"own"), "primary"),
+            "share on: stored own fingerprint, now primary reloads");
+        assert!(Shim::resolution_moved(Some(b"primary"), "own"),
+            "share off: stored primary, now own reloads (and the own set installs, empty or not)");
+        assert!(!Shim::resolution_moved(Some(b"same"), "same"),
+            "a rename/avatar save leaves the resolution alone");
+        assert!(Shim::resolution_moved(None, "primary"),
+            "no install remembered yet: resolving now is the install");
+    }
+
     fn cat(key: &str) -> CatalogInfo {
         CatalogInfo {
             key: key.into(),
@@ -18127,6 +22609,71 @@ mod switch_durable_rows_tests {
 }
 
 #[cfg(test)]
+mod my_list_identity_tests {
+    use super::*;
+
+    /// A title reached only through a synthetic key (Related / filmography) gets its
+    /// My List row back under that same synthetic key, so the Detail disc's membership
+    /// query agrees after the write and the list re-read.
+    #[test]
+    fn a_synthetic_titles_my_list_row_keeps_its_synthetic_rating_key() {
+        let shim = Arc::new(Shim::new(
+            Arc::new(crate::shim_fake::FakeBackend),
+            Config { store: Some(temp_test_store()), ..Default::default() },
+        ));
+        shim.persist_imdb_tmdb_pair("movie", 603, "tt0133093");
+        let synthetic = RatingKey(TMDB_FALLBACK_KEY_BASE.0 + 603);
+        let row = shim.tmdb_fallback_row(
+            &TmdbMovie { id: 603, title: "The Matrix".into(), ..Default::default() },
+            synthetic,
+        );
+        assert_eq!(row["ratingKey"], synthetic.to_string());
+        assert_eq!(
+            shim.keys.existing_key_of(&Ident::Title { type_: "movie".into(), id: "tmdb:603".into() }),
+            None,
+            "building a synthetic row must not intern a slot key for its tmdb: preview id"
+        );
+        assert_eq!(shim.my_list_key("movie", "tt0133093"), synthetic, "IMDb-form account row maps to the synthetic key");
+        assert_eq!(shim.my_list_key("movie", "tmdb:603"), synthetic, "TMDB-form account row maps to the synthetic key");
+        assert_eq!(shim.watchlist_rating_key(synthetic.0), synthetic.0);
+    }
+
+    /// A title that also has a real catalog slot key keeps that key on the Watchlist
+    /// row, and a synthetic Detail row of the same title asks membership by the same
+    /// key — the alias the app canonicalizes through.
+    #[test]
+    fn a_catalog_titles_my_list_row_and_synthetic_detail_share_its_slot_key() {
+        let shim = Arc::new(Shim::new(
+            Arc::new(crate::shim_fake::FakeBackend),
+            Config { store: Some(temp_test_store()), ..Default::default() },
+        ));
+        shim.persist_imdb_tmdb_pair("movie", 603, "tt0133093");
+        let slot = shim.keys.key_of(&Ident::Title {
+            type_: "movie".into(),
+            id: "tt0133093".into(),
+        });
+        let synthetic = RatingKey(TMDB_FALLBACK_KEY_BASE.0 + 603);
+        assert_eq!(shim.my_list_key("movie", "tt0133093"), slot);
+        assert_eq!(shim.my_list_key("movie", "tmdb:603"), slot, "the other id form reuses the catalog key");
+        assert_eq!(shim.watchlist_rating_key(slot.0), slot.0, "the catalog key is kept");
+        assert_eq!(shim.watchlist_rating_key(synthetic.0), slot.0, "the synthetic alias resolves to it");
+    }
+
+    /// The same identity rule for shows uses the show synthetic base.
+    #[test]
+    fn a_synthetic_show_my_list_row_keeps_the_show_synthetic_key() {
+        let shim = Arc::new(Shim::new(
+            Arc::new(crate::shim_fake::FakeBackend),
+            Config { store: Some(temp_test_store()), ..Default::default() },
+        ));
+        shim.persist_imdb_tmdb_pair("series", 1399, "tt8501");
+        let synthetic = RatingKey(TMDB_SHOW_KEY_BASE.0 + 1399);
+        assert_eq!(shim.my_list_key("series", "tt8501"), synthetic);
+        assert_eq!(shim.my_list_key("series", "tmdb:1399"), synthetic);
+    }
+}
+
+#[cfg(test)]
 mod my_list_removal_tests {
     use super::*;
 
@@ -18162,6 +22709,55 @@ mod my_list_removal_tests {
 #[cfg(test)]
 mod continue_watching_paging_tests {
     use super::*;
+
+    /// A vector meta logo must not shadow the row's raster: the stamp names the PNG, never an SVG
+    /// that was picked first and then discarded.
+    #[test]
+    fn a_vector_meta_logo_does_not_starve_the_rows_raster() {
+        let shim = Arc::new(Shim::new(Arc::new(crate::shim_fake::FakeBackend), Config::default()));
+        shim.metas.insert(
+            "movie",
+            "tt1",
+            Arc::new(Meta {
+                id: "tt1".into(),
+                type_: "movie".into(),
+                name: "A".into(),
+                logo: Some("https://cdn.example/vector.svg".into()),
+                ..Default::default()
+            }),
+        );
+        let rk = shim.keys.key_of(&Ident::Title {
+            type_: "movie".into(),
+            id: "tt1".into(),
+        });
+        let mut row = json!({
+            "ratingKey": rk.to_string(),
+            "clearLogo": "https://cdn.example/raster.png",
+        });
+        shim.speak_pms_art(&mut row, rk);
+        let want = format!("/library/metadata/{rk}/clearLogo/{}", fnv1a("https://cdn.example/raster.png"));
+        assert_eq!(row["clearLogo"].as_str(), Some(want.as_str()), "{row}");
+    }
+
+    /// A snapshot that claims a vector wordmark or backdrop with no drawable source left: the
+    /// field is dropped, so the app draws text instead of fetching bytes it cannot decode.
+    #[test]
+    fn a_stale_vector_snapshot_field_is_dropped() {
+        let shim = Arc::new(Shim::new(Arc::new(crate::shim_fake::FakeBackend), Config::default()));
+        let rk = shim.keys.key_of(&Ident::Title {
+            type_: "movie".into(),
+            id: "tt2".into(),
+        });
+        let mut row = json!({
+            "ratingKey": rk.to_string(),
+            "clearLogo": "https://cdn.example/vector.svg",
+            "art": "https://cdn.example/vector.svg",
+        });
+        shim.speak_pms_art(&mut row, rk);
+        assert!(row.get("clearLogo").is_none(), "{row}");
+        assert!(row.get("art").is_none(), "{row}");
+        assert!(row.get("Image").is_none(), "{row}");
+    }
 
     fn request(path: &str, query: &[(&str, &str)]) -> Request {
         Request {
@@ -18356,6 +22952,299 @@ mod continue_watching_paging_tests {
         );
     }
 
+    /// A movie played from Related lands in Continue Watching under its synthetic
+    /// (canonical) key, and the timeline snapshot the worker stores is the
+    /// fallback row — which carries NO clearLogo. The CW stamp must still name
+    /// the wordmark from the canonical record's header, or the deck card bakes
+    /// without its logo and draws the title in type.
+    #[test]
+    fn a_synthetic_movie_resume_row_stamps_the_canonical_header_logo() {
+        let _watch_rows = watch_rows_serial();
+        let shim = Arc::new(Shim::new(
+            Arc::new(crate::shim_fake::FakeBackend),
+            Config::default(),
+        ));
+        let synth = RatingKey(TMDB_FALLBACK_KEY_BASE.0 + 603);
+        let logo = "https://image.tmdb.org/t/p/w500/logo.png";
+        shim.enrich.insert(
+            "movie",
+            "tt0133093",
+            Enrichment {
+                tmdb_id: 603,
+                header: Some(TitleHeader {
+                    title: "The Matrix".into(),
+                    logo: Some(logo.into()),
+                    imdb_id: Some("tt0133093".into()),
+                    ..Default::default()
+                }),
+                roles: Some(json!([])),
+                videos: Some(plx_stremio::addons_tmdb::TmdbVideos::default()),
+                related: Some(RelatedSource::Movies(Vec::new())),
+                score_fetched: true,
+                cast_wide: true,
+                ..Default::default()
+            },
+        );
+        let snapshot = shim.tmdb_fallback_row(
+            &TmdbMovie {
+                id: 603,
+                title: "The Matrix".into(),
+                backdrop_path: Some("/b.jpg".into()),
+                ..Default::default()
+            },
+            synth,
+        );
+        assert!(snapshot.get("clearLogo").is_none(), "the fallback snapshot carries no logo: {snapshot:?}");
+        shim.watch_sync.watch.progress(synth, 60_000, 7_200_000, Some(snapshot));
+        let _clean = ClearSeeded(Arc::clone(&shim), vec![synth]);
+
+        let rows = shim.continue_rows(None);
+        assert_eq!(rows.len(), 1);
+        let row = &rows[0];
+        let want = format!("/library/metadata/{synth}/clearLogo/{}", fnv1a(logo));
+        assert_eq!(
+            row["clearLogo"].as_str(),
+            Some(want.as_str()),
+            "the CW card stamps the canonical header's wordmark: {row:?}"
+        );
+        let images = row["Image"].as_array().expect("the deck art Image[]");
+        let clear = images
+            .iter()
+            .find(|i| i["type"] == "clearLogo")
+            .expect("a clearLogo image entry");
+        assert_eq!(clear["url"], want, "the Image clearLogo names the same stamped path");
+    }
+
+    /// Same synthetic CW stamp, logo sourced only from the cached meta (the
+    /// canonical header froze logo-less, TMDB named none): the stamp backfills
+    /// from the meta exactly as the synthetic detail row does.
+    #[test]
+    fn a_synthetic_movie_resume_row_stamps_the_cached_meta_logo() {
+        let _watch_rows = watch_rows_serial();
+        let shim = Arc::new(Shim::new(
+            Arc::new(crate::shim_fake::FakeBackend),
+            Config::default(),
+        ));
+        let synth = RatingKey(TMDB_FALLBACK_KEY_BASE.0 + 604);
+        let logo = "https://meta.example/logo604.png";
+        shim.metas.insert(
+            "movie",
+            "tt0133100",
+            Arc::new(Meta {
+                id: "tt0133100".into(),
+                type_: "movie".into(),
+                name: "Sequel".into(),
+                logo: Some(logo.into()),
+                ..Default::default()
+            }),
+        );
+        shim.enrich.insert(
+            "movie",
+            "tt0133100",
+            Enrichment {
+                tmdb_id: 604,
+                header: Some(TitleHeader {
+                    title: "Sequel".into(),
+                    imdb_id: Some("tt0133100".into()),
+                    ..Default::default()
+                }),
+                roles: Some(json!([])),
+                videos: Some(plx_stremio::addons_tmdb::TmdbVideos::default()),
+                related: Some(RelatedSource::Movies(Vec::new())),
+                score_fetched: true,
+                cast_wide: true,
+                ..Default::default()
+            },
+        );
+        let snapshot = shim.tmdb_fallback_row(
+            &TmdbMovie {
+                id: 604,
+                title: "Sequel".into(),
+                backdrop_path: Some("/b2.jpg".into()),
+                ..Default::default()
+            },
+            synth,
+        );
+        shim.watch_sync.watch.progress(synth, 60_000, 7_200_000, Some(snapshot));
+        let _clean = ClearSeeded(Arc::clone(&shim), vec![synth]);
+
+        let rows = shim.continue_rows(None);
+        assert_eq!(rows.len(), 1);
+        let want = format!("/library/metadata/{synth}/clearLogo/{}", fnv1a(logo));
+        assert_eq!(
+            rows[0]["clearLogo"].as_str(),
+            Some(want.as_str()),
+            "the CW card stamps the cached meta's wordmark: {:?}", rows[0]
+        );
+    }
+
+    /// The show twin: an episode played from a synthetic show's season page lands
+    /// in Continue Watching as the show's card, and its stamp must name the
+    /// SHOW's wordmark from the canonical show record — under the show's key —
+    /// even when the episode snapshot/meta carry no logo.
+    #[test]
+    fn a_synthetic_show_episode_resume_row_stamps_the_show_header_logo() {
+        let _watch_rows = watch_rows_serial();
+        let shim = Arc::new(Shim::new(
+            Arc::new(crate::shim_fake::FakeBackend),
+            Config::default(),
+        ));
+        let logo = "https://image.tmdb.org/t/p/w500/show-logo.png";
+        shim.enrich.insert(
+            "series",
+            "tt8501",
+            Enrichment {
+                tmdb_id: 1399,
+                header: Some(TitleHeader {
+                    title: "A Show".into(),
+                    logo: Some(logo.into()),
+                    imdb_id: Some("tt8501".into()),
+                    ..Default::default()
+                }),
+                roles: Some(json!([])),
+                videos: Some(plx_stremio::addons_tmdb::TmdbVideos::default()),
+                related: Some(RelatedSource::Shows(Vec::new())),
+                score_fetched: true,
+                cast_wide: true,
+                ..Default::default()
+            },
+        );
+        let show_rk = shim.keys.key_of(&Ident::Title {
+            type_: "series".into(),
+            id: "tt8501".into(),
+        });
+        let ep = shim.episode_key("tt8501", "tt8501:1:1");
+        let snapshot = json!({
+            "ratingKey": ep.to_string(), "type": "episode", "title": "Pilot",
+            "grandparentRatingKey": show_rk.to_string(),
+            "librarySectionID": 2,
+            "art": "https://image.tmdb.org/t/p/w1280/show-backdrop.jpg",
+        });
+        shim.watch_sync.watch.progress(ep, 120_000, 3_600_000, Some(snapshot));
+        let _clean = ClearSeeded(Arc::clone(&shim), vec![ep]);
+
+        let rows = shim.continue_rows(None);
+        assert_eq!(rows.len(), 1);
+        let want = format!("/library/metadata/{show_rk}/clearLogo/{}", fnv1a(logo));
+        assert_eq!(
+            rows[0]["clearLogo"].as_str(),
+            Some(want.as_str()),
+            "the episode CW card stamps the show's canonical wordmark under the show key: {:?}",
+            rows[0]
+        );
+        let images = rows[0]["Image"].as_array().expect("the deck art Image[]");
+        assert!(
+            images.iter().any(|i| i["type"] == "clearLogo" && i["url"] == want),
+            "the Image clearLogo names the same stamped path: {images:?}"
+        );
+    }
+
+    /// Flavour mix: an episode snapshot whose grandparent key is the SYNTHETIC
+    /// show key (played from a synthetic show's leaves, where `episode_row`
+    /// stamps the synthetic grandparent) stamps under that synthetic show key
+    /// from the same canonical series record.
+    #[test]
+    fn a_synthetic_grandparent_episode_resume_row_stamps_under_the_synthetic_show() {
+        let _watch_rows = watch_rows_serial();
+        let shim = Arc::new(Shim::new(
+            Arc::new(crate::shim_fake::FakeBackend),
+            Config::default(),
+        ));
+        let logo = "https://image.tmdb.org/t/p/w500/show-logo.png";
+        shim.enrich.insert(
+            "series",
+            "tt8501",
+            Enrichment {
+                tmdb_id: 1399,
+                header: Some(TitleHeader {
+                    title: "A Show".into(),
+                    logo: Some(logo.into()),
+                    imdb_id: Some("tt8501".into()),
+                    ..Default::default()
+                }),
+                roles: Some(json!([])),
+                videos: Some(plx_stremio::addons_tmdb::TmdbVideos::default()),
+                related: Some(RelatedSource::Shows(Vec::new())),
+                score_fetched: true,
+                cast_wide: true,
+                ..Default::default()
+            },
+        );
+        let synth_show = RatingKey(TMDB_SHOW_KEY_BASE.0 + 1399);
+        let ep = shim.episode_key("tt8501", "tt8501:1:1");
+        let snapshot = json!({
+            "ratingKey": ep.to_string(), "type": "episode", "title": "Pilot",
+            "grandparentRatingKey": synth_show.to_string(),
+            "librarySectionID": 2,
+            "art": "https://image.tmdb.org/t/p/w1280/show-backdrop.jpg",
+        });
+        shim.watch_sync.watch.progress(ep, 120_000, 3_600_000, Some(snapshot));
+        let _clean = ClearSeeded(Arc::clone(&shim), vec![ep]);
+
+        let rows = shim.continue_rows(None);
+        assert_eq!(rows.len(), 1);
+        let want = format!("/library/metadata/{synth_show}/clearLogo/{}", fnv1a(logo));
+        assert_eq!(
+            rows[0]["clearLogo"].as_str(),
+            Some(want.as_str()),
+            "stamped under the synthetic show key from the canonical series header: {:?}",
+            rows[0]
+        );
+    }
+
+    /// Title branch: a catalog tt resume row with NO cached meta and a logo-less
+    /// snapshot still stamps from the canonical header (the Episode branch
+    /// shares this body; this pins the Title ident path itself).
+    #[test]
+    fn a_catalog_title_resume_row_stamps_the_header_logo_without_a_meta() {
+        let _watch_rows = watch_rows_serial();
+        let shim = Arc::new(Shim::new(
+            Arc::new(crate::shim_fake::FakeBackend),
+            Config::default(),
+        ));
+        let slot = shim.keys.key_of(&Ident::Title {
+            type_: "movie".into(),
+            id: "tt0133093".into(),
+        });
+        let logo = "https://image.tmdb.org/t/p/w500/logo.png";
+        shim.enrich.insert(
+            "movie",
+            "tt0133093",
+            Enrichment {
+                tmdb_id: 603,
+                header: Some(TitleHeader {
+                    title: "The Matrix".into(),
+                    logo: Some(logo.into()),
+                    imdb_id: Some("tt0133093".into()),
+                    ..Default::default()
+                }),
+                roles: Some(json!([])),
+                videos: Some(plx_stremio::addons_tmdb::TmdbVideos::default()),
+                related: Some(RelatedSource::Movies(Vec::new())),
+                score_fetched: true,
+                cast_wide: true,
+                ..Default::default()
+            },
+        );
+        let snapshot = json!({
+            "ratingKey": slot.to_string(), "type": "movie", "title": "The Matrix",
+            "librarySectionID": 1,
+            "art": "https://image.tmdb.org/t/p/w1280/b.jpg",
+        });
+        shim.watch_sync.watch.progress(slot, 60_000, 7_200_000, Some(snapshot));
+        let _clean = ClearSeeded(Arc::clone(&shim), vec![slot]);
+
+        let rows = shim.continue_rows(None);
+        assert_eq!(rows.len(), 1);
+        let want = format!("/library/metadata/{slot}/clearLogo/{}", fnv1a(logo));
+        assert_eq!(
+            rows[0]["clearLogo"].as_str(),
+            Some(want.as_str()),
+            "stamped from the canonical header under the catalog key: {:?}",
+            rows[0]
+        );
+    }
+
     /// **The deck card and the item's own detail row name ONE picture.** The detail page paints the
     /// row it was opened from first and the item's row when the read lands; if the two name the
     /// picture differently (a stamped path vs the addon's absolute URL) the backdrop and clear logo
@@ -18421,7 +23310,7 @@ mod continue_watching_paging_tests {
             "stamped from the current meta URL, not the stale snapshot"
         );
 
-        // A hub row goes through the same stamp: Home's dwell probe and the detail page must ask
+        // A hub row goes through the same stamp: the hub row and the detail page must ask
         // for ONE key, or the backdrop is fetched and uploaded twice for one picture.
         let mut hub = json!({"Hub": [{"Metadata": [shim.row(rk).expect("the item's own row")]}]});
         shim.stamp_pms_rows(&mut hub);
@@ -19103,7 +23992,7 @@ mod resolved_url_cache_tests {
     use super::{engine_url_is_current, shim_media};
 
     /// Switching sources and then switching back returned the first source's cached engine URL
-    /// after `sbengine::remember` had deleted its torrent: the engine answered `/stream/<id>` with
+    /// after `torrentengine::remember` had deleted its torrent: the engine answered `/stream/<id>` with
     /// 404 for the rest of the session and the player retried it forever (`ff: http_open FAILED
     /// status=404`, `playback retry: resolving item again`). A cached engine URL is only usable
     /// while its marker names the torrent the engine is serving now.
@@ -19180,8 +24069,11 @@ mod trailer_tests {
     }
 
     impl crate::shim_trailer::TrailerResolver for FixedResolver {
-        fn resolve(&self, _youtube_id: &str) -> Option<crate::shim_trailer::TrailerResolved> {
-            self.resolved.clone()
+        fn resolve(&self, _youtube_id: &str, _deadline: Instant) -> crate::shim_trailer::ResolveOutcome {
+            match &self.resolved {
+                Some(r) => crate::shim_trailer::ResolveOutcome::Resolved(r.clone()),
+                None => crate::shim_trailer::ResolveOutcome::Refused,
+            }
         }
     }
 
@@ -19428,10 +24320,14 @@ mod trailer_tests {
     }
 
     impl crate::shim_trailer::TrailerResolver for MapResolver {
-        fn resolve(&self, youtube_id: &str) -> Option<crate::shim_trailer::TrailerResolved> {
+        fn resolve(&self, youtube_id: &str, _deadline: Instant) -> crate::shim_trailer::ResolveOutcome {
             self.calls.fetch_add(1, Ordering::SeqCst);
-            let height = *self.heights.get(youtube_id)?;
-            Some(resolved_at(youtube_id, height))
+            match self.heights.get(youtube_id) {
+                Some(height) => crate::shim_trailer::ResolveOutcome::Resolved(
+                    resolved_at(youtube_id, *height),
+                ),
+                None => crate::shim_trailer::ResolveOutcome::Refused,
+            }
         }
         fn max_height(&self) -> i64 {
             self.ceiling
@@ -19445,10 +24341,14 @@ mod trailer_tests {
     }
 
     impl crate::shim_trailer::TrailerResolver for DimsResolver {
-        fn resolve(&self, youtube_id: &str) -> Option<crate::shim_trailer::TrailerResolved> {
+        fn resolve(&self, youtube_id: &str, _deadline: Instant) -> crate::shim_trailer::ResolveOutcome {
             self.calls.fetch_add(1, Ordering::SeqCst);
-            let (width, height) = *self.dims.get(youtube_id)?;
-            Some(resolved_dims(youtube_id, width, height))
+            match self.dims.get(youtube_id) {
+                Some((width, height)) => crate::shim_trailer::ResolveOutcome::Resolved(
+                    resolved_dims(youtube_id, *width, *height),
+                ),
+                None => crate::shim_trailer::ResolveOutcome::Refused,
+            }
         }
         fn max_height(&self) -> i64 {
             2160
@@ -19463,21 +24363,23 @@ mod trailer_tests {
     }
 
     impl crate::shim_trailer::TrailerResolver for HdrResolver {
-        fn resolve(&self, youtube_id: &str) -> Option<crate::shim_trailer::TrailerResolved> {
+        fn resolve(&self, youtube_id: &str, _deadline: Instant) -> crate::shim_trailer::ResolveOutcome {
             self.calls.fetch_add(1, Ordering::SeqCst);
             let mut resolved = resolved_at(youtube_id, 1080);
             if let Some(dash) = resolved.dash.as_mut() {
                 dash.hdr = self.hdr.get(youtube_id).copied().unwrap_or(false);
             }
-            Some(resolved)
+            crate::shim_trailer::ResolveOutcome::Resolved(resolved)
         }
         fn max_height(&self) -> i64 {
             2160
         }
     }
 
-    /// A 3840x1600 trailer is 4K even though its height is below 2000: it must
-    /// rank above 1080p and settle the scan at the device ceiling on its own.
+    /// Publish-first (owner rule 2026-12-15): the first candidate that verifies
+    /// publishes at whatever raster it has — the scan no longer walks past a
+    /// playable 1080p hunting a taller rung. A widescreen 4K listed first still
+    /// publishes as 4K (width counts toward the rung label).
     #[test]
     fn a_widescreen_4k_raster_reaches_the_ceiling_by_width() {
         let (shim, parent) = parent_with_trailers(&["AAAAAAAAAAA", "BBBBBBBBBBB"]);
@@ -19494,15 +24396,15 @@ mod trailer_tests {
             .set_prober(Arc::new(|_url: &str, _deadline|{ Ok(ok_probe("mp4", "h264"))}));
         let shim = Arc::new(shim);
         let row = shim.trailer_row(parent).expect("a row");
-        assert_eq!(row["Media"][0]["width"], 3840);
-        assert_eq!(row["Media"][0]["height"], 1600);
-        assert_eq!(row["Media"][0]["videoResolution"], "4k");
-        // The widescreen 4K is the SECOND candidate, so the scan spends two
-        // spawns (1080p first), then stops — no third candidate exists.
-        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        assert_eq!(row["Media"][0]["width"], 1920);
+        assert_eq!(row["Media"][0]["height"], 1080);
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            1,
+            "the first verified candidate publishes; the 4K second is never resolved"
+        );
 
-        // With the same raster listed FIRST, the width alone settles the scan:
-        // no second spawn for a 1080p candidate the device would never prefer.
+        // With the same raster listed FIRST, it publishes as 4K in one resolve.
         let (shim, parent) = parent_with_trailers(&["BBBBBBBBBBB", "AAAAAAAAAAA"]);
         let mut shim = Arc::try_unwrap(shim).ok().expect("single owner");
         let calls = Arc::new(AtomicUsize::new(0));
@@ -19521,11 +24423,10 @@ mod trailer_tests {
         assert_eq!(calls.load(Ordering::SeqCst), 1);
     }
 
-    /// The scan is a budget, not a full ranking: with no 4K anywhere it stops
-    /// at [`TRAILER_QUALITY_SCAN`] candidates and publishes the first one
-    /// rather than resolving the whole shelf.
+    /// Publish-first: the first verified candidate ends the scan — autoplay
+    /// never waits for a second resolve hunting a taller rung.
     #[test]
-    fn the_scan_budget_caps_how_many_candidates_autoplay_waits_for() {
+    fn the_scan_publishes_the_first_verified_candidate_without_waiting_for_taller() {
         let (shim, parent) =
             parent_with_trailers(&["AAAAAAAAAAA", "BBBBBBBBBBB", "CCCCCCCCCCC"]);
         let mut shim = Arc::try_unwrap(shim).ok().expect("single owner");
@@ -19544,7 +24445,11 @@ mod trailer_tests {
         let shim = Arc::new(shim);
         let row = shim.trailer_row(parent).expect("a row");
         assert_eq!(row["Media"][0]["height"], 1080);
-        assert_eq!(calls.load(Ordering::SeqCst), TRAILER_QUALITY_SCAN);
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            1,
+            "one resolve: the first verified candidate publishes"
+        );
     }
 
     /// The scan budget counts RESOLVED candidates: head ids whose decipher
@@ -19559,8 +24464,8 @@ mod trailer_tests {
         let mut shim = Arc::try_unwrap(shim).ok().expect("single owner");
         let calls = Arc::new(AtomicUsize::new(0));
         shim.trailers.resolver = Box::new(MapResolver {
-            // AAAA/BBBB decipher-refuse; CCCC resolves 1080; DDDD resolves 2160
-            // and wins the rank sort once the scan settles after two resolves.
+            // AAAA/BBBB decipher-refuse; CCCC resolves 1080 and publishes at
+            // once (publish-first); DDDD is never reached.
             heights: HashMap::from([
                 ("CCCCCCCCCCC".to_string(), 1080),
                 ("DDDDDDDDDDD".to_string(), 2160),
@@ -19572,16 +24477,17 @@ mod trailer_tests {
             .set_prober(Arc::new(|_url: &str, _deadline|{ Ok(ok_probe("mp4", "h264"))}));
         let shim = Arc::new(shim);
         let row = shim.trailer_row(parent).expect("a row past the dead head ids");
-        assert_eq!(row["Media"][0]["height"], 2160);
-        assert_eq!(calls.load(Ordering::SeqCst), 4,
-            "two dead attempts, then resolves keep walking until the scan settles");
+        assert_eq!(row["Media"][0]["height"], 1080);
+        assert_eq!(calls.load(Ordering::SeqCst), 3,
+            "two dead attempts, then the first working candidate publishes");
     }
 
-    /// The autoplay tile is the title's BEST trailer, not its first: TMDB
-    /// routinely lists a 1080p cut before the 4K rendition, and the old
-    /// first-resolved walk pinned autoplay to the 1080p one.
+    /// Publish-first (owner rule 2026-12-15): the autoplay tile is the FIRST
+    /// verified trailer, not the tallest — resolving on for a 4K rendition
+    /// behind a playable 1080p cost press latency the viewer feels as a broken
+    /// load. Any codec/resolution that verifies inside the press budget plays.
     #[test]
-    fn the_autoplay_tile_picks_the_tallest_resolved_trailer() {
+    fn the_autoplay_tile_publishes_the_first_verified_trailer() {
         let (shim, parent) =
             parent_with_trailers(&["AAAAAAAAAAA", "BBBBBBBBBBB", "CCCCCCCCCCC"]);
         let mut shim = Arc::try_unwrap(shim).ok().expect("single owner");
@@ -19603,27 +24509,26 @@ mod trailer_tests {
             }
         }));
         let shim = Arc::new(shim);
-        let row = shim.trailer_row(parent).expect("the best trailer");
+        let row = shim.trailer_row(parent).expect("the first verified trailer");
         assert!(
-            row["thumb"].as_str().unwrap().contains("BBBBBBBBBBB"),
-            "the row names the 4K candidate that actually plays"
+            row["thumb"].as_str().unwrap().contains("AAAAAAAAAAA"),
+            "the row names the first verified candidate, not the tallest"
         );
         let media = row["Media"].as_array().unwrap();
-        assert_eq!(media[0]["height"], 2160);
-        assert_eq!(media[0]["videoResolution"], "4k");
-        assert_eq!(media[0]["videoCodec"], "vp9");
-        // 1080p first, then the 2160p candidate: the scan settles at the
-        // device ceiling and never pays a third spawn for the 720p one.
-        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        assert_eq!(media[0]["height"], 1080);
+        assert_eq!(media[0]["videoCodec"], "h264");
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            1,
+            "one resolve: no second spawn hunting a taller rung"
+        );
     }
 
-    /// At equal rung and height, the HDR candidate beats the SDR one — but
-    /// only when both were resolved anyway: both candidates here are 1080p
-    /// on a 2160p set, so the scan pays both resolves and the tiebreak is
-    /// free. (The ceiling early-break is untouched: a 2160p SDR first
-    /// candidate still settles the scan without asking for a second.)
+    /// Publish-first: the SDR twin listed first publishes immediately; the HDR
+    /// twin behind it is never resolved. (The old equal-height HDR tiebreak
+    /// needed both resolves — the press budget no longer pays for it.)
     #[test]
-    fn an_hdr_twin_beats_equal_height_sdr_when_both_resolve() {
+    fn the_first_verified_candidate_wins_over_an_equal_height_hdr_twin() {
         let (shim, parent) = parent_with_trailers(&["AAAAAAAAAAA", "BBBBBBBBBBB"]);
         let mut shim = Arc::try_unwrap(shim).ok().expect("single owner");
         let calls = Arc::new(AtomicUsize::new(0));
@@ -19637,20 +24542,20 @@ mod trailer_tests {
         shim.probes
             .set_prober(Arc::new(|_url: &str, _deadline|{ Ok(ok_probe("mp4", "h264"))}));
         let shim = Arc::new(shim);
-        let row = shim.trailer_row(parent).expect("the best trailer");
+        let row = shim.trailer_row(parent).expect("the first verified trailer");
         assert!(
-            row["thumb"].as_str().unwrap().contains("BBBBBBBBBBB"),
-            "the HDR twin publishes over the equal-height SDR: {}",
+            row["thumb"].as_str().unwrap().contains("AAAAAAAAAAA"),
+            "the SDR first candidate publishes; the HDR twin is never asked: {}",
             row["thumb"]
         );
-        assert_eq!(calls.load(Ordering::SeqCst), 2, "both candidates resolved, tiebreak free");
+        assert_eq!(calls.load(Ordering::SeqCst), 1, "one resolve, first verified wins");
     }
 
     /// The player's first Part request goes through the same scan, so the
     /// background warm and the request cannot disagree about which trailer
-    /// plays.
+    /// plays: the first verified candidate (publish-first).
     #[test]
-    fn the_autoplay_part_resolves_to_the_tallest_trailer() {
+    fn the_autoplay_part_resolves_to_the_first_verified_trailer() {
         let (shim, parent) = parent_with_trailers(&["AAAAAAAAAAA", "BBBBBBBBBBB"]);
         let mut shim = Arc::try_unwrap(shim).ok().expect("single owner");
         shim.trailers.resolver = Box::new(MapResolver {
@@ -19665,13 +24570,13 @@ mod trailer_tests {
             .set_prober(Arc::new(|_url: &str, _deadline|{ Ok(ok_probe("mp4", "h264"))}));
         let shim = Arc::new(shim);
         let clip = trailer_rk(parent);
-        // Asking for tile 0's Part resolves the 2160p candidate, not tile 0's
-        // own 1080p video.
+        // Asking for tile 0's Part resolves the first verified candidate (the
+        // 1080p head of the list) and publishes it at once.
         let resp = shim.part(clip.0 * 1000 + 998);
         assert_eq!(resp.status, 200);
         let mpd = String::from_utf8(resp.body).unwrap();
-        assert!(mpd.contains("BBBBBBBBBBB"), "{mpd}");
-        assert!(mpd.contains("height=\"2160\""), "{mpd}");
+        assert!(mpd.contains("AAAAAAAAAAA"), "{mpd}");
+        assert!(mpd.contains("height=\"1080\""), "{mpd}");
     }
 
     /// A 1080p set cannot decode 4K, so the scan settles on the first 1080p
@@ -19717,7 +24622,7 @@ mod trailer_tests {
         let clip = trailer_rk(parent);
         assert_ne!(clip, parent);
         assert_eq!(trailer_parent_rk(clip), Some(parent));
-        // Replace the Node resolver with a muxed fake and install a good prober.
+        // Replace the resolver with a muxed fake and install a good prober.
         let mut shim = Arc::try_unwrap(shim).ok().expect("single owner");
         shim.trailers.resolver = Box::new(FixedResolver {
             resolved: Some(muxed_resolved()),
@@ -19768,17 +24673,15 @@ mod trailer_tests {
         }));
         let shim = Arc::new(shim);
         // MPD shape matches the dash.rs parser contract verbatim.
-        let mpd = super::dash_manifest(
-            shim.trailers.resolver
-                .resolve("x")
-                .as_ref()
-                .unwrap()
-                .dash
-                .as_ref()
-                .unwrap(),
-            None,
-            None,
-        );
+        let resolved = match shim
+            .trailers
+            .resolver
+            .resolve("x", Instant::now() + Duration::from_secs(30))
+        {
+            crate::shim_trailer::ResolveOutcome::Resolved(r) => r,
+            other => panic!("the fixed resolver answers, got {other:?}"),
+        };
+        let mpd = super::dash_manifest(resolved.dash.as_ref().unwrap(), None, None);
         assert!(mpd.contains("<MPD"));
         assert!(mpd.contains("type=\"static\""));
         assert!(mpd.contains("mediaPresentationDuration=\"PT145S\""));
@@ -19855,8 +24758,10 @@ mod trailer_tests {
         let dash_part_id = clip.0 * 1000 + 998;
         let muxed_part_id = clip.0 * 1000 + 999;
         let mut shim = Arc::try_unwrap(shim).ok().expect("single owner");
-        shim.trailers.resolver = Box::new(FixedResolver {
+        let calls = Arc::new(AtomicUsize::new(0));
+        shim.trailers.resolver = Box::new(CountingResolver {
             resolved: Some(dash_resolved()),
+            calls: calls.clone(),
         });
         // Video-track probe refuses (e.g. a 403 on the video-only URL): the
         // DASH Media must not ship, the verified muxed row replaces it.
@@ -19879,6 +24784,11 @@ mod trailer_tests {
         );
         // The refused DASH part never entered the map.
         assert_eq!(shim.part(dash_part_id).status, 404);
+        // Publishing via the muxed fallback keeps the cached decipher
+        // answer (one of its URLs demonstrably works): a second publish
+        // reuses it instead of reminting.
+        assert!(shim.trailer_row(parent).is_some());
+        assert_eq!(calls.load(Ordering::SeqCst), 1, "muxed success keeps the cache");
     }
 
     /// The 4K rung. YouTube's only 2160p formats are VP9/AV1, and its VP9
@@ -19983,7 +24893,13 @@ mod trailer_tests {
             }
         }));
         let shim = Arc::new(shim);
+        let started = Instant::now();
         let row = shim.trailer_row(parent).expect("the vp9 alternate row");
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(2),
+            "the fast VP9 pair publishes without waiting out the slow AV1 sibling: {:?}",
+            started.elapsed()
+        );
         let media = row["Media"].as_array().unwrap();
         assert_eq!(media.len(), 2, "the fast VP9 pair publishes, muxed stays fallback");
         assert_eq!(media[0]["videoCodec"], "vp9");
@@ -19993,6 +24909,57 @@ mod trailer_tests {
         let mpd = String::from_utf8(mpd_resp.body).unwrap();
         assert!(mpd.contains("cdn.example/video4k?sig"), "{mpd}");
         assert!(!mpd.contains("video4k-av1"), "{mpd}");
+    }
+
+    /// A healthy top-rank pair publishes in the first wave: only the top
+    /// `TRAILER_FIRST_WAVE_PAIRS` pairs are ever opened, and the third ranked
+    /// rendition is never probed. That is the stable-log latency fix — a
+    /// normal resolve no longer opens all four or five pairs (and their tails)
+    /// before it can start.
+    #[test]
+    fn fast_top_pair_publishes_without_probing_beyond_the_first_wave() {
+        let (shim, parent) = parent_with_trailer();
+        let mut shim = Arc::try_unwrap(shim).ok().expect("single owner");
+        shim.trailers.resolver = Box::new(FixedResolver {
+            resolved: Some(dash_4k_av1_then_vp9_resolved()),
+        });
+        let probed = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let probed_clone = probed.clone();
+        shim.probes.set_head_prober(Arc::new(move |url: &str, _deadline| {
+            probed_clone
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push(url.to_string());
+            if url.contains("video4k-av1") {
+                Ok(ok_probe("mp4", "av1"))
+            } else if url.contains("video4k") {
+                // The alternate is slower than the top pair: the top pair must
+                // publish without waiting it out (and cancel it).
+                std::thread::sleep(std::time::Duration::from_millis(500));
+                Ok(ok_probe("mkv", "vp9"))
+            } else {
+                Ok(ok_probe("mp4", "h264"))
+            }
+        }));
+        let shim = Arc::new(shim);
+        let started = Instant::now();
+        let row = shim.trailer_row(parent).expect("the top pair publishes");
+        assert!(
+            started.elapsed() < std::time::Duration::from_millis(500),
+            "the top pair must not wait for the slower sibling: {:?}",
+            started.elapsed()
+        );
+        let media = row["Media"].as_array().unwrap();
+        assert_eq!(media[0]["videoCodec"], "av1");
+        let urls = probed.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        assert!(
+            urls.len() <= crate::shim_trailer::TRAILER_FIRST_WAVE_PAIRS,
+            "only the first wave may be probed, saw {urls:?}"
+        );
+        assert!(
+            !urls.iter().any(|u| u.contains("cdn.example/video?sig")),
+            "the third-ranked h264 pair was never opened: {urls:?}"
+        );
     }
 
     /// The full chain: AV1 refused, VP9 refused, so the h264 alternate
@@ -20056,6 +25023,421 @@ mod trailer_tests {
             format!("/library/parts/{muxed_part_id}/0/file.mp4")
         );
         assert_eq!(shim.part(dash_part_id).status, 404, "no MPD was registered");
+    }
+
+    /// Regression (stable-build log, 2026-12-13): a decipher answer whose
+    /// signed URLs all fail to OPEN (403s) must not sit in the positive
+    /// cache for 30 min re-refusing every retry. The failed publish evicts it
+    /// and remints the same id once INSIDE the press; when that fresh mint is
+    /// refused as well the walk fails fast (no second candidate, no search)
+    /// and the next press starts from a clean cache.
+    #[test]
+    fn open_failed_publish_remints_inside_the_press_then_evicts() {
+        let (shim, parent) = parent_with_trailer();
+        let mut shim = Arc::try_unwrap(shim).ok().expect("single owner");
+        let calls = Arc::new(AtomicUsize::new(0));
+        shim.trailers.resolver = Box::new(CountingResolver {
+            resolved: Some(dash_resolved()),
+            calls: calls.clone(),
+        });
+        let fail_open = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let fail_clone = fail_open.clone();
+        shim.probes.set_prober(Arc::new(move |_url: &str, _deadline| {
+            if fail_clone.load(Ordering::SeqCst) {
+                Err("Status(403)".to_string())
+            } else {
+                Ok(ok_probe("mp4", "h264"))
+            }
+        }));
+        let shim = Arc::new(shim);
+        assert!(shim.trailer_row(parent).is_none(), "every URL refuses to open");
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            2,
+            "the press reminted the same id once before failing fast"
+        );
+        assert_eq!(
+            shim.trailers.cache.get("dQw4w9WgXcQ"),
+            None,
+            "the dead decipher answer must be evicted, not cached for 30 min"
+        );
+        fail_open.store(false, Ordering::SeqCst);
+        assert!(shim.trailer_row(parent).is_some(), "the retried mint publishes");
+        assert_eq!(calls.load(Ordering::SeqCst), 3, "the retry re-minted");
+    }
+
+    /// The 403 wave recovery path: the first mint of an id is refused by
+    /// every rendition, the single same-id remint inside the press serves,
+    /// and the row publishes without a second press or a title search.
+    #[test]
+    fn refused_first_mint_recovers_on_the_single_remint() {
+        let (shim, parent) = parent_with_trailer();
+        let mut shim = Arc::try_unwrap(shim).ok().expect("single owner");
+        let calls = Arc::new(AtomicUsize::new(0));
+        shim.trailers.resolver = Box::new(CountingResolver {
+            resolved: Some(dash_resolved()),
+            calls: calls.clone(),
+        });
+        let probe_calls = calls.clone();
+        shim.probes.set_prober(Arc::new(move |_url: &str, _deadline| {
+            if probe_calls.load(Ordering::SeqCst) == 1 {
+                Err("Status(403)".to_string())
+            } else {
+                Ok(ok_probe("mp4", "h264"))
+            }
+        }));
+        let shim = Arc::new(shim);
+        let row = shim
+            .trailer_row(parent)
+            .expect("the same-id remint publishes inside the press");
+        assert!(row["thumb"].as_str().unwrap().contains("dQw4w9WgXcQ"));
+        assert_eq!(calls.load(Ordering::SeqCst), 2, "one remint, no second candidate");
+        assert!(
+            shim.trailers.cache.get("dQw4w9WgXcQ").is_some(),
+            "the working remint stays cached"
+        );
+    }
+
+    /// The 403-wave remint must mint a fresh visitor token, not reuse the token
+    /// whose URLs all refused: the resolver is invalidated exactly once before the
+    /// same-id remint, and the fresh mint publishes inside the press.
+    #[test]
+    fn refused_first_mint_remint_invalidates_the_visitor_token() {
+        let (shim, parent) = parent_with_trailer();
+        let mut shim = Arc::try_unwrap(shim).ok().expect("single owner");
+        let calls = Arc::new(AtomicUsize::new(0));
+        let invalidations = Arc::new(AtomicUsize::new(0));
+        let events = Arc::new(std::sync::Mutex::new(Vec::new()));
+        shim.trailers.resolver = Box::new(VisitorAwareResolver {
+            resolved: dash_resolved(),
+            calls: calls.clone(),
+            invalidations: invalidations.clone(),
+            events: events.clone(),
+        });
+        let probe_calls = calls.clone();
+        shim.probes.set_prober(Arc::new(move |_url: &str, _deadline| {
+            if probe_calls.load(Ordering::SeqCst) == 1 {
+                Err("Status(403)".to_string())
+            } else {
+                Ok(ok_probe("mp4", "h264"))
+            }
+        }));
+        let shim = Arc::new(shim);
+        assert!(
+            shim.trailer_row(parent).is_some(),
+            "the remint with a fresh visitor token publishes inside the press"
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 2, "one remint");
+        assert_eq!(
+            invalidations.load(Ordering::SeqCst),
+            1,
+            "the stale visitor token was dropped exactly once before the remint"
+        );
+        assert_eq!(
+            *events.lock().unwrap(),
+            vec!["resolve", "invalidate", "resolve"],
+            "the same click resolves, drops the stale token, then remints"
+        );
+    }
+
+    /// A whole-mint 403 wave fails the press fast instead of walking the
+    /// remaining metadata ids and title search on the same refused edge; the
+    /// first candidate gets its one remint, then the walk stops.
+    #[test]
+    fn url_refusal_wave_fails_fast_without_walking_metadata_or_search() {
+        let (shim, parent) =
+            parent_with_trailers(&["GGGGGGGGGGG", "HHHHHHHHHHH"]);
+        let mut shim = Arc::try_unwrap(shim).ok().expect("single owner");
+        let searches = Arc::new(AtomicUsize::new(0));
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        shim.trailers.resolver = Box::new(GatedTieredSearch {
+            gated: Vec::new(),
+            tiers: vec![
+                ("GGGGGGGGGGG".into(), 1080),
+                ("HHHHHHHHHHH".into(), 1080),
+            ],
+            searched: vec!["SSSSSSSSSSS".into()],
+            searches: searches.clone(),
+            seen: seen.clone(),
+        });
+        shim.probes.set_head_prober(Arc::new(|_url: &str, _deadline| {
+            Err("Status(403)".to_string())
+        }));
+        let shim = Arc::new(shim);
+        assert!(shim.trailer_row(parent).is_none(), "the refused wave publishes nothing");
+        assert_eq!(
+            seen.lock().unwrap_or_else(|e| e.into_inner()).clone(),
+            vec!["GGGGGGGGGGG".to_string(), "GGGGGGGGGGG".to_string()],
+            "only the first id and its single remint were resolved"
+        );
+        assert_eq!(
+            searches.load(Ordering::SeqCst),
+            0,
+            "the title search is skipped on a URL-refusal wave"
+        );
+    }
+
+    /// The other half of the split: a publish refused because the tracks
+    /// OPEN but identify as undecodable keeps the cached answer — fresh
+    /// URLs would return the same formats, so reminting buys nothing.
+    #[test]
+    fn identified_refusal_keeps_cached_decipher() {
+        let (shim, parent) = parent_with_trailer();
+        let mut shim = Arc::try_unwrap(shim).ok().expect("single owner");
+        let calls = Arc::new(AtomicUsize::new(0));
+        shim.trailers.resolver = Box::new(CountingResolver {
+            resolved: Some(dash_resolved()),
+            calls: calls.clone(),
+        });
+        shim.probes
+            .set_prober(Arc::new(|_url: &str, _deadline| Ok(ok_probe("avi", "h264"))));
+        let shim = Arc::new(shim);
+        assert!(shim.trailer_row(parent).is_none());
+        assert!(shim.trailer_row(parent).is_none());
+        assert_eq!(calls.load(Ordering::SeqCst), 1, "no remint for identified refusals");
+    }
+
+    /// Discriminating case for the eviction flag: the DASH opens fail but
+    /// the muxed track OPENS and is identified-refused (avi). Eviction can
+    /// only come from the dash open failures alone — deleting the flag (or
+    /// regressing either Err mapping) keeps this red.
+    #[test]
+    fn dash_open_failed_alone_evicts_even_when_muxed_identified_refused() {
+        let (shim, parent) = parent_with_trailer();
+        let mut shim = Arc::try_unwrap(shim).ok().expect("single owner");
+        let calls = Arc::new(AtomicUsize::new(0));
+        shim.trailers.resolver = Box::new(CountingResolver {
+            resolved: Some(dash_resolved()),
+            calls: calls.clone(),
+        });
+        shim.probes.set_prober(Arc::new(|url: &str, _deadline| {
+            if url.contains("muxed") {
+                Ok(ok_probe("avi", "h264"))
+            } else {
+                Err("Status(403)".to_string())
+            }
+        }));
+        let shim = Arc::new(shim);
+        assert!(shim.trailer_row(parent).is_none());
+        assert_eq!(
+            shim.trailers.cache.get("dQw4w9WgXcQ"),
+            None,
+            "dash open failures alone must evict"
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 2, "one remint tried inside the press");
+    }
+
+    /// The empty-muxed_url exit: every pair failed to open and the answer
+    /// carries no muxed fallback at all — still evict, so the next click
+    /// remints instead of re-walking the dead pairs.
+    #[test]
+    fn dash_open_failed_with_no_muxed_url_evicts() {
+        let (shim, parent) = parent_with_trailer();
+        let mut shim = Arc::try_unwrap(shim).ok().expect("single owner");
+        let mut dead = dash_resolved();
+        dead.muxed_url = None;
+        dead.url = String::new();
+        let calls = Arc::new(AtomicUsize::new(0));
+        shim.trailers.resolver = Box::new(CountingResolver {
+            resolved: Some(dead),
+            calls: calls.clone(),
+        });
+        shim.probes
+            .set_prober(Arc::new(|_url: &str, _deadline| Err("Status(403)".to_string())));
+        let shim = Arc::new(shim);
+        assert!(shim.trailer_row(parent).is_none());
+        assert_eq!(shim.trailers.cache.get("dQw4w9WgXcQ"), None);
+        assert_eq!(calls.load(Ordering::SeqCst), 2, "one remint tried inside the press");
+    }
+
+    /// The muxed-only candidate (no DASH pair at all) whose single URL
+    /// fails to open: evict on the muxed gate's OpenFailed, remint once inside
+    /// the press, and publish on the next press once opens succeed.
+    #[test]
+    fn muxed_only_open_failed_evicts_and_retry_publishes() {
+        let (shim, parent) = parent_with_trailer();
+        let mut shim = Arc::try_unwrap(shim).ok().expect("single owner");
+        let calls = Arc::new(AtomicUsize::new(0));
+        shim.trailers.resolver = Box::new(CountingResolver {
+            resolved: Some(muxed_resolved()),
+            calls: calls.clone(),
+        });
+        let fail_open = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let fail_clone = fail_open.clone();
+        shim.probes.set_prober(Arc::new(move |_url: &str, _deadline| {
+            if fail_clone.load(Ordering::SeqCst) {
+                Err("Status(403)".to_string())
+            } else {
+                Ok(ok_probe("mp4", "h264"))
+            }
+        }));
+        let shim = Arc::new(shim);
+        assert!(shim.trailer_row(parent).is_none());
+        assert_eq!(
+            shim.trailers.cache.get("dQw4w9WgXcQ"),
+            None,
+            "the muxed-only OpenFailed must evict"
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 2, "one remint tried inside the press");
+        fail_open.store(false, Ordering::SeqCst);
+        assert!(shim.trailer_row(parent).is_some(), "the retried muxed answer publishes");
+        assert_eq!(calls.load(Ordering::SeqCst), 3);
+    }
+
+    /// Tier order under the press budget: every pair passes its head probe, the
+    /// tail reach TIMES OUT (watchdog-style abort), and the muxed fallback is
+    /// identified-refused. The tail-timeout DASH pair PUBLISHES (tier 2 — first
+    /// playable in budget beats an error surface; the chunked transport
+    /// re-rolls crawling edges at play time, and device logs show such pairs
+    /// playing). It evicts nothing: the URLs opened fine.
+    #[test]
+    fn reach_timeout_pair_publishes_when_muxed_also_refuses() {
+        let (shim, parent) = parent_with_trailer();
+        let mut shim = Arc::try_unwrap(shim).ok().expect("single owner");
+        let calls = Arc::new(AtomicUsize::new(0));
+        shim.trailers.resolver = Box::new(CountingResolver {
+            resolved: Some(dash_resolved()),
+            calls: calls.clone(),
+        });
+        shim.trailers.set_reacher(Arc::new(|_url: &str, at: i64, _deadline| {
+            if at == 0 {
+                Ok(2_000_000)
+            } else {
+                Err("Aborted".to_string())
+            }
+        }));
+        shim.probes.set_prober(Arc::new(|url: &str, _deadline| {
+            if url.contains("muxed") {
+                Ok(ok_probe("avi", "h264"))
+            } else {
+                Ok(ok_probe("mp4", "h264"))
+            }
+        }));
+        let shim = Arc::new(shim);
+        let row = shim
+            .trailer_row(parent)
+            .expect("the tail-timeout pair publishes below the muxed floor");
+        let media = row["Media"].as_array().unwrap();
+        assert_eq!(media.len(), 2, "DASH leads, muxed stays the player-side fallback");
+        assert!(
+            shim.trailers.cache.get("dQw4w9WgXcQ").is_some(),
+            "a publishing pair must not evict its own answer"
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 1, "one resolve, no remint dance");
+    }
+
+    /// The hard-refusal twin: tails answer 403 (prefix-only grants — the file
+    /// will not serve its end at any budget). Such pairs NEVER publish at any
+    /// tier; with the muxed floor also refused the walk fails, evicts the
+    /// decipher answer, and the retry remints.
+    #[test]
+    fn reach_hard_refused_pair_never_publishes_and_evicts() {
+        let (shim, parent) = parent_with_trailer();
+        let mut shim = Arc::try_unwrap(shim).ok().expect("single owner");
+        let calls = Arc::new(AtomicUsize::new(0));
+        shim.trailers.resolver = Box::new(CountingResolver {
+            resolved: Some(dash_resolved()),
+            calls: calls.clone(),
+        });
+        shim.trailers.set_reacher(Arc::new(|_url: &str, at: i64, _deadline| {
+            if at == 0 {
+                Ok(2_000_000)
+            } else {
+                Err("Status(403)".to_string())
+            }
+        }));
+        shim.probes.set_prober(Arc::new(|url: &str, _deadline| {
+            if url.contains("muxed") {
+                Ok(ok_probe("avi", "h264"))
+            } else {
+                Ok(ok_probe("mp4", "h264"))
+            }
+        }));
+        let shim = Arc::new(shim);
+        assert!(
+            shim.trailer_row(parent).is_none(),
+            "a hard-refused tail never publishes past the muxed floor"
+        );
+        assert_eq!(
+            shim.trailers.cache.get("dQw4w9WgXcQ"),
+            None,
+            "hard tail refusal evicts so the retry remints"
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 2, "one remint tried inside the press");
+        assert!(shim.trailer_row(parent).is_none());
+        assert_eq!(calls.load(Ordering::SeqCst), 4, "the retry reminted fresh URLs too");
+    }
+
+    /// A refused tail is a failed signed URL, not a property worth caching:
+    /// the next ask must re-open the pair so a recovered edge (or a fresh
+    /// remint with a different URL) is not read back as the same failure.
+    #[test]
+    fn a_refused_reach_verdict_is_not_cached() {
+        let (shim, _parent) = parent_with_trailer();
+        let shim = Arc::try_unwrap(shim).ok().expect("single owner");
+        let tail_calls = Arc::new(AtomicUsize::new(0));
+        let counted = tail_calls.clone();
+        shim.trailers.set_reacher(Arc::new(move |_url: &str, at: i64, _deadline| {
+            if at == 0 {
+                Ok(2_000_000)
+            } else {
+                counted.fetch_add(1, Ordering::SeqCst);
+                Err("Status(403)".to_string())
+            }
+        }));
+        let shim = Arc::new(shim);
+        let first = shim.trailers.tracks_reach_verdict(
+            &shim.trailer_deps(),
+            "https://cdn.example/video?sig=1",
+            "https://cdn.example/audio?sig=1",
+            std::time::Duration::from_secs(3),
+            None,
+        );
+        let second = shim.trailers.tracks_reach_verdict(
+            &shim.trailer_deps(),
+            "https://cdn.example/video?sig=1",
+            "https://cdn.example/audio?sig=1",
+            std::time::Duration::from_secs(3),
+            None,
+        );
+        assert_eq!(first, crate::shim_trailer::ReachVerdict::Refused);
+        assert_eq!(second, crate::shim_trailer::ReachVerdict::Refused);
+        assert_eq!(
+            tail_calls.load(Ordering::SeqCst),
+            4,
+            "each ask must re-open both refused tails instead of caching the failure"
+        );
+    }
+
+    /// Eviction this side of the tiers: every open fails (403) — no pair probes
+    /// decodable and the muxed open fails too. Nothing publishes, the cached
+    /// decipher answer is evicted (dead signed URLs), and the retry remints
+    /// (mint count is the pin). An identified refusal (avi container, say)
+    /// keeps the cache instead — fresh URLs would identify the same.
+    #[test]
+    fn probe_open_failure_total_evicts_and_retry_remints() {
+        let (shim, parent) = parent_with_trailer();
+        let mut shim = Arc::try_unwrap(shim).ok().expect("single owner");
+        let calls = Arc::new(AtomicUsize::new(0));
+        shim.trailers.resolver = Box::new(CountingResolver {
+            resolved: Some(dash_resolved()),
+            calls: calls.clone(),
+        });
+        shim.trailers
+            .set_reacher(Arc::new(|_url: &str, _at: i64, _deadline| Ok(42_000_000)));
+        shim.probes.set_prober(Arc::new(|_url: &str, _deadline| {
+            Err("open failed: Status(403)".to_string())
+        }));
+        let shim = Arc::new(shim);
+        assert!(shim.trailer_row(parent).is_none(), "nothing decodable anywhere");
+        assert_eq!(
+            shim.trailers.cache.get("dQw4w9WgXcQ"),
+            None,
+            "a total identified refusal evicts (dead URLs remint next press)"
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 2, "one remint tried inside the press");
+        assert!(shim.trailer_row(parent).is_none());
+        assert_eq!(calls.load(Ordering::SeqCst), 4, "the retry reminted fresh URLs too");
     }
 
     #[test]
@@ -20217,9 +25599,34 @@ mod trailer_tests {
     }
 
     impl crate::shim_trailer::TrailerResolver for CountingResolver {
-        fn resolve(&self, _youtube_id: &str) -> Option<crate::shim_trailer::TrailerResolved> {
+        fn resolve(&self, _youtube_id: &str, _deadline: Instant) -> crate::shim_trailer::ResolveOutcome {
             self.calls.fetch_add(1, Ordering::SeqCst);
-            self.resolved.clone()
+            match &self.resolved {
+                Some(r) => crate::shim_trailer::ResolveOutcome::Resolved(r.clone()),
+                None => crate::shim_trailer::ResolveOutcome::Refused,
+            }
+        }
+    }
+
+    /// Counts visitor-token invalidations beside resolves, so the 403-wave remint
+    /// test can prove the same-press recovery drops a stale visitor token first.
+    struct VisitorAwareResolver {
+        resolved: crate::shim_trailer::TrailerResolved,
+        calls: Arc<AtomicUsize>,
+        invalidations: Arc<AtomicUsize>,
+        events: Arc<std::sync::Mutex<Vec<&'static str>>>,
+    }
+
+    impl crate::shim_trailer::TrailerResolver for VisitorAwareResolver {
+        fn resolve(&self, _youtube_id: &str, _deadline: Instant) -> crate::shim_trailer::ResolveOutcome {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            self.events.lock().unwrap().push("resolve");
+            crate::shim_trailer::ResolveOutcome::Resolved(self.resolved.clone())
+        }
+
+        fn invalidate_visitor(&self) {
+            self.invalidations.fetch_add(1, Ordering::SeqCst);
+            self.events.lock().unwrap().push("invalidate");
         }
     }
 
@@ -20230,19 +25637,243 @@ mod trailer_tests {
         calls: Arc<AtomicUsize>,
     }
 
+    /// A tile whose own copy is refused but is NOT in the block map (a walled
+    /// id — `formats=0`), which is what keeps it on the shelf after the
+    /// refusal. The search still answers with one playable id.
+    struct WalledThenSearch {
+        walled: String,
+        searched: Vec<String>,
+        resolved: crate::shim_trailer::TrailerResolved,
+        searches: Arc<AtomicUsize>,
+    }
+
+    impl crate::shim_trailer::TrailerResolver for WalledThenSearch {
+        fn resolve(&self, youtube_id: &str, _deadline: Instant) -> crate::shim_trailer::ResolveOutcome {
+            if youtube_id == self.walled {
+                crate::shim_trailer::ResolveOutcome::Refused
+            } else {
+                crate::shim_trailer::ResolveOutcome::Resolved(self.resolved.clone())
+            }
+        }
+        fn search(&self, _query: &str) -> Option<Vec<crate::shim_trailer::SearchHit>> {
+            self.searches.fetch_add(1, Ordering::SeqCst);
+            Some(
+                self.searched
+                    .iter()
+                    .map(|id| crate::shim_trailer::SearchHit {
+                        youtube_id: id.clone(),
+                        title: String::new(),
+                    })
+                    .collect(),
+            )
+        }
+    }
+
+    /// Every `gated` id is refused (the anonymous age gate) and the title
+    /// search answers with one id that plays — the fallback's own shape.
+    struct GatedThenSearch {
+        gated: Vec<String>,
+        searched: Vec<String>,
+        resolved: crate::shim_trailer::TrailerResolved,
+        searches: Arc<AtomicUsize>,
+    }
+
+    /// The pressed tile's own id RESOLVES but cannot publish (a resolved answer
+    /// whose muxed url is empty, the dead-URL shape); every searched id plays.
+    struct OwnUnpublishable {
+        own: String,
+        searched: Vec<String>,
+        good: crate::shim_trailer::TrailerResolved,
+        searches: Arc<AtomicUsize>,
+    }
+
+    impl crate::shim_trailer::TrailerResolver for OwnUnpublishable {
+        fn resolve(&self, youtube_id: &str, _deadline: Instant) -> crate::shim_trailer::ResolveOutcome {
+            if youtube_id == self.own {
+                let mut broken = self.good.clone();
+                broken.dash = None;
+                broken.muxed_url = None;
+                broken.url = String::new();
+                return crate::shim_trailer::ResolveOutcome::Resolved(broken);
+            }
+            if self.searched.iter().any(|id| id == youtube_id) {
+                return crate::shim_trailer::ResolveOutcome::Resolved(self.good.clone());
+            }
+            crate::shim_trailer::ResolveOutcome::Refused
+        }
+        fn search(&self, _query: &str) -> Option<Vec<crate::shim_trailer::SearchHit>> {
+            self.searches.fetch_add(1, Ordering::SeqCst);
+            Some(
+                self.searched
+                    .iter()
+                    .map(|id| crate::shim_trailer::SearchHit {
+                        youtube_id: id.clone(),
+                        title: String::new(),
+                    })
+                    .collect(),
+            )
+        }
+    }
+
+    /// Metadata ids always refused; the first searched id plays ONCE and then
+    /// dies; a second searched id always plays. The tile must forget the dead
+    /// copy and choose again rather than 404 on every later press.
+    struct FlakySearch {
+        refuse: Vec<String>,
+        died: String,
+        other: String,
+        resolved: crate::shim_trailer::TrailerResolved,
+        died_calls: Arc<AtomicUsize>,
+    }
+
+    impl crate::shim_trailer::TrailerResolver for FlakySearch {
+        fn resolve(&self, youtube_id: &str, _deadline: Instant) -> crate::shim_trailer::ResolveOutcome {
+            if self.refuse.iter().any(|id| id == youtube_id) {
+                return crate::shim_trailer::ResolveOutcome::Refused;
+            }
+            if youtube_id == self.died {
+                return if self.died_calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                    crate::shim_trailer::ResolveOutcome::Resolved(self.resolved.clone())
+                } else {
+                    crate::shim_trailer::ResolveOutcome::Refused
+                };
+            }
+            crate::shim_trailer::ResolveOutcome::Resolved(self.resolved.clone())
+        }
+        fn search(&self, _query: &str) -> Option<Vec<crate::shim_trailer::SearchHit>> {
+            Some(
+                [&self.died, &self.other]
+                    .iter()
+                    .map(|id| crate::shim_trailer::SearchHit {
+                        youtube_id: (*id).clone(),
+                        title: String::new(),
+                    })
+                    .collect(),
+            )
+        }
+    }
+
+    /// Candidate id -> its rendition height; anything else (a searched id)
+    /// resolves at 1080. Lets the autoplay tile publish the taller candidate even
+    /// when it is not candidate 0.
+    struct TieredAndSearch {
+        tiers: Vec<(String, i64)>,
+        searched: Vec<String>,
+        searches: Arc<AtomicUsize>,
+    }
+
+    impl crate::shim_trailer::TrailerResolver for TieredAndSearch {
+        fn resolve(&self, youtube_id: &str, _deadline: Instant) -> crate::shim_trailer::ResolveOutcome {
+            let height = self
+                .tiers
+                .iter()
+                .find(|(id, _)| id == youtube_id)
+                .map(|(_, h)| *h)
+                .unwrap_or(1080);
+            crate::shim_trailer::ResolveOutcome::Resolved(resolved_at(youtube_id, height))
+        }
+        fn search(&self, _query: &str) -> Option<Vec<crate::shim_trailer::SearchHit>> {
+            self.searches.fetch_add(1, Ordering::SeqCst);
+            Some(
+                self.searched
+                    .iter()
+                    .map(|id| crate::shim_trailer::SearchHit {
+                        youtube_id: id.clone(),
+                        title: String::new(),
+                    })
+                    .collect(),
+            )
+        }
+    }
+
+    impl crate::shim_trailer::TrailerResolver for GatedThenSearch {
+        fn resolve(&self, youtube_id: &str, _deadline: Instant) -> crate::shim_trailer::ResolveOutcome {
+            if self.gated.iter().any(|id| id == youtube_id) {
+                crate::shim_trailer::ResolveOutcome::Refused
+            } else {
+                crate::shim_trailer::ResolveOutcome::Resolved(self.resolved.clone())
+            }
+        }
+        fn blocked(&self, youtube_id: &str) -> bool {
+            self.gated.iter().any(|id| id == youtube_id)
+        }
+        fn search(&self, query: &str) -> Option<Vec<crate::shim_trailer::SearchHit>> {
+            self.searches.fetch_add(1, Ordering::SeqCst);
+            assert!(
+                query.contains("Trailer Host"),
+                "the query names the title: {query:?}"
+            );
+            Some(
+                self.searched
+                    .iter()
+                    .map(|id| crate::shim_trailer::SearchHit {
+                        youtube_id: id.clone(),
+                        title: String::new(),
+                    })
+                    .collect(),
+            )
+        }
+    }
+
+    /// Like `GatedThenSearch`, but every resolve mints a fresh googlevideo-like
+    /// host/path so the probe cache's URL-keyed head verdict does not leak
+    /// across presses: a press can then be given a genuinely new refused mint.
+    struct FreshHostSearch {
+        gated: Vec<String>,
+        searched: Vec<String>,
+        searches: Arc<AtomicUsize>,
+        resolves: Arc<AtomicUsize>,
+    }
+
+    impl crate::shim_trailer::TrailerResolver for FreshHostSearch {
+        fn resolve(&self, youtube_id: &str, _deadline: Instant) -> crate::shim_trailer::ResolveOutcome {
+            if self.gated.iter().any(|id| id == youtube_id) {
+                return crate::shim_trailer::ResolveOutcome::Refused;
+            }
+            let mint = self.resolves.fetch_add(1, Ordering::SeqCst);
+            let mut resolved = dash_resolved();
+            let url = format!("https://cdn{mint}.example/video?sig=a&exp=1");
+            let audio = format!("https://cdn{mint}.example/audio?sig=c&exp=1");
+            resolved.url = url.clone();
+            if let Some(dash) = resolved.dash.as_mut() {
+                dash.video_url = url;
+                dash.audio_url = audio;
+            }
+            crate::shim_trailer::ResolveOutcome::Resolved(resolved)
+        }
+        fn blocked(&self, youtube_id: &str) -> bool {
+            self.gated.iter().any(|id| id == youtube_id)
+        }
+        fn search(&self, _query: &str) -> Option<Vec<crate::shim_trailer::SearchHit>> {
+            self.searches.fetch_add(1, Ordering::SeqCst);
+            Some(
+                self.searched
+                    .iter()
+                    .map(|id| crate::shim_trailer::SearchHit {
+                        youtube_id: id.clone(),
+                        title: String::new(),
+                    })
+                    .collect(),
+            )
+        }
+    }
+
     impl crate::shim_trailer::TrailerResolver for FirstBlocked {
-        fn resolve(&self, youtube_id: &str) -> Option<crate::shim_trailer::TrailerResolved> {
+        fn resolve(&self, youtube_id: &str, _deadline: Instant) -> crate::shim_trailer::ResolveOutcome {
             self.calls.fetch_add(1, Ordering::SeqCst);
-            (youtube_id != self.blocked).then(|| self.resolved.clone())
+            if youtube_id != self.blocked {
+                crate::shim_trailer::ResolveOutcome::Resolved(self.resolved.clone())
+            } else {
+                crate::shim_trailer::ResolveOutcome::Refused
+            }
         }
         fn blocked(&self, youtube_id: &str) -> bool {
             youtube_id == self.blocked
         }
     }
 
-    /// The detail page's `/extras` GET is on its critical path and is asked
-    /// again by every focus prefetch. It must answer the shelf row without
-    /// spawning Node; the resolve belongs to the first Part request.
+    /// The detail page's `/extras` GET is on its critical path. It must answer the shelf row
+    /// without spawning Node; the resolve belongs to the first Part request.
     #[test]
     fn the_detail_shelf_row_is_built_without_resolving_the_trailer() {
         let (shim, parent) = parent_with_trailer();
@@ -20272,7 +25903,7 @@ mod trailer_tests {
         );
         assert_eq!(calls.load(Ordering::SeqCst), 0, "the shelf must not resolve");
 
-        // The player's first byte request is where the Node child runs.
+        // The player's first byte request is where the resolver runs.
         let mpd = shim.part(clip.0 * 1000 + 998);
         assert_eq!(mpd.status, 200, "the lazy resolve produced the MPD");
         assert_eq!(calls.load(Ordering::SeqCst), 1);
@@ -20314,10 +25945,650 @@ mod trailer_tests {
                 .contains("CCCCCCCCCCC"),
             "the row names the candidate that actually plays"
         );
-        // The blocked id is filtered before the resolve, so no Node spawn is
-        // spent re-learning a permanent refusal: only the playable candidate
-        // is asked for.
-        assert_eq!(calls.load(Ordering::SeqCst), 1, "only the playable candidate");
+        // The blocked id is still walked (it stays a tile), but the production
+        // resolver answers a blocked id without a Node request (`is_blocked`
+        // refuses before the gate), so the walk costs no network; the fake
+        // counts the call, and the playable candidate is asked second.
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            2,
+            "the refused head and the playable candidate"
+        );
+    }
+
+    /// Every id the metadata named is refused to anonymous playback (the
+    /// age-gate case). Every tile stays on the shelf, and the autoplay walk
+    /// must run the title search instead of giving up: the searched copy is
+    /// what plays.
+    #[test]
+    fn every_candidate_age_gated_falls_back_to_the_title_search() {
+        let (shim, parent) = parent_with_trailers(&["GGGGGGGGGGG", "HHHHHHHHHHH"]);
+        let mut shim = Arc::try_unwrap(shim).ok().expect("single owner");
+        let searches = Arc::new(AtomicUsize::new(0));
+        shim.trailers.resolver = Box::new(GatedThenSearch {
+            gated: vec!["GGGGGGGGGGG".into(), "HHHHHHHHHHH".into()],
+            searched: vec!["SSSSSSSSSSS".into()],
+            resolved: dash_resolved(),
+            searches: searches.clone(),
+        });
+        let shim = Arc::new(shim);
+        // Both tiles stay: a shelf that changed under an already-drawn page is
+        // what made the presses on the set resolve nothing at all.
+        assert_eq!(
+            shim.shelf_candidates(parent).len(),
+            2,
+            "a refused id stays a tile"
+        );
+        let row = shim.trailer_row(parent).expect("the searched copy plays");
+        assert!(
+            row["thumb"].as_str().unwrap().contains("SSSSSSSSSSS"),
+            "the row names the searched trailer, not a refused metadata id"
+        );
+        assert_eq!(searches.load(Ordering::SeqCst), 1, "one search for the title");
+        // A second open reads the cached search answer: the id is resolved
+        // from the decipher cache and the search is not asked again.
+        let again = shim.trailer_row(parent).expect("still playable");
+        assert!(again["thumb"].as_str().unwrap().contains("SSSSSSSSSSS"));
+        assert_eq!(
+            searches.load(Ordering::SeqCst),
+            1,
+            "the search answer is cached"
+        );
+    }
+
+    /// Gated metadata ids refuse (and report blocked); everything else resolves
+    /// at its tier height. Records every id it was asked to resolve, so a test
+    /// can pin exactly which ids a walk paid for.
+    struct GatedTieredSearch {
+        gated: Vec<String>,
+        tiers: Vec<(String, i64)>,
+        searched: Vec<String>,
+        searches: Arc<AtomicUsize>,
+        seen: Arc<std::sync::Mutex<Vec<String>>>,
+    }
+
+    impl crate::shim_trailer::TrailerResolver for GatedTieredSearch {
+        fn resolve(&self, youtube_id: &str, _deadline: Instant) -> crate::shim_trailer::ResolveOutcome {
+            self.seen
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push(youtube_id.to_string());
+            if self.gated.iter().any(|id| id == youtube_id) {
+                return crate::shim_trailer::ResolveOutcome::Refused;
+            }
+            let height = self
+                .tiers
+                .iter()
+                .find(|(id, _)| id == youtube_id)
+                .map(|(_, h)| *h)
+                .unwrap_or(1080);
+            crate::shim_trailer::ResolveOutcome::Resolved(resolved_at(youtube_id, height))
+        }
+        fn blocked(&self, youtube_id: &str) -> bool {
+            self.gated.iter().any(|id| id == youtube_id)
+        }
+        fn search(&self, _query: &str) -> Option<Vec<crate::shim_trailer::SearchHit>> {
+            self.searches.fetch_add(1, Ordering::SeqCst);
+            Some(
+                self.searched
+                    .iter()
+                    .map(|id| crate::shim_trailer::SearchHit {
+                        youtube_id: id.clone(),
+                        title: String::new(),
+                    })
+                    .collect(),
+            )
+        }
+    }
+
+    /// Two age-gated metadata refusals end the autoplay scan: the third metadata
+    /// id — playable, but behind two gated cuts of the same trailer — is never
+    /// resolved, and the title search's copy plays instead. That trade is the
+    /// latency win: two gated resolves decide a red-band shelf, not six tries.
+    #[test]
+    fn gated_bail_skips_the_remaining_metadata_candidates() {
+        let (shim, parent) =
+            parent_with_trailers(&["GGGGGGGGGGG", "HHHHHHHHHHH", "PPPPPPPPPPP"]);
+        let mut shim = Arc::try_unwrap(shim).ok().expect("single owner");
+        let searches = Arc::new(AtomicUsize::new(0));
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        shim.trailers.resolver = Box::new(GatedTieredSearch {
+            gated: vec!["GGGGGGGGGGG".into(), "HHHHHHHHHHH".into()],
+            tiers: Vec::new(),
+            searched: vec!["SSSSSSSSSSS".into()],
+            searches: searches.clone(),
+            seen: seen.clone(),
+        });
+        let shim = Arc::new(shim);
+        let row = shim.trailer_row(parent).expect("the searched copy plays");
+        assert!(
+            row["thumb"].as_str().unwrap().contains("SSSSSSSSSSS"),
+            "the searched copy substitutes after the bail"
+        );
+        assert_eq!(
+            seen.lock().unwrap_or_else(|e| e.into_inner()).clone(),
+            vec![
+                "GGGGGGGGGGG".to_string(),
+                "HHHHHHHHHHH".to_string(),
+                "SSSSSSSSSSS".to_string()
+            ],
+            "the playable third metadata id was never resolved"
+        );
+        assert_eq!(searches.load(Ordering::SeqCst), 1);
+    }
+
+    /// The search fallback stops scanning at the first verified 1080p: the taller
+    /// second searched copy is never resolved, and the 1080p copy plays. Publish
+    /// latency beats one rung of rendition on the fallback path.
+    #[test]
+    fn search_fallback_stops_at_the_first_1080p_copy() {
+        let (shim, parent) = parent_with_trailers(&["GGGGGGGGGGG"]);
+        let mut shim = Arc::try_unwrap(shim).ok().expect("single owner");
+        let searches = Arc::new(AtomicUsize::new(0));
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        shim.trailers.resolver = Box::new(GatedTieredSearch {
+            gated: vec!["GGGGGGGGGGG".into()],
+            tiers: vec![
+                ("SSSSSSSSSS1".into(), 1080),
+                ("SSSSSSSSSS2".into(), 2160),
+            ],
+            searched: vec!["SSSSSSSSSS1".into(), "SSSSSSSSSS2".into()],
+            searches: searches.clone(),
+            seen: seen.clone(),
+        });
+        let shim = Arc::new(shim);
+        let row = shim.trailer_row(parent).expect("the 1080p searched copy plays");
+        assert!(
+            row["thumb"].as_str().unwrap().contains("SSSSSSSSSS1"),
+            "the first 1080p searched copy plays"
+        );
+        assert_eq!(
+            seen.lock().unwrap_or_else(|e| e.into_inner()).clone(),
+            vec!["GGGGGGGGGGG".to_string(), "SSSSSSSSSS1".to_string()],
+            "the 2160p second copy was never resolved"
+        );
+    }
+
+    /// The first searched copy resolves at 1080p but every pair refuses at the
+    /// publish gate (opens 403, no muxed floor — the searched-copy shape
+    /// measured on the set 2026-12-15): the fallback must walk on to the next
+    /// searched id and play that, not fail the tile on the first copy.
+    struct SlowFirstSearch {
+        gated: Vec<String>,
+        slow: String,
+        searched: Vec<String>,
+        searches: Arc<AtomicUsize>,
+        seen: Arc<std::sync::Mutex<Vec<String>>>,
+    }
+
+    impl crate::shim_trailer::TrailerResolver for SlowFirstSearch {
+        fn resolve(&self, youtube_id: &str, _deadline: Instant) -> crate::shim_trailer::ResolveOutcome {
+            self.seen
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push(youtube_id.to_string());
+            if self.gated.iter().any(|id| id == youtube_id) {
+                return crate::shim_trailer::ResolveOutcome::Refused;
+            }
+            let mut resolved = resolved_at(youtube_id, 1080);
+            if youtube_id == self.slow {
+                resolved.muxed_url = None;
+            }
+            crate::shim_trailer::ResolveOutcome::Resolved(resolved)
+        }
+        fn blocked(&self, youtube_id: &str) -> bool {
+            self.gated.iter().any(|id| id == youtube_id)
+        }
+        fn search(&self, _query: &str) -> Option<Vec<crate::shim_trailer::SearchHit>> {
+            self.searches.fetch_add(1, Ordering::SeqCst);
+            Some(
+                self.searched
+                    .iter()
+                    .map(|id| crate::shim_trailer::SearchHit {
+                        youtube_id: id.clone(),
+                        title: String::new(),
+                    })
+                    .collect(),
+            )
+        }
+    }
+
+    #[test]
+    fn search_fallback_demotes_when_the_first_searched_copy_wont_publish() {
+        let (shim, parent) = parent_with_trailers(&["GGGGGGGGGGG"]);
+        let mut shim = Arc::try_unwrap(shim).ok().expect("single owner");
+        let searches = Arc::new(AtomicUsize::new(0));
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        shim.trailers.resolver = Box::new(SlowFirstSearch {
+            gated: vec!["GGGGGGGGGGG".into()],
+            slow: "SSSSSSSSSS1".into(),
+            searched: vec!["SSSSSSSSSS1".into(), "SSSSSSSSSS2".into()],
+            searches: searches.clone(),
+            seen: seen.clone(),
+        });
+        // The first searched copy's opens all refuse (403): no decodable pair,
+        // no muxed floor. (A merely SLOW first copy now publishes at tier 1/3
+        // instead — first playable in budget — so unpublishable means refused.)
+        shim.probes.set_head_prober(Arc::new(|url: &str, _deadline| {
+            if url.contains("SSSSSSSSSS1") {
+                Err("open failed: Status(403)".to_string())
+            } else {
+                Ok(ok_probe("mp4", "h264"))
+            }
+        }));
+        shim.set_trailer_reacher(Arc::new(|url: &str, _at: i64, _deadline| {
+            if url.contains("SSSSSSSSSS1") {
+                Err("Status(403)".to_string())
+            } else {
+                Ok(42_000_000)
+            }
+        }));
+        let shim = Arc::new(shim);
+        let row = shim
+            .trailer_row(parent)
+            .expect("the second searched copy plays");
+        assert!(
+            row["thumb"].as_str().unwrap().contains("SSSSSSSSSS2"),
+            "the walk demoted past the unpublishable first searched copy"
+        );
+        assert_eq!(
+            seen.lock().unwrap_or_else(|e| e.into_inner()).clone(),
+            vec![
+                "GGGGGGGGGGG".to_string(),
+                "SSSSSSSSSS1".to_string(),
+                "SSSSSSSSSS1".to_string(),
+                "SSSSSSSSSS2".to_string()
+            ],
+            "the refused searched copy is reminted once before the walk demotes"
+        );
+    }
+
+    /// The publish gate keeps a minimum window even when the press budget
+    /// already expired in the resolve/search legs (device log 2026-12-15: two
+    /// presses failed with probes watchdog-aborted inside a ~0.5–2.3 s remainder
+    /// and succeeded on manual retry with the full budget). An expired deadline
+    /// handed straight to `publish_trailer` still publishes.
+    #[test]
+    fn publish_walk_keeps_a_minimum_window_past_the_press_deadline() {
+        let (shim, parent) = parent_with_trailer();
+        let shim = Arc::try_unwrap(shim).ok().expect("single owner");
+        shim.probes.set_head_prober(Arc::new(|_url: &str, _deadline| {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            Ok(ok_probe("mp4", "h264"))
+        }));
+        shim.set_trailer_reacher(Arc::new(|_url: &str, _at: i64, _deadline| {
+            Ok(42_000_000)
+        }));
+        let shim = Arc::new(shim);
+        let candidate = crate::shim_trailer::TrailerCandidate {
+            youtube_id: "dQw4w9WgXcQ".into(),
+            title: "Trailer Host".into(),
+        };
+        let outcome = shim.trailers.publish_trailer(
+            &shim.trailer_deps(),
+            parent,
+            0,
+            dash_resolved(),
+            &candidate,
+            Instant::now(),
+        );
+        assert!(
+            outcome.published().is_some(),
+            "the publish floor gives the gate its own window on the first press"
+        );
+    }
+
+    /// A playable metadata candidate is the whole answer: the search must not
+    /// even be asked, so a healthy title pays nothing for the fallback.
+    #[test]
+    fn a_playable_candidate_never_pays_for_a_search() {
+        let (shim, parent) = parent_with_trailer();
+        let mut shim = Arc::try_unwrap(shim).ok().expect("single owner");
+        let searches = Arc::new(AtomicUsize::new(0));
+        shim.trailers.resolver = Box::new(GatedThenSearch {
+            gated: Vec::new(),
+            searched: vec!["SSSSSSSSSSS".into()],
+            resolved: dash_resolved(),
+            searches: searches.clone(),
+        });
+        let shim = Arc::new(shim);
+        let row = shim.trailer_row(parent).expect("the metadata candidate plays");
+        assert!(row["thumb"].as_str().unwrap().contains("dQw4w9WgXcQ"));
+        assert_eq!(searches.load(Ordering::SeqCst), 0, "no search was needed");
+    }
+
+    /// A pressed tile whose own copy is refused searches like the autoplay
+    /// tile does, and publishes the playable copy on THAT tile's key. A tile
+    /// that plays keeps its own copy — the substitution is a refusal path only.
+    #[test]
+    fn a_refused_pressed_tile_plays_the_searched_copy() {
+        let (shim, parent) = parent_with_trailers(&["AAAAAAAAAAA", "WWWWWWWWWWW"]);
+        let mut shim = Arc::try_unwrap(shim).ok().expect("single owner");
+        let searches = Arc::new(AtomicUsize::new(0));
+        shim.trailers.resolver = Box::new(WalledThenSearch {
+            walled: "WWWWWWWWWWW".into(),
+            searched: vec!["SSSSSSSSSSS".into()],
+            resolved: dash_resolved(),
+            searches: searches.clone(),
+        });
+        let shim = Arc::new(shim);
+        // Both tiles are still on the shelf, refused or not: the index a Part
+        // names has to keep meaning the same trailer.
+        assert_eq!(shim.shelf_candidates(parent).len(), 2, "a refused id stays");
+        // Tile 1's own copy is refused, so the searched copy plays on it.
+        let searched = shim.trailer_row_at(parent, 1).expect("a playable substitute");
+        assert!(
+            searched["thumb"].as_str().unwrap().contains("SSSSSSSSSSS"),
+            "the refused tile plays the searched copy"
+        );
+        assert_eq!(searches.load(Ordering::SeqCst), 1);
+        // Tile 0 plays its own copy and never asks for a search.
+        let own = shim.trailer_row_at(parent, 0).expect("its own copy");
+        assert!(own["thumb"].as_str().unwrap().contains("AAAAAAAAAAA"));
+        assert_eq!(
+            searches.load(Ordering::SeqCst),
+            1,
+            "a playable tile is never substituted"
+        );
+    }
+
+    /// Two refused tiles of one title must not replay the same substitute:
+    /// Irreversible's two gated trailers both played the one 4K re-upload on the
+    /// set. Each tile starts at a different place in the search answer.
+    #[test]
+    fn two_refused_tiles_play_different_searched_copies() {
+        let (shim, parent) = parent_with_trailers(&["GGGGGGGGGGG", "HHHHHHHHHHH"]);
+        let mut shim = Arc::try_unwrap(shim).ok().expect("single owner");
+        let searches = Arc::new(AtomicUsize::new(0));
+        shim.trailers.resolver = Box::new(GatedThenSearch {
+            gated: vec!["GGGGGGGGGGG".into(), "HHHHHHHHHHH".into()],
+            searched: vec!["SSSSSSSSSS1".into(), "SSSSSSSSSS2".into()],
+            resolved: dash_resolved(),
+            searches: searches.clone(),
+        });
+        let shim = Arc::new(shim);
+        // Autoplay (tile 0) takes the head of the answer...
+        let first = shim.trailer_row_at(parent, 0).expect("autoplay substitute");
+        assert!(first["thumb"].as_str().unwrap().contains("SSSSSSSSSS1"));
+        // ...and keeps it on the next request instead of re-ranking the answer.
+        let first_again = shim.trailer_row_at(parent, 0).expect("stable autoplay copy");
+        assert!(first_again["thumb"].as_str().unwrap().contains("SSSSSSSSSS1"));
+        // Tile 1 cannot take the copy tile 0 already plays, so it is a
+        // different video — the Irreversible failure.
+        let second = shim.trailer_row_at(parent, 1).expect("substitute");
+        assert!(second["thumb"].as_str().unwrap().contains("SSSSSSSSSS2"));
+        // And a re-press of the same tile is stable, not a third video.
+        let again = shim.trailer_row_at(parent, 1).expect("stable substitute");
+        assert!(again["thumb"].as_str().unwrap().contains("SSSSSSSSSS2"));
+        assert_eq!(
+            searches.load(Ordering::SeqCst),
+            1,
+            "one search read serves both tiles"
+        );
+    }
+
+    /// Chip 1 can be the very video chip 0 already shows (a concurrent warm
+    /// raced the press, or chip 0 substituted onto it). Pressing it must
+    /// substitute, or the page plays one trailer twice (Showgirls on the set).
+    /// Publish-first made the tallest-wins route to that collision mostly
+    /// unreachable, so the played-elsewhere state is seeded directly.
+    #[test]
+    fn a_tile_whose_copy_another_tile_plays_substitutes() {
+        let (shim, parent) = parent_with_trailers(&["LOWLOWLOWLO", "HIGHLIGHIGH"]);
+        let mut shim = Arc::try_unwrap(shim).ok().expect("single owner");
+        let searches = Arc::new(AtomicUsize::new(0));
+        shim.trailers.resolver = Box::new(TieredAndSearch {
+            tiers: vec![("LOWLOWLOWLO".into(), 720), ("HIGHLIGHIGH".into(), 1080)],
+            searched: vec!["SSSSSSSSSSS".into()],
+            searches: searches.clone(),
+        });
+        shim.trailers
+            .played
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(
+                (parent, 0),
+                (std::time::Instant::now(), "HIGHLIGHIGH".to_string()),
+            );
+        let shim = Arc::new(shim);
+        let pressed = shim.trailer_row_at(parent, 1).expect("a substitute");
+        assert!(
+            pressed["thumb"].as_str().unwrap().contains("SSSSSSSSSSS"),
+            "chip 1 must not replay the video chip 0 already shows"
+        );
+        assert_eq!(searches.load(Ordering::SeqCst), 1);
+    }
+
+    /// A remembered substitute that dies must not trap the tile forever: it is
+    /// forgotten and the fresh search is walked instead of 404ing every press.
+    #[test]
+    fn a_dead_remembered_substitute_is_replaced() {
+        let (shim, parent) = parent_with_trailers(&["AAAAAAAAAAA"]);
+        let mut shim = Arc::try_unwrap(shim).ok().expect("single owner");
+        shim.trailers.resolver = Box::new(FlakySearch {
+            refuse: vec!["AAAAAAAAAAA".into()],
+            died: "SSSSSSSSSS1".into(),
+            other: "SSSSSSSSSS2".into(),
+            resolved: dash_resolved(),
+            died_calls: Arc::new(AtomicUsize::new(0)),
+        });
+        let shim = Arc::new(shim);
+        let first = shim.trailer_row_at(parent, 1).expect("the searched copy");
+        assert!(first["thumb"].as_str().unwrap().contains("SSSSSSSSSS1"));
+        // The copy dies at the URL level, not in the 30-minute decipher cache:
+        // the publish walk evicts a dead answer, which is what lets the next
+        // press reach the resolver again.
+        shim.trailers.cache.invalidate("SSSSSSSSSS1");
+        let second = shim
+            .trailer_row_at(parent, 1)
+            .expect("a replacement after the copy died");
+        assert!(
+            second["thumb"].as_str().unwrap().contains("SSSSSSSSSS2"),
+            "the dead remembered copy must be forgotten, not replayed as 404"
+        );
+    }
+
+    /// A remembered substitute refused by a whole-mint 403 wave keeps its
+    /// pin: a refused mint is not the copy's own verdict, so the next press
+    /// retries the remember copy instead of re-searching onto another id.
+    #[test]
+    fn a_refused_wave_keeps_the_remembered_substitute() {
+        let (shim, parent) = parent_with_trailers(&["AAAAAAAAAAA"]);
+        let mut shim = Arc::try_unwrap(shim).ok().expect("single owner");
+        let searches = Arc::new(AtomicUsize::new(0));
+        shim.trailers.resolver = Box::new(FreshHostSearch {
+            gated: vec!["AAAAAAAAAAA".into()],
+            searched: vec!["SSSSSSSSSS1".into(), "SSSSSSSSSS2".into()],
+            searches: searches.clone(),
+            resolves: Arc::new(AtomicUsize::new(0)),
+        });
+        let fail_open = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let fail_clone = fail_open.clone();
+        shim.probes.set_head_prober(Arc::new(move |_url: &str, _deadline| {
+            if fail_clone.load(Ordering::SeqCst) {
+                Err("Status(403)".to_string())
+            } else {
+                Ok(ok_probe("mp4", "h264"))
+            }
+        }));
+        let shim = Arc::new(shim);
+        let first = shim.trailer_row_at(parent, 1).expect("the searched copy");
+        assert!(first["thumb"].as_str().unwrap().contains("SSSSSSSSSS1"));
+        // The next press gets a fresh mint (the positive answers expired or
+        // were evicted after a failure), and that mint is refused wholesale.
+        shim.trailers.cache.invalidate("SSSSSSSSSS1");
+        fail_open.store(true, Ordering::SeqCst);
+        assert!(
+            shim.trailer_row_at(parent, 1).is_none(),
+            "the refused mint fails this press"
+        );
+        fail_open.store(false, Ordering::SeqCst);
+        let again = shim
+            .trailer_row_at(parent, 1)
+            .expect("the remembered copy retries on the next press");
+        assert!(
+            again["thumb"].as_str().unwrap().contains("SSSSSSSSSS1"),
+            "the refused wave did not forget the remembered substitute"
+        );
+        assert_eq!(
+            searches.load(Ordering::SeqCst),
+            1,
+            "no fresh search ran on the wave nor on recovery"
+        );
+    }
+
+    /// A duplicate tile whose substitution finds nothing still plays its own
+    /// copy: a repeated video beats a press that does nothing.
+    #[test]
+    fn a_duplicate_tile_with_no_substitute_plays_its_own_copy() {
+        let (shim, parent) = parent_with_trailers(&["LOWLOWLOWLO", "HIGHLIGHIGH"]);
+        let mut shim = Arc::try_unwrap(shim).ok().expect("single owner");
+        shim.trailers.resolver = Box::new(TieredAndSearch {
+            tiers: vec![("LOWLOWLOWLO".into(), 720), ("HIGHLIGHIGH".into(), 1080)],
+            searched: Vec::new(),
+            searches: Arc::new(AtomicUsize::new(0)),
+        });
+        shim.trailers
+            .played
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(
+                (parent, 0),
+                (std::time::Instant::now(), "HIGHLIGHIGH".to_string()),
+            );
+        let shim = Arc::new(shim);
+        let pressed = shim
+            .trailer_row_at(parent, 1)
+            .expect("its own copy when nothing can substitute");
+        assert!(pressed["thumb"].as_str().unwrap().contains("HIGHLIGHIGH"));
+    }
+
+    /// The reverse order pins the distinctness too: a pressed tile publishes
+    /// first, and the autoplay tile must then pick a different candidate.
+    #[test]
+    fn a_press_before_autoplay_still_keeps_the_chips_distinct() {
+        let (shim, parent) = parent_with_trailers(&["LOWLOWLOWLO", "HIGHLIGHIGH"]);
+        let mut shim = Arc::try_unwrap(shim).ok().expect("single owner");
+        shim.trailers.resolver = Box::new(TieredAndSearch {
+            tiers: vec![("LOWLOWLOWLO".into(), 720), ("HIGHLIGHIGH".into(), 1080)],
+            searched: Vec::new(),
+            searches: Arc::new(AtomicUsize::new(0)),
+        });
+        let shim = Arc::new(shim);
+        let pressed = shim.trailer_row_at(parent, 1).expect("its own copy first");
+        assert!(pressed["thumb"].as_str().unwrap().contains("HIGHLIGHIGH"));
+        let autoplay = shim.trailer_row_at(parent, 0).expect("the other candidate");
+        assert!(
+            autoplay["thumb"].as_str().unwrap().contains("LOWLOWLOWLO"),
+            "autoplay must not replay the video the pressed tile shows"
+        );
+    }
+
+    /// When the search has exactly one playable copy and another tile already
+    /// shows it, the pressed tile takes that copy rather than 404: a repeated
+    /// video is better than a press that does nothing.
+    #[test]
+    fn the_last_resort_reuses_a_copy_another_tile_plays() {
+        let (shim, parent) = parent_with_trailers(&["AAAAAAAAAAA", "BBBBBBBBBBB"]);
+        let mut shim = Arc::try_unwrap(shim).ok().expect("single owner");
+        shim.trailers.resolver = Box::new(GatedThenSearch {
+            gated: vec!["AAAAAAAAAAA".into(), "BBBBBBBBBBB".into()],
+            searched: vec!["SSSSSSSSSSS".into()],
+            resolved: dash_resolved(),
+            searches: Arc::new(AtomicUsize::new(0)),
+        });
+        let shim = Arc::new(shim);
+        let autoplay = shim.trailer_row_at(parent, 0).expect("the only playable copy");
+        assert!(autoplay["thumb"].as_str().unwrap().contains("SSSSSSSSSSS"));
+        let pressed = shim
+            .trailer_row_at(parent, 1)
+            .expect("the same copy, rather than nothing");
+        assert!(pressed["thumb"].as_str().unwrap().contains("SSSSSSSSSSS"));
+    }
+
+    /// A pressed tile whose own copy resolves but cannot publish (dead signed
+    /// URLs, every rendition gate-refused) must still substitute. It used to
+    /// return the failed publish and 404.
+    #[test]
+    fn a_tile_whose_own_copy_will_not_publish_substitutes() {
+        let (shim, parent) = parent_with_trailers(&["AAAAAAAAAAA", "BBBBBBBBBBB"]);
+        let mut shim = Arc::try_unwrap(shim).ok().expect("single owner");
+        shim.trailers.resolver = Box::new(OwnUnpublishable {
+            own: "BBBBBBBBBBB".into(),
+            searched: vec!["SSSSSSSSSSS".into()],
+            good: dash_resolved(),
+            searches: Arc::new(AtomicUsize::new(0)),
+        });
+        let shim = Arc::new(shim);
+        let row = shim
+            .trailer_row_at(parent, 1)
+            .expect("a searched copy when its own will not publish");
+        assert!(row["thumb"].as_str().unwrap().contains("SSSSSSSSSSS"));
+    }
+
+    /// Ten fully gated chips must reach ten different searched copies: the
+    /// per-tile cap applies AFTER the ids other tiles claimed are removed, so
+    /// the answer's ids 9-12 are not spent on ids that are already taken.
+    #[test]
+    fn ten_gated_chips_reach_ten_searched_copies() {
+        let metadata: Vec<String> = (0..10).map(|i| format!("GATED{i:06}")).collect();
+        let searched: Vec<String> = (0..12).map(|i| format!("SEARCHED{i:03}")).collect();
+        let ids: Vec<&str> = metadata.iter().map(String::as_str).collect();
+        let (shim, parent) = parent_with_trailers(&ids);
+        let mut shim = Arc::try_unwrap(shim).ok().expect("single owner");
+        shim.trailers.resolver = Box::new(GatedThenSearch {
+            gated: metadata.clone(),
+            searched: searched.clone(),
+            resolved: dash_resolved(),
+            searches: Arc::new(AtomicUsize::new(0)),
+        });
+        let shim = Arc::new(shim);
+        let mut seen = std::collections::HashSet::new();
+        for tile in 0..10 {
+            let row = shim
+                .trailer_row_at(parent, tile)
+                .unwrap_or_else(|| panic!("tile {tile} must play a searched copy"));
+            let thumb = row["thumb"].as_str().unwrap();
+            let hit = searched
+                .iter()
+                .find(|id| thumb.contains(id.as_str()))
+                .unwrap_or_else(|| panic!("tile {tile} played a metadata id: {thumb}"));
+            assert!(seen.insert(hit.clone()), "tile {tile} replayed {hit}");
+        }
+    }
+
+    /// A synthetic (TMDB-keyed) title has no local meta row. The fallback still
+    /// has to build a query, or both of its gated chips fail silently — Saw 2
+    /// on the set: two refusals and no search at all.
+    #[test]
+    fn a_synthetic_key_still_gets_a_search_query() {
+        let backend = Arc::new(TrailerMetaBackend {
+            calls: AtomicUsize::new(0),
+            trailer: String::new(),
+        });
+        let shim = Shim::new(backend, Config::default());
+        let rk = RatingKey(crate::rating_key::TMDB_FALLBACK_KEY_BASE.0 + 215);
+        assert_eq!(shim.trailer_search_query(rk), "Trailer Host trailer");
+    }
+
+    /// The query the fallback sends names the title and, when the meta states
+    /// one, the year — the difference between the 2016 film's trailer and
+    /// every other title of the same name.
+    #[test]
+    fn the_search_query_names_the_title_and_its_year() {
+        let (shim, parent) = parent_with_trailer();
+        shim.metas.insert(
+            "movie",
+            "tt9990001",
+            Arc::new(Meta {
+                id: "tt9990001".into(),
+                type_: "movie".into(),
+                name: "Deadpool".into(),
+                release_info: Some("2016-02-12".into()),
+                ..Default::default()
+            }),
+        );
+        assert_eq!(shim.trailer_search_query(parent), "Deadpool 2016 trailer");
     }
 
     /// Every trailer a title lists becomes its own shelf tile, each with its
@@ -20350,6 +26621,20 @@ mod trailer_tests {
                     type_: "Trailer".into(),
                     ..Default::default()
                 },
+                TmdbVideo {
+                    key: "CCCCCCCCCCC".into(),
+                    name: "A Scene Clip".into(),
+                    site: "YouTube".into(),
+                    type_: "Clip".into(),
+                    ..Default::default()
+                },
+                TmdbVideo {
+                    key: "DDDDDDDDDDD".into(),
+                    name: "Making Of".into(),
+                    site: "YouTube".into(),
+                    type_: "Featurette".into(),
+                    ..Default::default()
+                },
             ],
         };
         let rk = RatingKey(TMDB_SHOW_KEY_BASE.0 + 1396);
@@ -20362,6 +26647,88 @@ mod trailer_tests {
         // the details-in-hand path, so check the row shape directly.
         assert_eq!(trailer_extras(rk, &candidates)["Video"][0]["title"], "Official Trailer");
         assert_eq!(rows.len(), 0, "no TMDB key/meta in this test: nothing to resolve");
+    }
+
+    /// An addon that files a clip (or featurette) under its trailer list, with
+    /// the kind spelled in the entry's `type`, must not put a clip tile on the
+    /// shelf; untyped entries and Trailer/Teaser entries keep the old trust.
+    #[test]
+    fn an_addon_typed_clip_never_reaches_the_trailer_shelf() {
+        let (shim, parent) = parent_with_trailer();
+        let shim = Arc::try_unwrap(shim).ok().expect("single owner");
+        shim.metas.insert(
+            "movie",
+            "tt9990001",
+            Arc::new(Meta {
+                id: "tt9990001".into(),
+                type_: "movie".into(),
+                name: "Trailer Host".into(),
+                trailer_streams: vec![
+                    json!({"name": "Scene Clip", "ytId": "AAAAAAAAAAA", "type": "Clip"}),
+                    json!("https://www.youtube.com/watch?v=BBBBBBBBBBB"),
+                ],
+                trailers: vec![
+                    json!({"source": "CCCCCCCCCCC", "type": "Clip"}),
+                    json!({"source": "DDDDDDDDDDD", "type": "Featurette"}),
+                    json!({"source": "EEEEEEEEEEE", "type": "Trailer"}),
+                    json!({"source": "FFFFFFFFFFF", "type": "Teaser"}),
+                ],
+                ..Default::default()
+            }),
+        );
+        let shim = Arc::new(shim);
+        let candidates = shim.trailer_candidates_from_videos(parent, None);
+        let ids: Vec<&str> = candidates.iter().map(|c| c.youtube_id.as_str()).collect();
+        assert_eq!(
+            ids,
+            vec!["BBBBBBBBBBB", "EEEEEEEEEEE", "FFFFFFFFFFF"],
+            "typed clips/featurettes dropped, untyped + Trailer + Teaser kept"
+        );
+        // The meta_candidates loop (the detail-open picker) applies the same rule.
+        let meta_ids: Vec<String> = shim
+            .meta_candidates("movie", "tt9990001")
+            .iter()
+            .map(|c| c.youtube_id.clone())
+            .collect();
+        assert_eq!(meta_ids, vec!["BBBBBBBBBBB", "EEEEEEEEEEE", "FFFFFFFFFFF"]);
+    }
+
+    /// The IMDb-fallback loop is the third place addon entries become
+    /// candidates; a typed clip filed on the IMDb-keyed meta is dropped there
+    /// too, while its typed trailer still answers.
+    #[test]
+    fn an_imdb_fallback_typed_clip_never_reaches_the_trailer_shelf() {
+        let (shim, parent) = parent_with_trailer();
+        let shim = Arc::try_unwrap(shim).ok().expect("single owner");
+        shim.metas.insert(
+            "movie",
+            "tt9990001",
+            Arc::new(Meta {
+                id: "tt9990001".into(),
+                type_: "movie".into(),
+                name: "Trailer Host".into(),
+                imdb_id: Some("tt8880001".into()),
+                ..Default::default()
+            }),
+        );
+        shim.metas.insert(
+            "movie",
+            "tt8880001",
+            Arc::new(Meta {
+                id: "tt8880001".into(),
+                type_: "movie".into(),
+                name: "Trailer Host".into(),
+                trailers: vec![
+                    json!({"source": "AAAAAAAAAAA", "type": "Clip"}),
+                    json!({"source": "BBBBBBBBBBB", "type": "Trailer"}),
+                ],
+                ..Default::default()
+            }),
+        );
+        let shim = Arc::new(shim);
+        let candidates = shim.trailer_candidates(parent, true);
+        let ids: Vec<&str> = candidates.iter().map(|c| c.youtube_id.as_str()).collect();
+        assert_eq!(ids, vec!["BBBBBBBBBBB"]);
     }
 
     #[test]
@@ -20386,12 +26753,12 @@ mod trailer_tests {
             seen: Arc<Mutex<Vec<String>>>,
         }
         impl crate::shim_trailer::TrailerResolver for Recorder {
-            fn resolve(&self, youtube_id: &str) -> Option<crate::shim_trailer::TrailerResolved> {
+            fn resolve(&self, youtube_id: &str, _deadline: Instant) -> crate::shim_trailer::ResolveOutcome {
                 self.seen
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
                     .push(youtube_id.to_string());
-                Some(dash_resolved())
+                crate::shim_trailer::ResolveOutcome::Resolved(dash_resolved())
             }
         }
         let seen = Arc::new(Mutex::new(Vec::new()));
@@ -20751,13 +27118,13 @@ mod trailer_tests {
         assert_eq!(
             calls.load(Ordering::SeqCst),
             3,
-            "the synthetic title's fallback is cached too (enrichment can never hold it)"
+            "the synthetic title's fallback is cached too (no item read persisted enrichment for it)"
         );
     }
 
     /// Slice 6 A: `/extras` builds the shelf from one candidate list and
     /// hands that same list to the prefetch — the prefetch must not re-ask
-    /// `playable_candidates` (a second full pass, pre-cache a second fetch).
+    /// `shelf_candidates` (a second full pass, pre-cache a second fetch).
     #[test]
     fn prefetch_reuses_the_shelf_candidate_list() {
         let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -21017,11 +27384,16 @@ mod trailer_tests {
         let _ = shim.item_probed_warm(rk, None, true).expect("a second detail row");
         // Spin-poll (never sleep): on a host where the fetch fails transport in
         // well under a millisecond, the claim window is shorter than any sleep
-        // granularity — yielding keeps the check inside it.
-        let deadline = Instant::now() + Duration::from_secs(3);
+        // granularity — yielding keeps the check inside it. The deadline is
+        // generous (10 s) because under full-suite parallel load the spin itself
+        // can starve the very worker it waits for; the settled-attempt flags
+        // give a persistent signal whenever the fetch does land.
+        let deadline = Instant::now() + Duration::from_secs(10);
         loop {
             let warming = shim.introdb.is_claimed(key)
                 || shim.skipdb.is_claimed(key)
+                || shim.introdb.warm_attempted(key)
+                || shim.skipdb.warm_attempted_any(key)
                 || shim.introdb.get(key).is_some()
                 || shim.skipdb.get(key).is_some();
             if warming {
@@ -21075,8 +27447,20 @@ mod trailer_tests {
         shim.insert_resolved((rk, marker.clone()), "http://127.0.0.1:9/stream".to_string());
         let entries = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let entered = entries.clone();
-        shim.probes.set_prober(Arc::new(move |_url: &str, _deadline| {
-            entered.fetch_add(1, Ordering::SeqCst);
+        let probed_urls = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let probed_urls_in = Arc::clone(&probed_urls);
+        shim.probes.set_prober(Arc::new(move |url: &str, _deadline| {
+            // Count only ENGINE pulls (the invariant: detail dials, never pulls
+            // payload). A direct-stream leading pre-probe (spawn_preprobe) is
+            // legitimate detail behaviour and races the stream slot landing —
+            // counting it made this assertion scheduling-dependent.
+            if url == "http://127.0.0.1:9/stream" {
+                entered.fetch_add(1, Ordering::SeqCst);
+            }
+            probed_urls_in
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push(url.to_string());
             Ok(ok_probe("mkv", "h264"))
         }));
 
@@ -21084,7 +27468,12 @@ mod trailer_tests {
         // Give any (hypothetical) pull thread ample time to enter the prober.
         for _ in 0..30 {
             std::thread::sleep(Duration::from_millis(10));
-            assert_eq!(entries.load(Ordering::SeqCst), 0, "the detail read pulled through the engine");
+            assert_eq!(
+                entries.load(Ordering::SeqCst),
+                0,
+                "the detail read pulled through the engine; probed urls: {:?}",
+                probed_urls.lock().unwrap_or_else(|e| e.into_inner())
+            );
         }
         assert_eq!(
             shim.torrent_warm_state.torrent_warm_spawns.load(Ordering::Relaxed),
@@ -21118,7 +27507,9 @@ mod trailer_tests {
             "a listing read warmed IntroDB"
         );
         assert!(
-            !shim.skipdb.is_claimed(key) && shim.skipdb.get(key).is_none() && !shim.skipdb.warm_attempted(key),
+            !shim.skipdb.is_claimed(key)
+                && shim.skipdb.get(key).is_none()
+                && !shim.skipdb.warm_attempted(key, DEFAULT_MOVIE_MS),
             "a listing read warmed SkipDB"
         );
     }
@@ -21185,7 +27576,7 @@ mod trailer_tests {
                 || shim.introdb.get(key).is_some()
                 || shim.skipdb.get(key).is_some()
                 || shim.introdb.warm_attempted(key)
-                || shim.skipdb.warm_attempted(key);
+                || shim.skipdb.warm_attempted_any(key);
             if engaged {
                 return true;
             }
@@ -21354,6 +27745,21 @@ mod subtitle_search_tests {
         );
     }
 
+    #[test]
+    fn the_search_folds_the_asked_language_like_the_subtitle_tags() {
+        let backend = Arc::new(SearchBackend::default());
+        let shim = Arc::new(Shim::new(backend.clone(), Config::default()));
+        let rk = shim.keys.key_of(&Ident::Title { type_: "movie".into(), id: "tt0133093".into() });
+        for language in ["eng", "English", "en-US"] {
+            let response = shim.handle(&request("GET", &search_path(rk), &[("language", language)]));
+            assert_eq!(response.status, 200, "language={language}");
+            let body = body(&response);
+            let streams = body["MediaContainer"]["Stream"].as_array().unwrap();
+            assert_eq!(streams.len(), 1, "language={language} must find the English row");
+            assert_eq!(streams[0]["languageCode"], "eng");
+        }
+    }
+
     /// A series is searched by the EPISODE's video id (`tt…:S:E`), which is what OpenSubtitles v3
     /// indexes; asking for the show would return the show's own subtitles, not this episode's.
     #[test]
@@ -21436,11 +27842,12 @@ mod subtitle_search_tests {
 }
 
 
-/// The host twin of the device's C-engine path: the real shim, the real `libsbengine.so` and a
-/// real loopback socket. Run it with `tools/host-engine-check.sh`; it is ignored everywhere else
-/// because a host without the x86-64 engine has nothing to exercise.
+/// The host twin of the device's engine path: the real shim, the real seedpipe engine and a
+/// real loopback socket. Ignored everywhere else because it starts a real engine (listen
+/// and DHT sockets); the seeded variant additionally needs a loopback seeder the magnet
+/// can reach, which no fixture provides yet — see docs/nuvio/TORRENT-ENGINE.md.
 #[cfg(test)]
-mod host_c_engine {
+mod host_engine {
     use super::*;
     use plx_stremio::model::Stream;
     use std::io::{Read, Write};
@@ -21516,21 +27923,13 @@ mod host_c_engine {
     }
 
     fn start_host_engine() {
+        // Host builds report unavailable until started (the facade's host
+        // posture), so start first and assert after.
         assert!(
-            plx_stremio::sbengine::available(),
-            "libsbengine.so did not load; point PLXNATIVE_APP_DIR at build/sbengine-host"
-        );
-        let root = std::env::temp_dir().join(format!("nuvio-host-engine-{}", std::process::id()));
-        let (state, cache) = (root.join("state"), root.join("cache"));
-        std::fs::create_dir_all(&state).unwrap();
-        std::fs::create_dir_all(&cache).unwrap();
-        assert!(
-            plx_stremio::sbengine::start_engine(
-                state.to_str().unwrap(),
-                cache.to_str().unwrap()
-            ),
+            plx_stremio::torrentengine::start_engine(),
             "the host engine refused to start"
         );
+        assert!(plx_stremio::torrentengine::available(), "engine not available after start");
     }
 
     fn host_shim(backend: OneMagnetBackend, id: &str) -> (crate::shim_core::Handle, RatingKey) {
@@ -21606,10 +28005,10 @@ mod host_c_engine {
     }
 
     #[test]
-    #[ignore = "host-only: needs a host libsbengine.so (tools/host-engine-check.sh)"]
-    fn host_c_engine_keeps_the_decision_silent_past_the_media_budget() {
+    #[ignore = "host-only: starts a real seedpipe engine with listen/DHT sockets"]
+    fn host_engine_keeps_the_decision_silent_past_the_media_budget() {
         if !host_engine_enabled() {
-            panic!("missing prerequisite PLX_HOST_ENGINE_CHECK=1: host-only test needs a host libsbengine.so (run tools/host-engine-check.sh)");
+            panic!("missing prerequisite PLX_HOST_ENGINE_CHECK=1: host-only test needs the seedpipe engine started explicitly");
         }
         start_host_engine();
         let (handle, rk) = host_shim(OneMagnetBackend::peerless(), PEERLESS_ID);
@@ -21636,28 +28035,30 @@ mod host_c_engine {
                 .is_some_and(|t| t.contains("could not be opened")),
             "{body}"
         );
-        assert_eq!(
-            plx_stremio::sbengine::active_hash().as_deref(),
-            Some(PEERLESS_HASH),
-            "the engine never adopted the magnet"
-        );
-        println!("host C engine held /decision for {elapsed:?} and then answered");
+        // A magnet whose metadata never arrived sets no active stream:
+        // `remember` runs only once a file is picked, so no cached URL can
+        // be trusted for it. That the decision took the engine's full
+        // metadata budget (asserted by the wait above returning at all)
+        // is the evidence the engine, not an early gate, answered.
+        assert_eq!(plx_stremio::torrentengine::active_hash().as_deref(), None);
+        println!("host seedpipe engine held /decision for {elapsed:?} and then answered");
     }
 
     /// The first-try playback the release gate is about: one `/decision` request, no retry, a
     /// directplay verdict, and the player's Part URL serving the seeded file's own bytes through
-    /// the engine. `tools/host-engine-check.sh` starts the loopback seeder and sets both env vars.
+    /// the engine. Needs a loopback seeder reachable from the magnet (a tracker fixture);
+    /// until that lands this stays a hand-run check, not a gate.
     #[test]
-    #[ignore = "host-only: needs a host libsbengine.so and a loopback seeder (tools/host-engine-check.sh)"]
+    #[ignore = "host-only: needs a loopback seeder reachable from the magnet (tracker fixture pending)"]
     fn host_torrent_plays_on_first_try() {
         if !host_engine_enabled() {
-            panic!("missing prerequisite PLX_HOST_ENGINE_CHECK=1: host-only test needs a host libsbengine.so (run tools/host-engine-check.sh)");
+            panic!("missing prerequisite PLX_HOST_ENGINE_CHECK=1: host-only test needs the seedpipe engine started explicitly");
         }
         let (Ok(magnet), Ok(payload_path)) = (
             std::env::var("PLX_HOST_TORRENT_MAGNET"),
             std::env::var("PLX_HOST_TORRENT_FILE"),
         ) else {
-            panic!("missing prerequisite PLX_HOST_TORRENT_MAGNET / PLX_HOST_TORRENT_FILE: host-only test needs a loopback seeder (run tools/host-engine-check.sh)");
+            panic!("missing prerequisite PLX_HOST_TORRENT_MAGNET / PLX_HOST_TORRENT_FILE: host-only test needs a loopback seeder");
         };
         let payload = std::fs::read(payload_path).expect("the seeded payload");
         assert!(!payload.is_empty(), "the seeded payload is empty");
@@ -21681,7 +28082,7 @@ mod host_c_engine {
             container["generalDecisionCode"],
             1000,
             "{body} engine stats {:?}",
-            plx_stremio::sbengine::stats()
+            plx_stremio::torrentengine::stats()
         );
         let media = &container["Metadata"][0]["Media"][0];
         assert_eq!(media["Part"][0]["decision"], "directplay", "{body}");
@@ -21883,6 +28284,173 @@ mod compatibility_surface_tests {
         assert_eq!(mc["Metadata"][0]["OnDeck"]["Metadata"]["index"], 2);
     }
 
+    /// Finishing S2E3 drops its resume point, but the show's Continue Watching card should move
+    /// to the next unwatched episode (S2E4) instead of disappearing.
+    #[test]
+    fn continue_watching_promotes_the_next_episode_after_a_finished_one() {
+        let _watch_rows = watch_rows_serial();
+        let shim = shim();
+        shim.metas.insert(
+            "series",
+            "show-next",
+            Arc::new(Meta {
+                id: "show-next".into(),
+                type_: "series".into(),
+                name: "Next Show".into(),
+                videos: vec![
+                    Video { id: "show-next:2:3".into(), title: Some("Third".into()), season: Some(2), episode: Some(3), ..Default::default() },
+                    Video { id: "show-next:2:4".into(), title: Some("Fourth".into()), season: Some(2), episode: Some(4), ..Default::default() },
+                ],
+                ..Default::default()
+            }),
+        );
+        let ep3 = shim.episode_key("show-next", "show-next:2:3");
+        let ep4 = shim.episode_key("show-next", "show-next:2:4");
+        let _clean = Unwatch(Arc::clone(&shim), ep3);
+        shim.watch_sync.watch.progress(ep3, 950_000, 1_000_000, Some(json!({"ratingKey": ep3.to_string()})));
+        let hub = shim.continue_hub(5, None);
+        let rows = hub["Metadata"].as_array().unwrap();
+        let next = rows
+            .iter()
+            .find(|r| r["ratingKey"] == ep4.to_string())
+            .unwrap_or_else(|| panic!("S2E4 should be the show's Continue Watching card: {rows:?}"));
+        assert_eq!(next["parentIndex"], 2);
+        assert_eq!(next["index"], 4);
+        assert!(rows.iter().all(|r| r["ratingKey"] != ep3.to_string()), "the finished episode is gone");
+    }
+
+    /// An in-progress episode still owns the show's Continue Watching card; the finished
+    /// predecessor must not add a second next-episode row for the same show.
+    #[test]
+    fn continue_watching_prefers_an_in_progress_episode_over_the_finished_predecessor() {
+        let _watch_rows = watch_rows_serial();
+        let shim = shim();
+        shim.metas.insert(
+            "series",
+            "show-progress",
+            Arc::new(Meta {
+                id: "show-progress".into(),
+                type_: "series".into(),
+                name: "Progress Show".into(),
+                videos: vec![
+                    Video { id: "show-progress:2:3".into(), title: Some("Third".into()), season: Some(2), episode: Some(3), ..Default::default() },
+                    Video { id: "show-progress:2:4".into(), title: Some("Fourth".into()), season: Some(2), episode: Some(4), ..Default::default() },
+                    Video { id: "show-progress:2:5".into(), title: Some("Fifth".into()), season: Some(2), episode: Some(5), ..Default::default() },
+                ],
+                ..Default::default()
+            }),
+        );
+        let ep3 = shim.episode_key("show-progress", "show-progress:2:3");
+        let ep4 = shim.episode_key("show-progress", "show-progress:2:4");
+        let ep5 = shim.episode_key("show-progress", "show-progress:2:5");
+        let _clean3 = Unwatch(Arc::clone(&shim), ep3);
+        let _clean4 = Unwatch(Arc::clone(&shim), ep4);
+        let _clean5 = Unwatch(Arc::clone(&shim), ep5);
+        shim.watch_sync.watch.progress(ep3, 950_000, 1_000_000, Some(json!({"ratingKey": ep3.to_string()})));
+        shim.watch_sync.watch.progress(ep4, 120_000, 1_000_000, Some(json!({
+            "ratingKey": ep4.to_string(), "index": 4, "parentIndex": 2,
+        })));
+        let rows = shim.continue_rows(None);
+        let matching: Vec<&Value> = rows
+            .iter()
+            .filter(|r| r["ratingKey"] == ep4.to_string() || r["ratingKey"] == ep5.to_string())
+            .collect();
+        assert_eq!(matching.len(), 1, "one card per show, never a finished-episode duplicate: {rows:?}");
+        assert_eq!(matching[0]["ratingKey"], ep4.to_string(), "the in-progress episode wins");
+        assert_eq!(matching[0]["index"], 4);
+        assert!(rows.iter().all(|r| r["ratingKey"] != ep3.to_string()), "the finished episode is gone");
+    }
+
+    /// Finishing the last episode leaves no next episode, so the show drops out of Continue
+    /// Watching instead of keeping a phantom card.
+    #[test]
+    fn continue_watching_drops_a_show_after_its_last_episode_finishes() {
+        let _watch_rows = watch_rows_serial();
+        let shim = shim();
+        shim.metas.insert(
+            "series",
+            "show-final",
+            Arc::new(Meta {
+                id: "show-final".into(),
+                type_: "series".into(),
+                name: "Final Show".into(),
+                videos: vec![
+                    Video { id: "show-final:1:1".into(), title: Some("Only".into()), season: Some(1), episode: Some(1), ..Default::default() },
+                ],
+                ..Default::default()
+            }),
+        );
+        let only = shim.episode_key("show-final", "show-final:1:1");
+        let _clean = Unwatch(Arc::clone(&shim), only);
+        shim.watch_sync.watch.progress(only, 950_000, 1_000_000, Some(json!({"ratingKey": only.to_string()})));
+        let rows = shim.continue_rows(None);
+        assert!(
+            rows.iter().all(|r| r["ratingKey"] != only.to_string()),
+            "the finished episode is gone: {rows:?}"
+        );
+        assert!(
+            rows.iter().all(|r| r["grandparentTitle"] != "Final Show" && r["title"] != "Only"),
+            "no next episode exists, so the show drops out: {rows:?}"
+        );
+    }
+
+    /// The incoming profile's finished history drives the promoted next-episode card while a
+    /// profile-switch hold is up, even though the watch state has not switched yet.
+    #[test]
+    fn continue_watching_hold_promotes_the_next_episode_from_the_incoming_profile() {
+        let _watch_rows = watch_rows_serial();
+        let store = temp_test_store();
+        let _ = store.remove(plx_nuvio_store::Table::Watch, "state:2");
+        let shim = Arc::new(Shim::new(Arc::new(CatalogBackend), Config {
+            store: Some(store.clone()),
+            ..Config::default()
+        }));
+        shim.metas.insert(
+            "series",
+            "show-hold",
+            Arc::new(Meta {
+                id: "show-hold".into(),
+                type_: "series".into(),
+                name: "Hold Show".into(),
+                videos: vec![
+                    Video { id: "show-hold:2:3".into(), title: Some("Third".into()), season: Some(2), episode: Some(3), ..Default::default() },
+                    Video { id: "show-hold:2:4".into(), title: Some("Fourth".into()), season: Some(2), episode: Some(4), ..Default::default() },
+                ],
+                ..Default::default()
+            }),
+        );
+        let ep3 = shim.episode_key("show-hold", "show-hold:2:3");
+        let ep4 = shim.episode_key("show-hold", "show-hold:2:4");
+        let k = ep3.to_string();
+        let file = json!({
+            "items": {
+                k.clone(): {
+                    "offset_ms": 0, "duration_ms": 600_000,
+                    "last_viewed_at": 1_700_000_100, "view_count": 1, "last_stream": null
+                }
+            },
+            "rows": { k: { "ratingKey": ep3.to_string(), "title": "Third", "type": "episode", "librarySectionID": 2 } },
+            "account_keys": {}
+        });
+        store.put(
+            plx_nuvio_store::Table::Watch,
+            "state:2",
+            &serde_json::to_vec(&file).unwrap(),
+        ).unwrap();
+
+        shim.invalidate_for_profile_switch("nuvio-profile-2");
+        assert!(shim.switching_profiles(), "premise: the incoming profile hold is up");
+        let rows = shim.continue_rows(None);
+        let next = rows
+            .iter()
+            .find(|r| r["ratingKey"] == ep4.to_string())
+            .unwrap_or_else(|| panic!("S2E4 should follow the incoming profile's finished S2E3: {rows:?}"));
+        assert_eq!(next["parentIndex"], 2);
+        assert_eq!(next["index"], 4);
+        assert!(rows.iter().all(|r| r["ratingKey"] != ep3.to_string()), "the finished episode is gone");
+        let _ = store.remove(plx_nuvio_store::Table::Watch, "state:2");
+    }
+
     #[test]
     fn a_show_keyed_queue_selects_the_requested_episode_with_its_predecessors() {
         let _watch_rows = watch_rows_serial();
@@ -22006,6 +28574,8 @@ mod watch_pull_window_tests {
         // the only way the window ever re-stamps to a sane value.
         assert!(Shim::watch_pull_due(1000, Some(1000 + ttl), ttl), "a future stamp is due");
         assert!(Shim::watch_pull_due(1000, Some(i64::MAX / 2), ttl), "an absurd future stamp is due");
+        assert!(Shim::watch_pull_wanted(1000 + ttl - 1, Some(1000), ttl, true), "foreground force bypasses the window");
+        assert!(!Shim::watch_pull_wanted(1000 + ttl - 1, Some(1000), ttl, false));
         assert_eq!(Shim::watch_pull_stamp_key(3), "account_watch_pulled_at:3");
     }
 
@@ -22619,7 +29189,7 @@ mod slice4_tests {
         let cards_after_first = shim.handoff_state.cards.lock().unwrap().clone();
         let fallbacks_after_first = shim.handoff_state.poster_fallbacks.lock().unwrap().clone();
         assert_eq!(cards_after_first.len(), 1);
-        assert_eq!(fallbacks_after_first.len(), 1, "the BetterPoster fallback is recorded once");
+        assert_eq!(fallbacks_after_first.len(), 1, "the PostersPlus fallback is recorded once");
 
         let again = shim.preview_row(&p);
         assert_eq!(again, row);
@@ -22883,5 +29453,186 @@ mod slice4_tests {
             .collect();
         assert_eq!(titles, vec!["Movie 0", "Show 0", "Movie 1", "Show 1", "Movie 2"]);
         assert_eq!(shim.handoff_state.cards.lock().unwrap().len(), 5, "only kept hits were built");
+    }
+}
+
+#[cfg(test)]
+mod nuvio_account_routes_tests {
+    use super::*;
+    use crate::shim_fake::FakeBackend;
+
+    fn request(method: &str, path: &str, query: &[(&str, &str)]) -> Request {
+        Request {
+            method: method.into(),
+            path: path.into(),
+            query: query.iter().map(|(k, v)| ((*k).into(), (*v).into())).collect(),
+            headers: HashMap::new(),
+            body: Vec::new(),
+        }
+    }
+
+    fn shim_with_session(profile_id: &str) -> Arc<Shim> {
+        let store = crate::shim_store::test_store();
+        let session = json!({
+            "access_token": "token",
+            "refresh_token": "refresh",
+            "user_id": "user",
+            "expires_at_unix": 4_102_444_800u64,
+            "profile_id": profile_id,
+        });
+        store.put(
+            plx_nuvio_store::Table::AccountSession,
+            "session",
+            &serde_json::to_vec(&session).unwrap(),
+        ).unwrap();
+        Arc::new(Shim::new(Arc::new(FakeBackend), Config { store: Some(store), ..Config::default() }))
+    }
+
+    fn signed_out_shim() -> Arc<Shim> {
+        Arc::new(Shim::new(Arc::new(FakeBackend), Config::default()))
+    }
+
+    #[test]
+    fn signed_out_profile_routes_refuse_and_library_answers_signed_out() {
+        let shim = signed_out_shim();
+        let rk = shim.keys.key_of(&Ident::Title { type_: "movie".into(), id: "tt0133093".into() });
+        for (method, path) in [
+            ("GET", "/nuvio/profiles"),
+            ("POST", "/nuvio/profiles"),
+            ("POST", "/nuvio/profiles/2/delete"),
+        ] {
+            assert_eq!(shim.handle(&request(method, path, &[])).status, 503, "{method} {path}");
+        }
+        let library = shim.handle(&request("GET", "/nuvio/library", &[("ratingKey", &rk.0.to_string())]));
+        assert_eq!(library.status, 200);
+        let body: Value = serde_json::from_slice(&library.body).unwrap();
+        assert_eq!(body, json!({"signedIn": false, "saved": false}));
+        assert_eq!(shim.handle(&request("GET", "/nuvio/library", &[("ratingKey", "not-a-key")])).status, 400);
+    }
+
+    #[test]
+    fn signed_in_profile_routes_validate_before_any_request() {
+        let shim = shim_with_session("2");
+        assert_eq!(shim.handle(&request("POST", "/nuvio/profiles", &[])).status, 400, "empty body");
+        assert_eq!(shim.handle(&request("POST", "/nuvio/profiles/2/delete", &[])).status, 400, "seated profile");
+        assert_eq!(shim.handle(&request("POST", "/nuvio/profiles/x/delete", &[])).status, 400, "bad index");
+        assert_eq!(shim.handle(&request("POST", "/nuvio/profiles/9/delete", &[])).status, 400, "out of range");
+    }
+
+    #[test]
+    fn profile_pin_route_enforces_the_pin_contract() {
+        let shim = Arc::new(Shim::new(
+            Arc::new(FakeBackend),
+            Config { store: Some(crate::shim_store::test_store()), ..Config::default() },
+        ));
+        let pin = |method: &str, query: &[(&str, &str)]| shim.handle(&request(method, "/nuvio/profile-pin", query));
+        assert_eq!(pin("POST", &[("index", "0"), ("pin", "1234")]).status, 400);
+        assert_eq!(pin("POST", &[("index", "2"), ("pin", "abcd")]).status, 400);
+        assert_eq!(pin("POST", &[("index", "2"), ("pin", "1234")]).status, 200, "first set needs no current PIN");
+        assert_eq!(pin("GET", &[("index", "2")]).status, 200);
+        let body: Value = serde_json::from_slice(&pin("GET", &[("index", "2")]).body).unwrap();
+        assert_eq!(body["locked"], true);
+        assert_eq!(pin("GET", &[("index", "2"), ("pin", "0000")]).status, 200);
+        let bad: Value = serde_json::from_slice(&pin("GET", &[("index", "2"), ("pin", "0000")]).body).unwrap();
+        assert_eq!(bad["ok"], false);
+        assert_eq!(pin("POST", &[("index", "2"), ("pin", "9999")]).status, 401, "replace needs current");
+        assert_eq!(pin("POST", &[("index", "2"), ("pin", "9999"), ("current", "0000")]).status, 401);
+        assert_eq!(pin("POST", &[("index", "2"), ("pin", "9999"), ("current", "1234")]).status, 200);
+        assert!(shim.account.pin_allows(2, Some("9999")));
+        assert_eq!(pin("POST", &[("index", "2"), ("clear", "1")]).status, 401, "clear needs current");
+        assert_eq!(pin("POST", &[("index", "2"), ("clear", "1"), ("current", "9999")]).status, 200);
+        assert!(!shim.account.pin_locked(2));
+        assert_eq!(shim.handle(&request("POST", "/nuvio/profile-pin/forgot", &[("index", "2")])).status, 200);
+        assert_eq!(shim.handle(&request("POST", "/nuvio/profile-pin/forgot", &[("index", "7")])).status, 400);
+    }
+
+    #[test]
+    fn profile_routes_reject_the_wrong_method() {
+        let shim = signed_out_shim();
+        assert_eq!(shim.handle(&request("DELETE", "/nuvio/profile-pin", &[])).status, 404);
+        assert_eq!(shim.handle(&request("GET", "/nuvio/profile-pin/forgot", &[])).status, 404);
+        assert_eq!(shim.handle(&request("PUT", "/nuvio/avatars", &[])).status, 404);
+        assert_eq!(shim.handle(&request("POST", "/nuvio/library", &[])).status, 400, "no ratingKey");
+    }
+
+    #[test]
+    fn a_removal_needs_no_cached_metadata_but_an_add_does() {
+        let saved_type = "movie";
+        let save_id = "tt0133093";
+        let removed = Shim::write_meta(None, saved_type, save_id, false).expect("a removal makes a stub Meta");
+        assert_eq!(removed.id, save_id);
+        assert_eq!(removed.type_, saved_type);
+        assert!(removed.name.is_empty());
+        assert!(Shim::write_meta(None, saved_type, save_id, true).is_none(), "an add still needs the cache");
+        let cached = Arc::new(Meta { id: save_id.into(), type_: saved_type.into(), name: "The Matrix".into(), ..Meta::default() });
+        assert_eq!(Shim::write_meta(Some(cached), saved_type, save_id, true).unwrap().name, "The Matrix");
+    }
+
+    #[test]
+    fn a_signed_in_library_write_refuses_a_bad_saved_flag() {
+        let shim = shim_with_session("1");
+        let rk = shim.keys.key_of(&Ident::Title { type_: "movie".into(), id: "tt0133093".into() });
+        let response = shim.handle(&request("POST", "/nuvio/library", &[("ratingKey", &rk.0.to_string()), ("saved", "2")]));
+        assert_eq!(response.status, 400);
+    }
+}
+
+#[cfg(test)]
+mod seeded_catalog_route_tests {
+    use super::*;
+
+    struct PanicCatalogBackend;
+
+    impl Backend for PanicCatalogBackend {
+        fn catalogs(&self) -> Vec<CatalogInfo> {
+            vec![CatalogInfo {
+                key: "a/movie/top".into(),
+                title: "Top Movies".into(),
+                type_: "movie".into(),
+                genres: vec![],
+            }]
+        }
+        fn catalog_page(&self, _: &str, _: u32, _: Option<&str>) -> Fetch<MetaPreview> {
+            panic!("a seeded catalog page must never touch the addon");
+        }
+        fn search(&self, _: &str) -> Vec<(CatalogInfo, Vec<MetaPreview>)> { Vec::new() }
+        fn meta(&self, _: &str, _: &str) -> Fetch<Meta> { Fetch::ok(Vec::new(), 0, 1) }
+        fn streams(&self, _: &str, _: &str, _: Duration, _: &mut dyn FnMut(&[Stream])) -> Vec<Stream> { Vec::new() }
+        fn subtitles(&self, _: &str, _: &str) -> Vec<plx_stremio::model::Subtitle> { Vec::new() }
+    }
+
+    #[test]
+    fn the_hubs_route_serves_a_seeded_catalog_without_calling_the_addon() {
+        let shim = Arc::new(Shim::new(
+            Arc::new(PanicCatalogBackend),
+            Config { store: Some(crate::shim_store::test_store()), ..Config::default() },
+        ));
+        let ns = shim.catalog_state.ns.read().unwrap_or_else(|e| e.into_inner()).clone();
+        let key = crate::shim_catalog_cache::CatalogCache::key(&ns, "a/movie/top", None);
+        shim.catalog_state.durable.put(
+            &key,
+            vec![MetaPreview {
+                id: "tt-cached".into(),
+                type_: "movie".into(),
+                name: "Cached".into(),
+                ..Default::default()
+            }],
+            true,
+        );
+        shim.catalog_state.windows.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        let response = shim.handle(&Request {
+            method: "GET".into(),
+            path: "/hubs/sections/1".into(),
+            query: HashMap::new(),
+            headers: HashMap::new(),
+            body: Vec::new(),
+        });
+        assert_eq!(response.status, 200);
+        let body: Value = serde_json::from_slice(&response.body).unwrap();
+        let hubs = body["MediaContainer"]["Hub"].as_array().unwrap();
+        let movie = hubs.iter().find(|h| h["title"] == "Top Movies").expect("the seeded hub is returned");
+        let rows = movie["Metadata"].as_array().unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["title"], "Cached");
     }
 }

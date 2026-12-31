@@ -252,6 +252,7 @@ fn every_transcoder_answer_maps_to_the_row_the_plan_names() {
         ("500", ArtFetch::Status(500), false, false),
         ("502", ArtFetch::Status(502), false, false),
         ("no response", ArtFetch::NoResponse, false, false),
+        ("too large", ArtFetch::TooLarge, false, true),
         ("an empty body", ArtFetch::Bytes(Vec::new()), false, false),
         ("bytes that do not decode", ArtFetch::Bytes(b"<html>".to_vec()), false, true),
         ("a picture smaller than the box", ArtFetch::Bytes(png(419, 236)), false, true),
@@ -363,6 +364,7 @@ fn the_cover_identity_carries_the_language_and_neither_a_server_nor_a_profile() 
 /// The kinds are versioned strings, pinned: a change in what is stored under them must bump them.
 #[test]
 fn the_kinds_and_the_marker_are_pinned() {
+    // Fork Nuvio: reset to .1 for the fork's covers (see cover.rs).
     assert_eq!((COVER_KIND, COVER_NONE_KIND), ("cover.1", "cover-none.1"));
     assert_eq!(NO_COVER_MARKER, b"plx-no-cover-1");
 }

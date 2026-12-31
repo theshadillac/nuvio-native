@@ -1494,13 +1494,7 @@ impl WatchState {
     // watch state is already durable per profile; the switch hold can paint the
     // incoming viewer's Continue Watching from it instead of waiting for the watch sink.
     pub fn in_progress_for(&self, profile: u32) -> Vec<(RatingKey, Watch, serde_json::Value)> {
-        let file = self.shared.store.as_deref()
-            .and_then(|s| {
-                s.get(plx_nuvio_store::Table::Watch, &watch_key(profile))
-                    .or_else(|| (profile == 1).then(|| s.get(plx_nuvio_store::Table::Watch, "state")).flatten())
-            })
-            .and_then(|b| serde_json::from_slice::<WatchFile>(&b).ok())
-            .unwrap_or_default();
+        let file = self.file_for_profile(profile);
         let mut v: Vec<_> = file
             .items
             .iter()
@@ -1510,6 +1504,54 @@ impl WatchState {
         v.sort_by_key(|(_, w, _)| -w.last_viewed_at);
         v
     }
+
+    /// One profile's durable watch rows for `keys`, read without switching the active profile.
+    /// The profile-switch hold uses this to pick the incoming viewer's next episode before the
+    /// watch sink swaps `set_profile`.
+    pub fn watches_for(&self, profile: u32, keys: &[RatingKey]) -> std::collections::HashMap<RatingKey, Watch> {
+        let file = self.file_for_profile(profile);
+        keys.iter()
+            .filter_map(|key| {
+                file.items.get(&key.to_string()).cloned().map(|w| (*key, w))
+            })
+            .collect()
+    }
+
+    /// Recently finished rows (watched, no resume point left), newest first — the Continue
+    /// Watching hub uses these to publish a show's next unwatched episode as its on-deck card.
+    pub fn recently_finished(&self) -> Vec<(RatingKey, Watch)> {
+        let g = self.shared.lock_inner();
+        finished_items(&g.file.items)
+    }
+
+    /// [`recently_finished`](Self::recently_finished) for a profile being painted during a switch.
+    pub fn recently_finished_for(&self, profile: u32) -> Vec<(RatingKey, Watch)> {
+        let file = self.file_for_profile(profile);
+        finished_items(&file.items)
+    }
+
+    /// One profile's durable watch row, read straight from the store. A missing or corrupt row
+    /// is an ordinary cache miss. Used by the switch-hold readers so they never touch the active
+    /// profile's in-memory state.
+    fn file_for_profile(&self, profile: u32) -> WatchFile {
+        self.shared.store.as_deref()
+            .and_then(|s| {
+                s.get(plx_nuvio_store::Table::Watch, &watch_key(profile))
+                    .or_else(|| (profile == 1).then(|| s.get(plx_nuvio_store::Table::Watch, "state")).flatten())
+            })
+            .and_then(|b| serde_json::from_slice::<WatchFile>(&b).ok())
+            .unwrap_or_default()
+    }
+}
+
+fn finished_items(items: &HashMap<String, Watch>) -> Vec<(RatingKey, Watch)> {
+    let mut v: Vec<(RatingKey, Watch)> = items
+        .iter()
+        .filter(|(_, w)| w.offset_ms == 0 && w.view_count > 0 && w.last_viewed_at > 0)
+        .filter_map(|(k, w)| Some((k.parse().ok()?, w.clone())))
+        .collect();
+    v.sort_by_key(|(_, w)| -w.last_viewed_at);
+    v
 }
 
 /// Pending account-watch pushes, kept durably in the one redb file (`Table::WatchOutbox`)
@@ -2078,8 +2120,8 @@ pub const META_TTL_MOVIE: Duration = Duration::from_secs(30 * 24 * 3600);
 /// does not change once released.
 pub const META_SERIES_REFRESH_AFTER: Duration = Duration::from_secs(3 * 3600);
 /// The minimum gap between background revalidation spawns for one title:
-/// a detail open, its focus-warm and the row builds behind them share one
-/// fetch instead of one per caller.
+/// a detail open and the row builds behind it share one fetch instead of
+/// one per caller.
 pub const META_REFRESH_MIN_INTERVAL_SECS: i64 = 60;
 
 /// The TTL for one row. Anything that is not a series is treated as a movie: the addon types the
@@ -2140,6 +2182,12 @@ pub struct MetaCache {
     /// [`META_REFRESH_MIN_INTERVAL_SECS`] however many callers ask inside the
     /// window. Stamped synchronously at spawn time, before the worker runs.
     revalidate_attempted: Mutex<HashMap<(String, String), i64>>,
+    /// When the last episode revalidation for a series succeeded, in unix
+    /// seconds. Kept apart from the row's `at` so an unchanged revalidation
+    /// can satisfy [`Self::series_refresh_due`] without rewriting a large
+    /// redb row; in-memory only, with the row clock as the post-restart
+    /// fallback (the first open revalidates in the background anyway).
+    revalidated: Mutex<HashMap<(String, String), i64>>,
     /// Bumped by `retain_providers`/`clear` whenever rows are purged en
     /// masse. A `get()` that captured the generation before its durable read
     /// must not republish (or delete) against the new generation: its
@@ -2438,7 +2486,7 @@ impl MetaCache {
             }
         }
         remove_keys(store.as_deref(), plx_nuvio_store::Table::MetaCache, &expired_stamp_keys);
-        Arc::new(MetaCache { store, rows: Mutex::new(rows), facts_tried: Mutex::new(facts_tried), revalidate_failed: Mutex::new(HashMap::new()), revalidate_attempted: Mutex::new(HashMap::new()), generation: AtomicU64::new(0) })
+        Arc::new(MetaCache { store, rows: Mutex::new(rows), facts_tried: Mutex::new(facts_tried), revalidate_failed: Mutex::new(HashMap::new()), revalidate_attempted: Mutex::new(HashMap::new()), revalidated: Mutex::new(HashMap::new()), generation: AtomicU64::new(0) })
     }
 
     /// The cached meta for a title: RAM first, then the durable row. A
@@ -2573,6 +2621,20 @@ impl MetaCache {
         attempted.insert((type_.to_string(), id.to_string()), now);
     }
 
+    /// Record a successful episode revalidation for a title without rewriting
+    /// its meta row, and clear any failed-revalidation stamp. Entries older
+    /// than [`META_SERIES_REFRESH_AFTER`] are pruned on write.
+    pub(crate) fn note_revalidated(&self, type_: &str, id: &str) {
+        let key = (type_.to_string(), id.to_string());
+        self.revalidate_failed
+            .lock().unwrap_or_else(|e| e.into_inner())
+            .remove(&key);
+        let now = now_secs();
+        let mut stamps = self.revalidated.lock().unwrap_or_else(|e| e.into_inner());
+        stamps.retain(|_, at| now.saturating_sub(*at) < META_SERIES_REFRESH_AFTER.as_secs() as i64);
+        stamps.insert(key, now);
+    }
+
     /// Whether a series row's episode list is at least
     /// [`META_SERIES_REFRESH_AFTER`] old (and no failed revalidation is
     /// suppressing): the facts fill's cue to base its merge on a fresh
@@ -2584,10 +2646,14 @@ impl MetaCache {
         if self.revalidate_suppressed(type_, id) {
             return false;
         }
-        match self.row_at(type_, id) {
-            Some(at) => now_secs().saturating_sub(at) >= META_SERIES_REFRESH_AFTER.as_secs() as i64,
-            None => false,
-        }
+        let Some(at) = self.row_at(type_, id) else { return false };
+        let key = (type_.to_string(), id.to_string());
+        let last = self.revalidated
+            .lock().unwrap_or_else(|e| e.into_inner())
+            .get(&key)
+            .copied()
+            .map_or(at, |revalidated| at.max(revalidated));
+        now_secs().saturating_sub(last) >= META_SERIES_REFRESH_AFTER.as_secs() as i64
     }
 
     pub fn insert(self: &Arc<Self>, type_: &str, id: &str, meta: Arc<plx_stremio::model::Meta>) {
@@ -2727,6 +2793,7 @@ impl MetaCache {
         self.generation.fetch_add(1, Ordering::SeqCst);
         self.rows.lock().unwrap_or_else(|e| e.into_inner()).clear();
         self.facts_tried.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        self.revalidated.lock().unwrap_or_else(|e| e.into_inner()).clear();
         if let Some(store) = self.store.as_deref() {
             let _ = plx_nuvio_store::clear_table_in(store, plx_nuvio_store::Table::MetaCache);
         }
@@ -2798,6 +2865,12 @@ impl MetaCache {
                 tried.remove(key);
             }
         }
+        {
+            let mut revalidated = self.revalidated.lock().unwrap_or_else(|e| e.into_inner());
+            for key in &dropped {
+                revalidated.remove(key);
+            }
+        }
         if let Some(store) = self.store.as_deref() {
             for (type_, id) in &dropped {
                 let _ = store.remove(plx_nuvio_store::Table::MetaCache, &cache_key(type_, id));
@@ -2832,6 +2905,31 @@ pub enum RelatedSource {
 /// The related titles are kept as TMDB returned them and rebuilt into rows on each request: a row
 /// builder registers the fallback key a click on that card depends on, so a stored row would be a
 /// dead card after a restart.
+/// The display header of a title, kept beside its enrichment so a detail row can be
+/// built from the one canonical (IMDb-keyed) record with no TMDB or addon fetch —
+/// the fields `tmdb_details_row`/`tmdb_show_details_row` derive from a live details
+/// answer, plus the facts only an addon meta carries (certification, IMDb rating).
+/// URLs are stored as the live builders emit them. `None` on rows written before
+/// the header existed: they refresh once and gain one.
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct TitleHeader {
+    pub title: String,
+    pub poster: Option<String>,
+    pub backdrop: Option<String>,
+    pub logo: Option<String>,
+    pub overview: Option<String>,
+    pub genres: Vec<String>,
+    pub release_date: Option<String>,
+    /// Runtime in milliseconds as the live row publishes it (`0` when TMDB named none).
+    pub runtime_ms: i64,
+    /// The IMDb id behind this title, when resolved — the external-facing identity
+    /// streams, subtitles, markers, and the Nuvio account all require.
+    pub imdb_id: Option<String>,
+    pub certification: Option<String>,
+    pub imdb_rating: Option<String>,
+}
+
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct Enrichment {
@@ -2862,6 +2960,16 @@ pub struct Enrichment {
     /// related shelf — while a fetched-without-vote row (`score_fetched`, no score) is
     /// complete and never refetches on every open.
     pub score_fetched: bool,
+    /// Whether this fetch kept cast at the wide cap (20 billed). Rows written
+    /// while the cap was 10 deserialize with this `false` (the container
+    /// default), so the detail read treats them as incomplete and refreshes
+    /// once — the same one-time convergence `score_fetched` gave the vote.
+    /// A fetch TMDB answered with no cast still sets it: the cap was applied,
+    /// there was simply nobody to keep.
+    pub cast_wide: bool,
+    /// The display header for the canonical-record detail build (`None` on rows
+    /// written before it was kept — those refresh once and gain one).
+    pub header: Option<TitleHeader>,
 }
 
 impl Enrichment {
@@ -2879,10 +2987,11 @@ impl Enrichment {
     }
 
     /// Whether this row answers a detail open without another TMDB fetch: the related shelf
-    /// and the raw videos are kept, and the vote was asked for at least once (see
-    /// `score_fetched` for why a voteless answer still counts as complete).
+    /// and the raw videos are kept, the vote was asked for at least once (see
+    /// `score_fetched` for why a voteless answer still counts as complete), and the cast
+    /// was kept at the wide cap (see `cast_wide`).
     pub fn is_complete(&self) -> bool {
-        self.related.is_some() && self.videos.is_some() && self.score_fetched
+        self.related.is_some() && self.videos.is_some() && self.score_fetched && self.cast_wide
     }
 }
 
@@ -3111,6 +3220,41 @@ impl EnrichCache {
         Some(enrich)
     }
 
+    /// The RAM-resident row for one TMDB id, whichever id form it was stored under
+    /// (the canonical IMDb id, or a legacy `tmdb:<id>` key) — the in-memory half of
+    /// canonical resolution. An IMDb-keyed row wins over a legacy twin. Durable-only
+    /// rows evicted from RAM are found through the permanent reverse map instead
+    /// (`shim_tmdb_ids`), so this scan never touches the store.
+    pub fn find_by_tmdb_id(&self, type_: &str, tmdb_id: u64) -> Option<(String, Arc<Enrichment>)> {
+        let rows = self.rows.lock().unwrap_or_else(|e| e.into_inner());
+        let mut found: Option<(String, Arc<Enrichment>)> = None;
+        for ((t, id), (at, enrich)) in rows.iter() {
+            if t == type_ && enrich.tmdb_id == tmdb_id && now_secs().saturating_sub(*at) < ENRICH_TTL.as_secs() as i64 {
+                let prefer = id.starts_with("tt");
+                match &found {
+                    Some((existing_id, _)) if !existing_id.starts_with("tt") && !prefer => {}
+                    _ => found = Some((id.clone(), Arc::clone(enrich))),
+                }
+                if prefer {
+                    break;
+                }
+            }
+        }
+        found
+    }
+
+    /// Drop one title's row from RAM and the durable store (the legacy-key cleanup
+    /// when a canonical IMDb record supersedes a `tmdb:<id>`-keyed twin). The
+    /// generation bump keeps an in-flight `get` that already read the durable bytes
+    /// from republishing the removed row into RAM, as `clear` does.
+    pub fn remove(&self, type_: &str, id: &str) {
+        self.generation.fetch_add(1, Ordering::SeqCst);
+        self.rows.lock().unwrap_or_else(|e| e.into_inner()).remove(&(type_.to_string(), id.to_string()));
+        if let Some(store) = self.store.as_deref() {
+            let _ = store.remove(plx_nuvio_store::Table::EnrichCache, &cache_key(type_, id));
+        }
+    }
+
     pub fn insert(self: &Arc<Self>, type_: &str, id: &str, enrich: Enrichment) {
         let at = now_secs();
         let key = (type_.to_string(), id.to_string());
@@ -3159,6 +3303,43 @@ impl EnrichCache {
         let mut updated = (*current).clone();
         updated.collection = Some(parts.clone());
         self.insert(type_, id, updated);
+    }
+
+    /// Append recommendation pages the Related shelf fetched to top a
+    /// franchise-short shelf up to ten (see `related_hub`), so the next open
+    /// builds the shelf from disk again instead of paying the extra pages on
+    /// every visit. Ids already kept are not duplicated, and a call that
+    /// appends nothing writes nothing. Only the cached related path persists
+    /// this way — the fresh path runs before any row exists to append to.
+    ///
+    /// Accepted race: a concurrent `enrich_row` insert carrying a page-1-only
+    /// related list can land after this append and overwrite it (the same
+    /// clone-insert window `remember_collection` already lives with). That
+    /// costs one re-top-up on a later open; no wrong shelf is ever served
+    /// from it, because the cached path re-derives survivors on every read.
+    pub fn remember_related_movies(
+        self: &Arc<Self>,
+        type_: &str,
+        id: &str,
+        extra: &[plx_stremio::addons_tmdb::TmdbMovie],
+    ) {
+        let Some(current) = self.get(type_, id) else { return };
+        if !matches!(&current.related, Some(RelatedSource::Movies(_))) {
+            return;
+        }
+        let mut updated = (*current).clone();
+        let mut appended = false;
+        if let Some(RelatedSource::Movies(list)) = updated.related.as_mut() {
+            for movie in extra {
+                if !list.iter().any(|kept| kept.id == movie.id) {
+                    list.push(movie.clone());
+                    appended = true;
+                }
+            }
+        }
+        if appended {
+            self.insert(type_, id, updated);
+        }
     }
 
     /// Forget everything — the addon set changed, so a type and id may now name other content.
@@ -3850,8 +4031,19 @@ mod tests {
             "related": {"Movies": []},
             "videos": {"results": []},
             "score_fetched": true,
+            "cast_wide": true,
         })).unwrap();
         assert!(fetched.is_complete(), "fetched-without-vote is complete, not a refetch loop");
+        // A pre-wide-cast row (the same shape, minus `cast_wide`) is incomplete
+        // the same way a pre-vote row is: it refreshes once and gains cast 11..20.
+        let narrow: Enrichment = serde_json::from_value(serde_json::json!({
+            "tmdb_id": 157336,
+            "related": {"Movies": []},
+            "videos": {"results": []},
+            "score_fetched": true,
+        })).unwrap();
+        assert!(!narrow.cast_wide);
+        assert!(!narrow.is_complete(), "a pre-wide-cast row refreshes once");
     }
 
     #[test]

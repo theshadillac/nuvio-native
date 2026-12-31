@@ -21,6 +21,8 @@
 //! is the only writer of either.
 
 mod ass_subtitles;
+mod room_ask;
+pub mod room_panel;
 mod seek_jump;
 mod live;
 #[cfg(test)]
@@ -42,6 +44,8 @@ use plx_ui::frame::Budget;
 use plx_machine::machine::{
     By, Canon, Cx, Edge, Effects, EntryId, Fx, FocusKey, GroupId, Handled, InputKind, InstanceId,
     LogicalState, Machine, Host,
+    // Fork Nuvio: RequestId patterns the background poll's addressed answer.
+    RequestId,
 };
 use plx_ui::cards::{CardEvent, CardSource, SectionFrame};
 use plx_ui::geom::IndexElem;
@@ -144,6 +148,7 @@ impl BackMotion {
 }
 
 pub struct PlayerScreen {
+    room_line: plx_appkit::watch_party::LineShown,
     auto_skip: plx_appkit::skip_policy::OfferTimer,
     drawn_watch: Option<plx_appkit::skip_policy::OfferId>,
     declined_pair: Option<plx_appkit::skip_policy::OfferId>,
@@ -195,6 +200,10 @@ pub struct PlayerScreen {
     /// The page's one decision card: the sandbox repair's confirmation.
     repair_alert: plx_ui::decision_alert::DecisionAlert,
     repair_scroll: u32,
+    room_ask: Option<plx_appkit::watch_party::RoomAsk>,
+    room_asks: plx_appkit::watch_party::AskWatch,
+    room_waiting: Option<plx_appkit::watch_party::RoomAsk>,
+    room_view: std::sync::Arc<plx_appkit::watch_party::PartyView>,
     /// Which control of the failure read-out's row holds focus — an index into
     /// `player_hud::FailureReadout::actions`, reset to the primary each time a failure takes the
     /// frame. The screen owns it the way `HudNav` owns the transport's highlight.
@@ -220,6 +229,19 @@ pub struct PlayerScreen {
     /// named phases stepped by keys and the frame ([`zap::Live`]). Idle on every VOD playback, which draws and
     /// answers nothing from it.
     live: zap::Live,
+    // Fork Nuvio: the background late-data poll (see `nuvio_poll_tick`): the decision
+    // read is cache-only now, so sidecars/markers still warming at the click land in
+    // the playing item through addressed `/nuvio/streams` answers instead of holding
+    // the open. Request id fences the answer; `nuvio_poll_rk` re-arms per item.
+    nuvio_poll_req: u32,
+    nuvio_poll_pending: bool,
+    nuvio_poll_attempts: u32,
+    nuvio_poll_done: bool,
+    nuvio_poll_rk: String,
+    // Fork Nuvio: the sid the in-flight ask was armed under, fenced at landing
+    // alongside the rk (a server switch mid-flight must not append cross-server).
+    nuvio_poll_sid: Option<plx_plex::plex::ServerId>,
+    nuvio_poll_auto_sub_done: bool,
 }
 
 impl PlayerScreen {
@@ -235,6 +257,11 @@ impl PlayerScreen {
             row: HudMotion::new(),
             up_next: Countdown::default(),
             auto_skip: Default::default(), drawn_watch: None, declined_pair: None,
+            room_line: Default::default(),
+            room_ask: None,
+            room_asks: Default::default(),
+            room_waiting: None,
+            room_view: Default::default(),
             slot: ControlSlot::Discs(player_hud::Controls::NONE),
             busy: plx_appkit::player_hud::Busy::None,
             presentation: Default::default(),
@@ -253,6 +280,13 @@ impl PlayerScreen {
             model: HudModel::default(),
             compiled,
             live: zap::Live::default(),
+            nuvio_poll_req: 0,
+            nuvio_poll_pending: false,
+            nuvio_poll_attempts: 0,
+            nuvio_poll_done: false,
+            nuvio_poll_rk: String::new(),
+            nuvio_poll_sid: None,
+            nuvio_poll_auto_sub_done: false,
         }
     }
 
@@ -404,7 +438,7 @@ impl PlayerScreen {
             up: &self.up_next,
             open: self.hud.sections.bits(),
             slot: self.draw_slot(),
-            busy: self.busy,
+            busy: self.room_line.busy(self.busy),
             focus: self.hud.nav.focus,
             btn: self.hud.nav.btn,
             tab: self.hud.nav.tab,
@@ -412,6 +446,7 @@ impl PlayerScreen {
             transport: self.middle_up(),
             measure,
             meta,
+            room_line: self.room_line.shown(now),
         };
         let receipt = plx_appkit::player_hud::render::draw_with_receipt(&self.compiled, &frame, df, &mut self.row, plx_ui::Painter::root());
         let watch = if receipt.offer_drawn && self.watch_visible() {
@@ -547,7 +582,8 @@ impl PlayerScreen {
     /// whole page instead of a dozen hand-placed calls with nothing keeping them in step.
     ///
     /// The terms, and the animator class each stands for (the inventory this replaces):
-    /// * `playpos_ns` / `seek_display_ns` / `scrub_ns`, WHILE THE TRANSPORT IS UP — the scrub bar,
+    /// * `playpos_ns` / `seek_display_ns` / `scrub_ns`, and the model's `shown_pos_ns` / `bar_duration_ns`
+    ///   (the position and length the bar draws), WHILE THE TRANSPORT IS UP — the scrub bar,
     ///   the playhead knob, both clocks and the accelerating hold-to-scrub ramp: the MEDIA CLOCK
     ///   class. Conditional because none of it is drawn with the HUD hidden, which is ~99% of a
     ///   playback; reporting it there would present every frame for a picture nobody draws.
@@ -582,6 +618,10 @@ impl PlayerScreen {
             mix(self.model.end_time.map_or(0, |[hour, minute]| 1 + (hour * 60 + minute) as u64));
             mix(plx_media::player::seek_display_ns(ps).unwrap_or(-1) as u64);
             mix(plx_media::player::TX.scrub_ns.load(Relaxed) as u64);
+            // what the bar draws: where the viewer is, and its length, which move on their own while a resume is held
+            // or the server's runtime stands in for a duration the backend has not reported
+            mix(self.model.shown_pos_ns() as u64);
+            mix(self.model.bar_duration_ns() as u64);
             // the scrub's fades, card and knob clock: a frame is owed for as long as one runs
             if self.row.scrub_motion_animating(now) {
                 mix(u64::from(now));
@@ -762,6 +802,20 @@ impl<H: PlayerLike + crate::registry::MetadataLike> Machine<H> for PlayerScreen 
     /// was a field of the loop's pointer machine whose producer had become unreachable.
     fn step(&mut self, ev: &Self::Ev, cx: &Cx<'_, H>, fx: &mut Effects<'_, H>) -> Handled {
         self.set_presentation(H::screen_inputs(cx).player_presentation.clone());
+        if self.room_line.follow(&H::screen_inputs(cx).watch_party, cx.tick.ms) {
+            self.hud.extend(cx.tick.ms, input::HUD_LINGER_MS);
+            fx.invalidate(plx_machine::present::Provenance::Input);
+        }
+        let room = std::sync::Arc::clone(&H::screen_inputs(cx).watch_party);
+        if let Some(ask) = self.room_asks.follow(&room) {
+            self.raise_room(ask, &room, fx);
+        }
+        if !self.repair_alert.visible() {
+            if let Some(ask) = self.room_waiting.take() {
+                self.raise_room(ask, &room, fx);
+            }
+        }
+        self.room_view = room;
         if self.repair_alert.visible() {
             match ev {
                 ScreenEvent::FocusMoved { to, .. } => {
@@ -849,6 +903,12 @@ impl<H: PlayerLike + crate::registry::MetadataLike> Machine<H> for PlayerScreen 
                 self.row.drop_cast_strip();
                 self.hud.extend(*now, *hud_ms);
                 Self::repair_focus(fx, self.rest_group());
+                self.publish();
+                Handled::Yes
+            }
+            ScreenEvent::App(AppMsg::PlayerAskRoom(ask)) => {
+                let view = std::sync::Arc::clone(&self.room_view);
+                self.raise_room(ask.clone(), &view, fx);
                 self.publish();
                 Handled::Yes
             }
@@ -1040,7 +1100,18 @@ impl<H: PlayerLike + crate::registry::MetadataLike> Machine<H> for PlayerScreen 
                 }
                 Handled::Yes
             }
+            // Fork Nuvio: the background late-data poll's addressed answer (see
+            // `nuvio_poll_tick`): appends late sidecars/markers to the playing item.
+            ScreenEvent::Async(RequestId(req), AppMsg::Nuvio(crate::registry::NuvioResult::Streams(list)))
+                if *req == self.nuvio_poll_req && self.nuvio_poll_pending =>
+            {
+                self.nuvio_poll_land(cx, fx, list.clone());
+                Handled::Yes
+            }
             ScreenEvent::Tick(tick) => {
+                // Fork Nuvio: arm the background late-data poll (a no-op until the
+                // playing item is known, and once every leg has settled).
+                self.nuvio_poll_tick(cx, fx);
                 if self.hud.nav.focus == GROUP_ROW && !self.row_enabled(self.hud.nav.btn) {
                     self.hud.nav.btn = self.row_primary();
                     Self::repair_focus(fx, GROUP_ROW);
@@ -1062,8 +1133,9 @@ impl<H: PlayerLike + crate::registry::MetadataLike> Machine<H> for PlayerScreen 
                     Self::repair_focus(fx, self.rest_group());
                 }
                 let stale = !H::session(cx).jail_load_blocked;
-                if self.repair_alert.visible() && stale { self.repair_alert.close(); }
+                if self.repair_alert.visible() && stale && self.room_ask.is_none() { self.repair_alert.close(); }
                 self.repair_alert.update(tick.dt());
+                if !self.repair_alert.visible() { self.room_ask = None; }
                 // The control row's springs and the resume clock are stepped once per FRAME and
                 // never from `draw_hud` — this row is not drawn on every frame of the route, so a
                 // spring advanced in the draw would run at a rate that depended on which overlay
@@ -1392,6 +1464,8 @@ impl PlayerScreen {
             A::Repair => {
                 if ps.repair_status == plx_os::tv::native_video::State::Idle && !self.repair_alert.visible() {
                     self.repair_scroll = 0;
+                    self.room_ask = None;
+                    self.repair_alert.set_last_is_note(false);
                     self.repair_alert.open_with_body(plx_os::i18n::msg::widgets_repair_question_c(), plx_os::i18n::msg::widgets_repair_body());
                     Self::repair_focus(fx, GROUP_REPAIR);
                 }
@@ -1402,15 +1476,54 @@ impl PlayerScreen {
     fn repair_answer<H: AppLike>(&mut self, confirm: bool, fx: &mut Effects<'_, H>) {
         if !self.repair_alert.is_open() { return; }
         self.repair_alert.dismiss();
+        if let Some(ask) = self.room_ask.clone() {
+            for reply in room_ask::replies(ask, confirm) {
+                match reply {
+                    room_ask::Reply::Exit => Self::ask(fx, PlayerReq::Exit),
+                    room_ask::Reply::Room(request) => fx.push(Fx::App(AppFx::WatchParty(request))),
+                    room_ask::Reply::Panel => Self::ask(fx, PlayerReq::OpenOverlay(overlay::OverlayKind::WatchParty)),
+                }
+            }
+            Self::repair_focus(fx, self.rest_group());
+            return;
+        }
         if confirm { Self::ask(fx, PlayerReq::RepairSandbox); }
         Self::repair_focus(fx, GROUP_FAILURE);
+    }
+    fn raise_room<H: AppLike>(
+        &mut self, ask: plx_appkit::watch_party::RoomAsk, view: &plx_appkit::watch_party::PartyView, fx: &mut Effects<'_, H>,
+    ) {
+        if self.repair_alert.visible() && self.room_ask.is_none() {
+            self.room_waiting = Some(ask);
+            return;
+        }
+        let card = room_ask::card(&ask, view, self.model.playpos_ns / 1_000_000);
+        if matches!(ask, plx_appkit::watch_party::RoomAsk::Ended { .. }) {
+            Self::ask(fx, PlayerReq::Transport(Some(false)));
+        }
+        self.repair_scroll = 0;
+        self.repair_alert.set_last_is_note(card.note);
+        self.repair_alert.open_card(card.title, card.paragraphs, card.answers);
+        self.room_ask = Some(ask);
+        Self::repair_focus(fx, GROUP_REPAIR);
+        fx.invalidate(plx_machine::present::Provenance::Input);
+    }
+    fn leave<H: AppLike>(&mut self, fx: &mut Effects<'_, H>) {
+        if self.room_view.leaving_stops_others() && !self.repair_alert.visible() {
+            let view = std::sync::Arc::clone(&self.room_view);
+            self.raise_room(plx_appkit::watch_party::RoomAsk::StopForEveryone, &view, fx);
+        } else {
+            Self::ask(fx, PlayerReq::Exit);
+        }
     }
     /// The confirmation's answers as an accessibility id names them: `repair.cancel`, and
     /// `repair.confirm` while the alert offers two.
     fn repair_answers(&self) -> plx_ui::decision_alert::AlertAnswers {
-        plx_ui::decision_alert::AlertAnswers::new(GROUP_REPAIR, REPAIR_CANCEL, REPAIR_CONFIRM, "cancel", "confirm")
-            .under("repair")
-            .counted(self.repair_alert.answers())
+        match &self.room_ask {
+            Some(ask) => room_ask::answers(ask, GROUP_REPAIR, REPAIR_CANCEL, REPAIR_CONFIRM),
+            None => plx_ui::decision_alert::AlertAnswers::new(GROUP_REPAIR, REPAIR_CANCEL, REPAIR_CONFIRM, "cancel", "confirm").under("repair"),
+        }
+        .counted(self.repair_alert.answers())
     }
 
     fn repair_rect(&self, confirm: bool, measure: &dyn plx_machine::machine::Measure) -> Rect {
@@ -1708,7 +1821,7 @@ impl PlayerScreen {
                 Handled::Yes
             }
             Key::Back if edge == Edge::Down && self.hud.back_leaves_at_press => {
-                Self::ask(fx, PlayerReq::Exit);
+                self.leave(fx);
                 Handled::Yes
             }
             // **BACK over an offered stand-in dismisses the OFFER, not the transport.** A Skip
@@ -1738,7 +1851,7 @@ impl PlayerScreen {
             }
             Key::Stop | Key::Back => {
                 if edge == Edge::Down {
-                    Self::ask(fx, PlayerReq::Exit);
+                    self.leave(fx);
                 }
                 Handled::Yes
             }
@@ -2432,6 +2545,205 @@ impl PlayerScreen {
         }
     }
 
+    // Fork Nuvio: the background late-data poll. The decision read is cache-only for
+    // sidecars and crowd markers (detail warmed them in the background), so anything
+    // still in flight at the click lands here instead of holding the open: each Tick
+    // arms one addressed `/nuvio/streams` ask while the playing item is known,
+    // answers append sidecars/markers to the playing item (auto-selecting the
+    // shim's picked sidecar once, only while no subtitle choice stands), and the
+    // poll stops when the shim reports streams, subtitles and markers all settled.
+    fn nuvio_poll_tick<H: PlayerLike + crate::registry::MetadataLike>(
+        &mut self,
+        cx: &Cx<'_, H>,
+        fx: &mut Effects<'_, H>,
+    ) {
+        let ps = H::session(cx);
+        // Live channels have no shim stream slot to poll.
+        if plx_media::route::is_live(ps) {
+            return;
+        }
+        let sid = plx_media::route::cur_sid(ps);
+        let rk = plx_media::route::cur_rk(ps);
+        if rk.is_empty() {
+            return;
+        }
+        let meta = H::metadata(cx);
+        let Some(item) = meta.playing() else { return };
+        if !plx_plex::plex::same_item((item.sid, &item.rk), (sid, &rk)) {
+            return;
+        }
+        let duration_ms = item.duration_ms.map_or(0, |d| d as i64);
+        if rk != self.nuvio_poll_rk {
+            self.nuvio_poll_rk = rk.clone();
+            self.nuvio_poll_sid = None;
+            self.nuvio_poll_attempts = 0;
+            self.nuvio_poll_done = false;
+            self.nuvio_poll_auto_sub_done = false;
+        }
+        if self.nuvio_poll_pending || self.nuvio_poll_done {
+            return;
+        }
+        // Bounded poll: a leg that never settles (a warm that keeps failing
+        // transport, a shim that never reports complete) must not spawn a worker
+        // twice a second for the whole playback. 16 asks with backoff to a 4 s
+        // worker delay covers the addons' settling window amply.
+        if self.nuvio_poll_attempts >= 16 {
+            self.nuvio_poll_done = true;
+            return;
+        }
+        self.nuvio_poll_attempts += 1;
+        self.nuvio_poll_req = self.nuvio_poll_req.wrapping_add(1).max(1);
+        self.nuvio_poll_pending = true;
+        self.nuvio_poll_sid = Some(sid);
+        let delay_ms = match self.nuvio_poll_attempts {
+            1 => 0,
+            2 => 500,
+            3 => 1_000,
+            4 => 2_000,
+            _ => 4_000,
+        };
+        fx.push(Fx::App(AppFx::Nuvio(crate::registry::NuvioReq::Streams {
+            sid,
+            rk,
+            delay_ms,
+            duration_ms,
+            reply: crate::registry::NuvioReply { to: fx.from(), request: self.nuvio_poll_req },
+            retry: false,
+        })));
+    }
+
+    // Fork Nuvio: one background-poll answer (see `nuvio_poll_tick`): append its
+    // late sidecars and crowd markers to the playing item, auto-select the shim's
+    // picked sidecar only while the session still has no subtitle choice standing
+    // (an un-memorized commit; ForcedOnly commits as forced-only, never as a Track
+    // pick; a STANDING Off never auto-selects, while the Off the ladder fell into
+    // because no sidecar existed yet is replaced), and stop when every leg reports
+    // settled.
+    // A refused read only clears the in-flight flag: the next Tick re-arms (bounded
+    // by the attempt cap), so a transient refusal cannot latch the poll off.
+    fn nuvio_poll_land<H: PlayerLike + crate::registry::MetadataLike>(
+        &mut self,
+        cx: &Cx<'_, H>,
+        fx: &mut Effects<'_, H>,
+        list: Option<plx_plex::plex::nuvio::StreamList>,
+    ) {
+        self.nuvio_poll_pending = false;
+        let Some(list) = list else {
+            return;
+        };
+        let ps = H::session(cx);
+        let sid = plx_media::route::cur_sid(ps);
+        let rk = plx_media::route::cur_rk(ps);
+        if rk != self.nuvio_poll_rk || self.nuvio_poll_sid.is_some_and(|armed| armed != sid) {
+            // The item (or server) changed under the poll: re-arm for the new one
+            // next Tick, appending nothing from the stale answer.
+            self.nuvio_poll_rk = rk;
+            self.nuvio_poll_sid = None;
+            self.nuvio_poll_attempts = 0;
+            self.nuvio_poll_done = false;
+            self.nuvio_poll_auto_sub_done = false;
+            return;
+        }
+        if !list.markers.is_empty() {
+            let markers = list.markers.clone();
+            fx.push(Fx::App(AppFx::Store(
+                plx_data::stores::StoreId::Metadata,
+                plx_data::stores::StoreCmd::Metadata(
+                    plx_data::stores::metadata::MetadataCmd::AppendPlayingMarkers {
+                        sid,
+                        rk: rk.clone(),
+                        markers,
+                    },
+                ),
+            )));
+        }
+        let sub_mode = plx_media::route::cur_sub_mode(ps);
+        let mut auto_commit = None;
+        if !list.subtitles.is_empty() {
+            let meta = H::metadata(cx);
+            let item = meta
+                .playing()
+                .filter(|it| plx_plex::plex::same_item((it.sid, &it.rk), (sid, &rk)))
+                .cloned();
+            if let Some(item) = item {
+                let mut probe_item = item;
+                for sub in &list.subtitles {
+                    let stream = plx_data::metadata::Stream {
+                        id: sub.id,
+                        lang: sub.lang.clone(),
+                        lang_code: sub.lang.clone(),
+                        codec: sub
+                            .codec
+                            .clone()
+                            .filter(|c| !c.is_empty())
+                            .unwrap_or_else(|| "srt".into()),
+                        title: sub.title.clone().unwrap_or_default(),
+                        external: true,
+                        key: sub
+                            .key
+                            .clone()
+                            .filter(|k| !k.is_empty())
+                            .unwrap_or_else(|| format!("/library/streams/{}.srt", sub.id)),
+                        selected: sub.selected,
+                        default: sub.selected,
+                        ..Default::default()
+                    };
+                    fx.push(Fx::App(AppFx::Store(
+                        plx_data::stores::StoreId::Metadata,
+                        plx_data::stores::StoreCmd::Metadata(
+                            plx_data::stores::metadata::MetadataCmd::AppendPlayingSub {
+                                sid,
+                                rk: rk.clone(),
+                                stream: stream.clone(),
+                            },
+                        ),
+                    )));
+                    probe_item.subs.push(stream);
+                    if sub.selected && auto_commit.is_none() {
+                        auto_commit =
+                            plx_appkit::track_menu::TrackCommit::subtitle_for_stream_id(
+                                &probe_item,
+                                sub.id,
+                            )
+                            .map(|commit| match commit {
+                                // A ForcedOnly session takes its late pick as forced-only,
+                                // never as a Track pick (which would convert the mode).
+                                plx_appkit::track_menu::TrackCommit::Subtitle {
+                                    render_ordinal,
+                                    stream_id,
+                                    ..
+                                } if sub_mode == plx_media::route::SubMode::ForcedOnly => {
+                                    plx_appkit::track_menu::TrackCommit::SubtitleForcedOnly {
+                                        render_ordinal,
+                                        stream_id,
+                                        lang: sub.lang.clone(),
+                                        changed: true,
+                                    }
+                                }
+                                other => other,
+                            });
+                    }
+                }
+            }
+        }
+        if let Some(commit) = auto_commit {
+            // Fork Nuvio: an Off the ladder fell into because no sidecar existed yet is not a
+            // choice; only a standing choice (pre-play Off, remembered Off/Forced only, retry
+            // selection, or a viewer pick) keeps the late addon's auto-pick from landing.
+            if !self.nuvio_poll_auto_sub_done
+                && plx_media::route::cur_sub_sid(ps) == 0
+                && (sub_mode != plx_media::route::SubMode::Off
+                    || !plx_media::route::cur_sub_choice_standing(ps))
+            {
+                self.nuvio_poll_auto_sub_done = true;
+                fx.push(Fx::App(AppFx::Player(PlayerReq::CommitTrack(commit))));
+            }
+        }
+        if list.complete && list.subtitles_complete && list.markers_complete {
+            self.nuvio_poll_done = true;
+        }
+    }
+
     /// Fork Nuvio: the cast strip's Shelf takes its turn at an event, like
     /// [`Self::step_strip`]: its Tick springs, its pop and scroll on focus moves.
     /// A committed press is answered by the PressCommit arm (a no-op in v1), so the
@@ -2703,7 +3015,7 @@ impl PlayerScreen {
     fn caption_band(&self) -> plx_media::player::text_style::HudBand {
         // Fork Nuvio: stamp this frame's picture bottom (from the published model) so Auto's
         // limit and rise follow the letterbox, in this one builder every caption draw reads.
-        self.compiled.band().with_rise(self.row.caption_rise()).with_viewport_bottom(self.model.video_bottom)
+        self.compiled.band().with_viewport_bottom(self.model.video_bottom).with_rise(self.row.caption_rise())
     }
 
     /// Which of the HUD's three transport groups holds `elem` — the failure row and the repair
@@ -3119,7 +3431,12 @@ impl<H: PlayerLike + crate::registry::MetadataLike> Focusable<H> for PlayerScree
         use player_hud::{ELEM_CHAPTER_BASE, ELEM_FAILURE_BASE, ELEM_FAILURE_END, ELEM_SCRUB, ELEM_SECTION_BASE, ELEM_SECTION_END, ELEM_TAB_BASE};
         let key = *key;
         if self.repair_alert.visible() {
-            return self.repair_answers().a11y(key);
+            let answer = self.repair_answers().a11y(key)?;
+            let plays = key == REPAIR_CONFIRM && matches!(self.room_ask, Some(plx_appkit::watch_party::RoomAsk::Mismatch { .. }));
+            return Some(match self.room_view.chosen_key.clone().filter(|_| plays) {
+                Some(rating_key) => answer.with_subject(rating_key),
+                None => answer,
+            });
         }
         let chapters = plx_appkit::chapters_panel::has_chapters(H::metadata(cx));
         if key == ELEM_SCRUB {
@@ -3394,7 +3711,11 @@ impl<H: PlayerLike + crate::registry::MetadataLike> Screen<H> for PlayerScreen {
         plx_appkit::player_hud::classic::draw_readout(self.presentation.failure.as_deref(), self.busy, now, self.failure_sel, f.measure);
         if self.repair_alert.visible() {
             self.repair_alert.draw_scrim(f);
-            self.repair_alert.draw(plx_os::i18n::msg::settings_cancel_c(), plx_os::i18n::msg::widgets_repair_action_c(), f.measure, f.route_navigation(), f.press);
+            let (cancel, affirm) = self.room_ask.as_ref().map_or(
+                (plx_os::i18n::msg::settings_cancel_c(), plx_os::i18n::msg::widgets_repair_action_c()),
+                room_ask::labels,
+            );
+            self.repair_alert.draw(cancel, affirm, f.measure, f.route_navigation(), f.press);
         }
         self.record_stops(f, hud_drawn);
     }
@@ -4011,6 +4332,30 @@ pub(crate) mod step_ladder_tests {
         plx_media::player::sidecar::reset();
     }
 
+    /// **What the bar draws from owes a frame.** The bar shows where the viewer is
+    /// (`HudModel::shown_pos_ns`) against its length (`HudModel::bar_duration_ns`), and either can move
+    /// while the published playhead and seek target stand still: the resume a Feed play holds until its
+    /// first frame, and the server's runtime landing before the demuxer reports a duration.
+    #[test]
+    fn the_bars_position_and_length_change_the_clock_fingerprint() {
+        let _g = plx_base::testlock::serial();
+        let mut page = PlayerScreen::new(ENTRY, plx_appkit::player_hud::loaded::classic_for_test());
+        page.hud.until = 5_000;
+        let cx = cx();
+        let ps = TestHost::session(&cx);
+        assert!(page.hud_up(ps, 1_000));
+        let at = |page: &mut PlayerScreen, model: HudModel| {
+            page.set_model(model);
+            page.clock_fingerprint(ps, 1_000)
+        };
+        let idle = at(&mut page, HudModel::default());
+        assert_ne!(idle, at(&mut page, HudModel { intended_ns: Some(12_000_000_000), ..Default::default() }),
+            "the held resume is a change");
+        assert_ne!(idle, at(&mut page, HudModel { runtime_ns: 1_500_000_000_000, ..Default::default() }),
+            "the server's runtime giving the bar its length is a change");
+        assert_eq!(idle, at(&mut page, HudModel::default()), "and nothing else moved");
+    }
+
     /// **A live airing's words changing owes a frame.** The banner's "22m left" is worded at draw
     /// from the model's wall time, and nothing else on the screen moves when the minute turns, so the
     /// fingerprint follows the airing's phase: it moves when a minute counts down (not with the second
@@ -4045,6 +4390,25 @@ pub(crate) mod step_ladder_tests {
         let idle = plx_media::route::idle_session_for_test();
         let (a, b) = (at(&mut page, idle, Some(BEGIN + 20 * 60), 0), at(&mut page, idle, Some(BEGIN + 21 * 60), 0));
         assert_eq!(a, b);
+    }
+
+    /// **A paused playback's finish time ticking a minute owes one frame.** While paused, the HUD
+    /// stays up and the playhead is still; `clock_fingerprint` must stay identical within the
+    /// minute and move when `end_time` advances to the next minute.
+    #[test]
+    fn a_paused_end_time_minute_tick_changes_the_clock_fingerprint() {
+        let _g = plx_base::testlock::serial();
+        let ps = plx_media::route::idle_session_for_test();
+        let mut page = PlayerScreen::new(ENTRY, plx_appkit::player_hud::loaded::classic_for_test());
+        page.set_model(HudModel { paused: true, end_time: Some([21, 35]), ..Default::default() });
+        assert!(page.hud_up(ps, 1_000), "paused transport keeps the HUD up");
+        let first = page.clock_fingerprint(ps, 1_000);
+        // Same minute: no extra frame owed.
+        page.set_model(HudModel { paused: true, end_time: Some([21, 35]), ..Default::default() });
+        assert_eq!(first, page.clock_fingerprint(ps, 1_000), "steady within the minute");
+        // Next minute: one frame owed to update the finish time.
+        page.set_model(HudModel { paused: true, end_time: Some([21, 36]), ..Default::default() });
+        assert_ne!(first, page.clock_fingerprint(ps, 1_000), "minute rollover moves the fingerprint");
     }
 
     /// The wall time arrives on the model the app sends and is what the screen keeps: it has no second
@@ -6498,6 +6862,239 @@ mod repair_confirmation_tests {
         }
         out.into_iter().filter_map(|e| match e.fx { Fx::App(AppFx::Player(req)) => Some(req), _ => None }).collect()
     }
+    // Fork Nuvio: the background late-data poll arms on Tick once the playing item
+    // is known, does not re-arm while its ask is in flight, and its answer appends
+    // the late markers/sidecar (auto-selecting the shim's pick while no subtitle
+    // choice stands) before reporting settled.
+    #[test]
+    fn background_poll_arms_on_tick_and_appends_late_data() {
+        use crate::registry::{AppFx, NuvioReq, NuvioResult};
+        use plx_data::stores::metadata::MetadataCmd;
+        use plx_data::stores::{StoreCmd, StoreId};
+        let _guard = plx_base::testlock::serial();
+        let mut ps = plx_media::route::PlaybackSession::IDLE;
+        let sid = plx_media::route::cur_sid(&ps);
+        plx_media::route::seed_queue_for_test(
+            &mut ps,
+            "42",
+            vec![plx_plex::plex::QueueRow { item_id: 42, sid, rk: "42".into(), kind: "movie".into(), ..Default::default() }],
+            None,
+        );
+        assert!(test_store().run(MetadataCmd::InstallPlaying(Some(plx_data::metadata::PlayingItem {
+            sid, rk: "42".into(), show_rk: String::new(), kind: "movie".into(),
+            duration_ms: Some(9_000_000), audio: Vec::new(), subs: Vec::new(),
+            video_fps: 0.0, width: 0, height: 0, bitrate: 0, video_kbps: 0,
+            dovi: Default::default(), markers: Vec::new(), chapters: Vec::new(),
+            cast: Vec::new(), hdr: false, sub_choice: Default::default(), versions: Vec::new(),
+        }))));
+        // Fork Nuvio: playback landed before any sidecar existed, so the ladder fell into Off
+        // (not a standing choice) — the late addon's pick must still auto-select.
+        plx_media::route::set_sub_mode_for_test(&mut ps, plx_media::route::SubMode::Off);
+        assert!(!plx_media::route::cur_sub_choice_standing(&ps));
+        let mut page = PlayerScreen::new(EntryId(1), plx_appkit::player_hud::loaded::classic_for_test());
+        let step_all = |page: &mut PlayerScreen, ev: ScreenEvent<TestHost>| {
+            super::overlay_tests::publish_presentation_fixture(
+                super::overlay_tests::presentation_fixture(&ps),
+            );
+            let mut out = Vec::new();
+            let mut present = plx_machine::present::Present::new();
+            page.step(
+                &ev,
+                &context(&ps, None),
+                &mut Effects::new(&mut out, MachineId::Instance(InstanceId(1)), &mut present),
+            );
+            out.into_iter().map(|e| e.fx).collect::<Vec<_>>()
+        };
+        let tick = |ms: u32| ScreenEvent::Tick(Tick { ms, dt_us: 16_000 });
+        let fx = step_all(&mut page, tick(1_000));
+        assert!(page.nuvio_poll_pending, "the Tick armed the poll");
+        assert!(
+            fx.iter().any(|f| matches!(
+                f,
+                Fx::App(AppFx::Nuvio(NuvioReq::Streams {
+                    rk, duration_ms: 9_000_000, retry: false, ..
+                })) if rk == "42"
+            )),
+            "first ask carries the item and its probed duration"
+        );
+        let fx = step_all(&mut page, tick(1_016));
+        assert!(
+            !fx.iter().any(|f| matches!(f, Fx::App(AppFx::Nuvio(NuvioReq::Streams { .. })))),
+            "no second ask while the first is in flight"
+        );
+        let list = plx_plex::plex::nuvio::StreamList {
+            complete: true,
+            subtitles_complete: true,
+            markers_complete: false,
+            markers: vec![plx_plex::plex::nuvio::StreamMarker {
+                kind: "intro".into(),
+                start_time_offset: 0,
+                end_time_offset: 60_000,
+                is_final: false,
+            }],
+            subtitles: vec![plx_plex::plex::nuvio::StreamSubtitle {
+                id: 9001,
+                lang: "en".into(),
+                title: Some("English".into()),
+                selected: true,
+                key: Some("/library/streams/9001.srt".into()),
+                codec: Some("srt".into()),
+            }],
+            ..Default::default()
+        };
+        let req = page.nuvio_poll_req;
+        let fx = step_all(
+            &mut page,
+            ScreenEvent::Async(RequestId(req), AppMsg::Nuvio(NuvioResult::Streams(Some(list)))),
+        );
+        assert!(!page.nuvio_poll_done, "markers still settling: the poll continues");
+        assert!(
+            fx.iter().any(|f| matches!(
+                f,
+                Fx::App(AppFx::Store(
+                    StoreId::Metadata,
+                    StoreCmd::Metadata(MetadataCmd::AppendPlayingMarkers { rk, .. })
+                )) if rk == "42"
+            )),
+            "late markers append"
+        );
+        assert!(
+            fx.iter().any(|f| matches!(
+                f,
+                Fx::App(AppFx::Store(
+                    StoreId::Metadata,
+                    StoreCmd::Metadata(MetadataCmd::AppendPlayingSub { stream, .. })
+                )) if stream.id == 9001
+            )),
+            "the late sidecar appends"
+        );
+        assert!(
+            fx.iter().any(|f| matches!(
+                f,
+                Fx::App(AppFx::Player(PlayerReq::CommitTrack(
+                    plx_appkit::track_menu::TrackCommit::Subtitle { stream_id: 9001, memo: None, .. }
+                )))
+            )),
+            "the shim's pick auto-selects while no subtitle choice stands"
+        );
+        // An incomplete answer re-arms on the next Tick with backoff, and a refused
+        // read only clears the in-flight flag — neither stops the poll (the attempt
+        // cap in `nuvio_poll_tick` bounds a leg that never settles).
+        let fx = step_all(&mut page, tick(2_000));
+        assert!(
+            fx.iter().any(|f| matches!(
+                f,
+                Fx::App(AppFx::Nuvio(NuvioReq::Streams { delay_ms: 500, .. }))
+            )),
+            "the second ask backs off"
+        );
+        let req = page.nuvio_poll_req;
+        let _ = step_all(
+            &mut page,
+            ScreenEvent::Async(RequestId(req), AppMsg::Nuvio(NuvioResult::Streams(None))),
+        );
+        assert!(!page.nuvio_poll_done && !page.nuvio_poll_pending, "a refused read re-arms");
+        let fx = step_all(&mut page, tick(3_000));
+        assert!(
+            fx.iter().any(|f| matches!(f, Fx::App(AppFx::Nuvio(NuvioReq::Streams { .. })))),
+            "the poll asks again after the refusal"
+        );
+        let req = page.nuvio_poll_req;
+        let settled = plx_plex::plex::nuvio::StreamList {
+            complete: true,
+            subtitles_complete: true,
+            markers_complete: true,
+            ..Default::default()
+        };
+        let _ = step_all(
+            &mut page,
+            ScreenEvent::Async(
+                RequestId(req),
+                AppMsg::Nuvio(NuvioResult::Streams(Some(settled))),
+            ),
+        );
+        assert!(page.nuvio_poll_done, "every leg settled: the poll stops");
+        let _ = test_store().run(MetadataCmd::InstallPlaying(None));
+    }
+
+    /// Fork Nuvio: a STANDING subtitle Off (pre-play pick, remembered Off or a viewer pick) is not
+    /// replaced by a late sidecar's auto-pick; the sidecar still appends to the playing item.
+    #[test]
+    fn background_poll_keeps_a_standing_subtitle_off() {
+        use crate::registry::{AppFx, NuvioResult};
+        use plx_data::stores::metadata::MetadataCmd;
+        use plx_data::stores::{StoreCmd, StoreId};
+        let _guard = plx_base::testlock::serial();
+        let mut ps = plx_media::route::PlaybackSession::IDLE;
+        let sid = plx_media::route::cur_sid(&ps);
+        plx_media::route::seed_queue_for_test(
+            &mut ps,
+            "42",
+            vec![plx_plex::plex::QueueRow { item_id: 42, sid, rk: "42".into(), kind: "movie".into(), ..Default::default() }],
+            None,
+        );
+        assert!(test_store().run(MetadataCmd::InstallPlaying(Some(plx_data::metadata::PlayingItem {
+            sid, rk: "42".into(), show_rk: String::new(), kind: "movie".into(),
+            duration_ms: Some(9_000_000), audio: Vec::new(), subs: Vec::new(),
+            video_fps: 0.0, width: 0, height: 0, bitrate: 0, video_kbps: 0,
+            dovi: Default::default(), markers: Vec::new(), chapters: Vec::new(),
+            cast: Vec::new(), hdr: false, sub_choice: Default::default(), versions: Vec::new(),
+        }))));
+        plx_media::route::set_sub_mode_for_test(&mut ps, plx_media::route::SubMode::Off);
+        plx_media::route::set_sub_choice_standing_for_test(&mut ps, true);
+        let mut page = PlayerScreen::new(EntryId(1), plx_appkit::player_hud::loaded::classic_for_test());
+        let step_all = |page: &mut PlayerScreen, ev: ScreenEvent<TestHost>| {
+            super::overlay_tests::publish_presentation_fixture(
+                super::overlay_tests::presentation_fixture(&ps),
+            );
+            let mut out = Vec::new();
+            let mut present = plx_machine::present::Present::new();
+            page.step(
+                &ev,
+                &context(&ps, None),
+                &mut Effects::new(&mut out, MachineId::Instance(InstanceId(1)), &mut present),
+            );
+            out.into_iter().map(|e| e.fx).collect::<Vec<_>>()
+        };
+        let _ = step_all(&mut page, ScreenEvent::Tick(Tick { ms: 1_000, dt_us: 16_000 }));
+        assert!(page.nuvio_poll_pending, "the Tick armed the poll");
+        let list = plx_plex::plex::nuvio::StreamList {
+            complete: true,
+            subtitles_complete: true,
+            markers_complete: true,
+            subtitles: vec![plx_plex::plex::nuvio::StreamSubtitle {
+                id: 9001,
+                lang: "en".into(),
+                title: Some("English".into()),
+                selected: true,
+                key: Some("/library/streams/9001.srt".into()),
+                codec: Some("srt".into()),
+            }],
+            ..Default::default()
+        };
+        let req = page.nuvio_poll_req;
+        let fx = step_all(
+            &mut page,
+            ScreenEvent::Async(RequestId(req), AppMsg::Nuvio(NuvioResult::Streams(Some(list)))),
+        );
+        assert!(
+            fx.iter().any(|f| matches!(
+                f,
+                Fx::App(AppFx::Store(
+                    StoreId::Metadata,
+                    StoreCmd::Metadata(MetadataCmd::AppendPlayingSub { stream, .. })
+                )) if stream.id == 9001
+            )),
+            "the late sidecar still appends"
+        );
+        assert!(
+            !fx.iter().any(|f| matches!(f, Fx::App(AppFx::Player(PlayerReq::CommitTrack(_))))),
+            "a standing Off is never auto-overridden"
+        );
+        assert!(page.nuvio_poll_done);
+        let _ = test_store().run(MetadataCmd::InstallPlaying(None));
+    }
+
     fn key_event(sym: u32, wcode: u32) -> ScreenEvent<TestHost> {
         ScreenEvent::Input(InputEvent { kind: InputKind::Key { key: plx_machine::machine::Key::Other, sym, wcode, edge: Edge::Down, at_edge: false }, at: Tick::default(), source: Source::Sdl })
     }
@@ -6562,6 +7159,272 @@ mod repair_confirmation_tests {
         assert!(deliver(&mut page, &ps, Some(REPAIR_CONFIRM), ScreenEvent::PressCommit(PressId(1))).is_empty());
         page.repair_alert.close();
     }
+    fn deliver_app(page: &mut PlayerScreen, ps: &plx_media::route::PlaybackSession, elem: Option<u32>, ev: ScreenEvent<TestHost>) -> Vec<AppFx> {
+        super::overlay_tests::publish_presentation_fixture(super::overlay_tests::presentation_fixture(ps));
+        let mut out = Vec::new();
+        let mut present = plx_machine::present::Present::new();
+        page.step(&ev, &context(ps, elem), &mut Effects::new(&mut out, MachineId::Instance(InstanceId(1)), &mut present));
+        out.into_iter().filter_map(|e| match e.fx { Fx::App(app) => Some(app), _ => None }).collect()
+    }
+    fn room(host: bool) -> plx_appkit::watch_party::PartyView {
+        use plx_appkit::watch_party::{Here, PartyView, Person, Phase, RoomMedia};
+        let person = |name: &str, host: bool| Person { peer: name.to_lowercase(), name: name.to_owned(), you: false, host, status: None };
+        PartyView {
+            phase: Phase::Room,
+            code: "K7M-Q2X".to_owned(),
+            host,
+            people: vec![person("Anna", !host), person("Sam", host)],
+            media: Some(RoomMedia { title: "Sintel".to_owned(), year: None, episode: None, duration_ms: None }),
+            here: Here::Watching,
+            attached: true,
+            ..PartyView::default()
+        }
+    }
+    fn tick(ms: u32) -> ScreenEvent<TestHost> {
+        ScreenEvent::Tick(Tick { ms, dt_us: 16_000 })
+    }
+
+    #[test]
+    fn a_host_watching_with_others_is_asked_before_leaving_and_a_guest_is_not() {
+        let _g = plx_base::testlock::serial();
+        let ps = plx_media::route::PlaybackSession::IDLE;
+        plx_media::route::reset_player_control_for_test(&ps);
+        super::overlay_tests::publish_party_fixture(room(true));
+        let mut page = PlayerScreen::new(EntryId(1), plx_appkit::player_hud::loaded::classic_for_test());
+        deliver(&mut page, &ps, None, tick(16));
+        assert!(deliver(&mut page, &ps, None, key_event(0, consts::WCODE_STOP)).is_empty(), "no exit yet");
+        assert!(page.repair_alert.is_open());
+        assert_eq!(page.room_ask, Some(plx_appkit::watch_party::RoomAsk::StopForEveryone));
+        assert_eq!(page.repair_alert.choice(), plx_ui::decision_alert::Choice::Cancel, "Keep watching is seated");
+        assert!(page.repair_alert.last_is_note(), "the way to keep it playing is the note");
+        let cx = context(&ps, Some(REPAIR_CANCEL));
+        plx_ui::a11y::conformance::<TestHost, _>(&page, &cx);
+        for (id, elem) in [("room.keep_watching", REPAIR_CANCEL), ("room.leave", REPAIR_CONFIRM)] {
+            let path = plx_ui::a11y::A11yPath::parse_relative(id).expect("a well-formed path");
+            assert_eq!(Focusable::<TestHost>::a11y_find(&page, &path, &cx), Some(elem), "{id}");
+        }
+        deliver(&mut page, &ps, None, tick(32));
+        assert!(page.repair_alert.is_open(), "a Tick does not retire a room's question");
+        assert_eq!(deliver(&mut page, &ps, Some(REPAIR_CONFIRM), ScreenEvent::PressCommit(PressId(1))), vec![PlayerReq::Exit]);
+
+        super::overlay_tests::publish_party_fixture(room(false));
+        let mut guest = PlayerScreen::new(EntryId(1), plx_appkit::player_hud::loaded::classic_for_test());
+        deliver(&mut guest, &ps, None, tick(16));
+        assert_eq!(deliver(&mut guest, &ps, None, key_event(0, consts::WCODE_STOP)), vec![PlayerReq::Exit], "a guest leaves alone");
+        assert!(!guest.repair_alert.is_open());
+    }
+
+    #[test]
+    fn keep_watching_stays_and_back_answers_it() {
+        let _g = plx_base::testlock::serial();
+        let ps = plx_media::route::PlaybackSession::IDLE;
+        plx_media::route::reset_player_control_for_test(&ps);
+        super::overlay_tests::publish_party_fixture(room(true));
+        let mut page = PlayerScreen::new(EntryId(1), plx_appkit::player_hud::loaded::classic_for_test());
+        deliver(&mut page, &ps, None, tick(16));
+        deliver(&mut page, &ps, None, key_event(0, consts::WCODE_STOP));
+        assert!(deliver(&mut page, &ps, Some(REPAIR_CANCEL), ScreenEvent::PressCommit(PressId(1))).is_empty());
+        assert!(!page.repair_alert.is_open());
+        deliver(&mut page, &ps, None, key_event(0, consts::WCODE_STOP));
+        assert!(deliver(&mut page, &ps, Some(REPAIR_CANCEL), key_event(0, consts::WCODE_BACK)).is_empty(), "Back is Keep watching");
+        assert!(!page.repair_alert.is_open());
+        deliver(&mut page, &ps, None, ScreenEvent::Tick(Tick { ms: 2_000, dt_us: 2_000_000 }));
+        assert_eq!(page.room_ask, None, "a closed question is forgotten");
+        for _ in 0..3 {
+            assert!(deliver(&mut page, &ps, None, key_event(0, consts::WCODE_BACK)).iter().all(|req| *req != PlayerReq::Exit), "Back asks too");
+            if page.repair_alert.is_open() { break; }
+        }
+        assert_eq!(page.room_ask, Some(plx_appkit::watch_party::RoomAsk::StopForEveryone));
+        let mut armed = PlayerScreen::new(EntryId(1), plx_appkit::player_hud::loaded::classic_for_test());
+        deliver(&mut armed, &ps, None, tick(16));
+        armed.hud.exit_armed = true;
+        armed.hud.dismissed = true;
+        assert!(deliver(&mut armed, &ps, None, key_event(0, consts::WCODE_BACK)).iter().all(|req| *req != PlayerReq::Exit), "an armed Back asks too");
+        assert_eq!(armed.room_ask, Some(plx_appkit::watch_party::RoomAsk::StopForEveryone));
+    }
+
+    #[test]
+    fn a_panel_s_question_rises_on_the_player_s_card() {
+        let _g = plx_base::testlock::serial();
+        use plx_appkit::watch_party::{RoomAsk, WatchPartyReq};
+        let ps = plx_media::route::PlaybackSession::IDLE;
+        plx_media::route::reset_player_control_for_test(&ps);
+        super::overlay_tests::publish_party_fixture(room(true));
+        let mut page = PlayerScreen::new(EntryId(1), plx_appkit::player_hud::loaded::classic_for_test());
+        deliver(&mut page, &ps, None, tick(16));
+        let ask = RoomAsk::MakeHost { peer: "anna".to_owned(), name: "Anna".to_owned() };
+        deliver(&mut page, &ps, None, ScreenEvent::App(AppMsg::PlayerAskRoom(ask.clone())));
+        assert_eq!(page.room_ask, Some(ask));
+        assert!(page.repair_alert.is_open());
+        let answered = deliver_app(&mut page, &ps, Some(REPAIR_CONFIRM), ScreenEvent::PressCommit(PressId(1)));
+        assert!(matches!(answered.as_slice(), [AppFx::WatchParty(WatchPartyReq::MakeHost { peer })] if peer == "anna"), "{}", answered.len());
+    }
+
+    #[test]
+    fn a_room_question_waits_behind_the_repair_question() {
+        let _g = plx_base::testlock::serial();
+        let ps = blocked();
+        plx_media::route::reset_player_control_for_test(&ps);
+        super::overlay_tests::publish_party_fixture(room(false));
+        let mut page = PlayerScreen::new(EntryId(1), plx_appkit::player_hud::loaded::classic_for_test());
+        deliver(&mut page, &ps, None, key_event(consts::SDLK_RETURN, 0));
+        assert!(page.repair_alert.is_open());
+        assert!(!page.repair_alert.last_is_note());
+        super::overlay_tests::publish_party_fixture(plx_appkit::watch_party::PartyView { gone: true, ..room(false) });
+        deliver(&mut page, &ps, None, tick(32));
+        assert_eq!(page.room_ask, None, "the repair question stays");
+        assert_eq!(deliver(&mut page, &ps, Some(REPAIR_CONFIRM), ScreenEvent::PressCommit(PressId(1))), vec![PlayerReq::RepairSandbox]);
+        page.repair_alert.close();
+    }
+
+    #[test]
+    fn the_host_ending_the_room_pauses_a_guest_and_says_where() {
+        let _g = plx_base::testlock::serial();
+        let ps = plx_media::route::PlaybackSession::IDLE;
+        plx_media::route::reset_player_control_for_test(&ps);
+        super::overlay_tests::publish_party_fixture(room(false));
+        let mut page = PlayerScreen::new(EntryId(1), plx_appkit::player_hud::loaded::classic_for_test());
+        page.model.playpos_ns = 446_000_000_000;
+        deliver(&mut page, &ps, None, tick(16));
+        let ended = plx_appkit::watch_party::PartyView {
+            phase: plx_appkit::watch_party::Phase::Ended(plx_appkit::watch_party::Ending::Ended),
+            ..plx_appkit::watch_party::PartyView::default()
+        };
+        super::overlay_tests::publish_party_fixture(ended);
+        assert_eq!(deliver(&mut page, &ps, None, tick(32)), vec![PlayerReq::Transport(Some(false))]);
+        assert_eq!(page.room_ask, Some(plx_appkit::watch_party::RoomAsk::Ended { by: "Anna".to_owned() }));
+        assert_eq!(page.repair_alert.answers(), plx_ui::decision_alert::Answers::One);
+        assert!(page.repair_alert.body_for_test()[0].contains("7:26"), "{:?}", page.repair_alert.body_for_test());
+        assert!(deliver(&mut page, &ps, Some(REPAIR_CANCEL), ScreenEvent::PressCommit(PressId(1))).is_empty());
+    }
+
+    fn repaints(page: &mut PlayerScreen, ps: &plx_media::route::PlaybackSession, ev: ScreenEvent<TestHost>) -> bool {
+        super::overlay_tests::publish_presentation_fixture(super::overlay_tests::presentation_fixture(ps));
+        let mut out = Vec::new();
+        let mut present = plx_machine::present::Present::new();
+        let before = present.damage_epoch();
+        page.step(&ev, &context(ps, None), &mut Effects::new(&mut out, MachineId::Instance(InstanceId(1)), &mut present));
+        present.damage_epoch() != before
+    }
+
+    #[test]
+    fn a_question_the_room_raises_is_painted_the_frame_it_opens() {
+        let _g = plx_base::testlock::serial();
+        let ps = plx_media::route::PlaybackSession::IDLE;
+        plx_media::route::reset_player_control_for_test(&ps);
+        super::overlay_tests::publish_party_fixture(room(false));
+        let mut page = PlayerScreen::new(EntryId(1), plx_appkit::player_hud::loaded::classic_for_test());
+        deliver(&mut page, &ps, None, tick(16));
+        assert!(!repaints(&mut page, &ps, tick(24)), "a quiet tick paints nothing");
+        super::overlay_tests::publish_party_fixture(plx_appkit::watch_party::PartyView {
+            phase: plx_appkit::watch_party::Phase::Ended(plx_appkit::watch_party::Ending::Ended),
+            ..plx_appkit::watch_party::PartyView::default()
+        });
+        assert!(repaints(&mut page, &ps, tick(32)), "the room's end");
+        assert!(page.repair_alert.visible());
+
+        let mut panel = PlayerScreen::new(EntryId(1), plx_appkit::player_hud::loaded::classic_for_test());
+        super::overlay_tests::publish_party_fixture(room(true));
+        deliver(&mut panel, &ps, None, tick(16));
+        assert!(!repaints(&mut panel, &ps, tick(24)));
+        let ask = ScreenEvent::App(AppMsg::PlayerAskRoom(plx_appkit::watch_party::RoomAsk::Notice));
+        assert!(repaints(&mut panel, &ps, ask), "a question the room panel hands over");
+        assert!(panel.repair_alert.visible());
+    }
+
+    #[test]
+    fn a_room_question_waits_for_the_repair_question_to_close() {
+        let _g = plx_base::testlock::serial();
+        let ps = plx_media::route::PlaybackSession::IDLE;
+        plx_media::route::reset_player_control_for_test(&ps);
+        super::overlay_tests::publish_party_fixture(room(false));
+        let mut page = PlayerScreen::new(EntryId(1), plx_appkit::player_hud::loaded::classic_for_test());
+        page.model.playpos_ns = 446_000_000_000;
+        deliver(&mut page, &ps, None, tick(16));
+        page.repair_alert.open_with_body(plx_os::i18n::msg::widgets_repair_question_c(), plx_os::i18n::msg::widgets_repair_body());
+        super::overlay_tests::publish_party_fixture(plx_appkit::watch_party::PartyView {
+            phase: plx_appkit::watch_party::Phase::Ended(plx_appkit::watch_party::Ending::Ended),
+            ..plx_appkit::watch_party::PartyView::default()
+        });
+        assert!(deliver(&mut page, &ps, None, tick(32)).is_empty(), "the repair question keeps the screen");
+        assert_eq!(page.room_ask, None);
+        page.repair_alert.close();
+        assert_eq!(deliver(&mut page, &ps, None, tick(48)), vec![PlayerReq::Transport(Some(false))]);
+        assert_eq!(page.room_ask, Some(plx_appkit::watch_party::RoomAsk::Ended { by: "Anna".to_owned() }), "then the room's end is told");
+    }
+
+    #[test]
+    fn play_anyway_names_the_copy_it_plays() {
+        let _g = plx_base::testlock::serial();
+        let ps = plx_media::route::PlaybackSession::IDLE;
+        plx_media::route::reset_player_control_for_test(&ps);
+        let mut view = room(false);
+        super::overlay_tests::publish_party_fixture(view.clone());
+        let mut page = PlayerScreen::new(EntryId(1), plx_appkit::player_hud::loaded::classic_for_test());
+        deliver(&mut page, &ps, None, tick(16));
+        view.here = plx_appkit::watch_party::Here::Mismatch { delta_ms: 20_000 };
+        view.chosen_key = Some("11571".to_owned());
+        super::overlay_tests::publish_party_fixture(view);
+        deliver(&mut page, &ps, None, tick(32));
+        assert!(matches!(page.room_ask, Some(plx_appkit::watch_party::RoomAsk::Mismatch { .. })));
+        let cx = context(&ps, None);
+        assert_eq!(Focusable::<TestHost>::a11y(&page, &REPAIR_CONFIRM, &cx).and_then(|a| a.subject).as_deref(), Some("11571"));
+        assert_eq!(Focusable::<TestHost>::a11y(&page, &REPAIR_CANCEL, &cx).and_then(|a| a.subject), None, "Don't play plays nothing");
+    }
+
+    #[test]
+    fn the_notice_s_continue_brings_the_room_panel_back() {
+        let _g = plx_base::testlock::serial();
+        let ps = plx_media::route::PlaybackSession::IDLE;
+        plx_media::route::reset_player_control_for_test(&ps);
+        super::overlay_tests::publish_party_fixture(plx_appkit::watch_party::PartyView::default());
+        let mut page = PlayerScreen::new(EntryId(1), plx_appkit::player_hud::loaded::classic_for_test());
+        deliver(&mut page, &ps, None, tick(16));
+        deliver(&mut page, &ps, None, ScreenEvent::App(AppMsg::PlayerAskRoom(plx_appkit::watch_party::RoomAsk::Notice)));
+        let answered = deliver(&mut page, &ps, Some(REPAIR_CONFIRM), ScreenEvent::PressCommit(PressId(1)));
+        assert_eq!(answered, vec![PlayerReq::OpenOverlay(overlay::OverlayKind::WatchParty)]);
+    }
+
+    #[test]
+    fn a_mismatch_in_the_player_accepts_and_leaves_the_opening_to_the_room() {
+        let _g = plx_base::testlock::serial();
+        use plx_appkit::watch_party::{Here, WatchPartyReq};
+        let ps = plx_media::route::PlaybackSession::IDLE;
+        plx_media::route::reset_player_control_for_test(&ps);
+        super::overlay_tests::publish_party_fixture(room(false));
+        let mut page = PlayerScreen::new(EntryId(1), plx_appkit::player_hud::loaded::classic_for_test());
+        deliver(&mut page, &ps, None, tick(16));
+        super::overlay_tests::publish_party_fixture(plx_appkit::watch_party::PartyView { here: Here::Mismatch { delta_ms: -134_000 }, attached: false, ..room(false) });
+        deliver(&mut page, &ps, None, tick(32));
+        assert_eq!(page.room_ask, Some(plx_appkit::watch_party::RoomAsk::Mismatch { delta_ms: -134_000 }));
+        let answered = deliver_app(&mut page, &ps, Some(REPAIR_CONFIRM), ScreenEvent::PressCommit(PressId(1)));
+        assert!(matches!(answered.as_slice(), [AppFx::WatchParty(WatchPartyReq::AcceptMismatch)]), "{}", answered.len());
+        assert!(deliver_app(&mut page, &ps, None, tick(48)).iter().all(|fx| !matches!(fx, AppFx::Loop(_))));
+        super::overlay_tests::publish_party_fixture(plx_appkit::watch_party::PartyView { here: Here::Away, attached: false, ..room(false) });
+        assert!(deliver_app(&mut page, &ps, None, tick(64)).iter().all(|fx| !matches!(fx, AppFx::Loop(_))), "the room's choice opens the copy");
+    }
+
+    #[test]
+    fn a_room_gone_while_away_offers_rejoin_with_its_code() {
+        let _g = plx_base::testlock::serial();
+        use plx_appkit::watch_party::WatchPartyReq;
+        let ps = plx_media::route::PlaybackSession::IDLE;
+        plx_media::route::reset_player_control_for_test(&ps);
+        super::overlay_tests::publish_party_fixture(room(false));
+        let mut page = PlayerScreen::new(EntryId(1), plx_appkit::player_hud::loaded::classic_for_test());
+        deliver(&mut page, &ps, None, tick(16));
+        super::overlay_tests::publish_party_fixture(plx_appkit::watch_party::PartyView {
+            phase: plx_appkit::watch_party::Phase::Ended(plx_appkit::watch_party::Ending::Expired),
+            code: "K7M-Q2X".to_owned(),
+            gone: true,
+            ..plx_appkit::watch_party::PartyView::default()
+        });
+        deliver(&mut page, &ps, None, tick(32));
+        assert_eq!(page.room_ask, Some(plx_appkit::watch_party::RoomAsk::Gone { code: "K7M-Q2X".to_owned() }));
+        let answered = deliver_app(&mut page, &ps, Some(REPAIR_CONFIRM), ScreenEvent::PressCommit(PressId(1)));
+        assert!(matches!(answered.as_slice(), [AppFx::WatchParty(WatchPartyReq::Rejoin { code })] if code == "K7M-Q2X"), "{}", answered.len());
+    }
+
     #[test]
     fn back_then_stale_commit_and_underlying_click_cannot_repair_or_reopen() {
         let _g = plx_base::testlock::serial();

@@ -71,6 +71,15 @@ pub(crate) fn content_generation() -> Option<u64> {
     handle().map(|h| h.shim.content_generation())
 }
 
+/// Revalidate the account's cloud shelves (Continue Watching, My List) when the app returns to
+/// the foreground. No-op without a signed-in shim; both pulls land on shim workers and bump
+/// `content_generation` only when they actually changed something.
+pub(crate) fn refresh_account_cloud() {
+    if let Some(handle) = handle() {
+        handle.shim.refresh_account_cloud();
+    }
+}
+
 /// the shim bumps this only when a background series-episode revalidation
 /// lands fresh meta. The app polls it once a frame; a move while that
 /// series' detail page is open owes the page one re-read (its landing
@@ -389,14 +398,25 @@ pub(crate) fn boot() {
             from_file
         })
         .unwrap_or_default();
+    // A host simulator normally keeps the torrent engine dormant (the seedpipe facade's
+    // host posture). The `nuvioengine` trigger opts one boot into starting it, so the P2P Settings
+    // gate and the addon stream picker can be exercised against torrent rows on the host.
+    #[cfg(all(feature = "sim", feature = "devtriggers"))]
+    if plx_base::devtrig::flag("nuvioengine") {
+        if plx_stremio::torrentengine::available() || plx_stremio::torrentengine::start_engine() {
+            log("torrentengine: host sim engine started (opt-in)");
+        } else {
+            log("torrentengine: host sim start_engine failed (opt-in)");
+        }
+    }
     let cfg = plx_pmsshim::Config {
         store: store.clone(),
         data_dir: Some(data.join("shim")),
         torrent_server: settings.torrent_server.clone(),
         // the persisted Settings switch is now authoritative, but the engine is
-        // still the only streaming path, so a build without libsbengine.so never lists picks it
+        // still the only streaming path, so a build whose engine failed to start never lists picks it
         // cannot play. An absent `p2pEnabled` key deserializes ON, preserving today's behavior.
-        p2p_enabled: settings.p2p_enabled && plx_stremio::sbengine::available(),
+        p2p_enabled: settings.p2p_enabled && plx_stremio::torrentengine::available(),
         // Plyńuvio: the owner's Discover base, for the Plex Discover rows on Home.
         owner_discover: Some(plx_plex::plex::account::owner_discover()),
         ..Default::default()
@@ -439,6 +459,14 @@ pub(crate) fn boot() {
     // serves some signed URLs only up to a prefix, and such a pair passes the probe and then fails
     // mid-playback (see `Shim::trailer_tracks_reachable`).
     handle.shim.set_trailer_reacher(trailer_reacher());
+    // Prime the trailer resolver now (visitor token, background thread): the
+    // viewer is still on Home, so the first trailer click finds a warm token
+    // instead of paying the probe inside its own latency. Fake
+    // boots stay network-free and deterministic, so they never prime; Live is
+    // sealed but network-real and primes like Normal.
+    if mode != nuvio_debug::Mode::Fake {
+        handle.shim.prime_trailer_decipher();
+    }
     // DTS/TrueHD/Opus are converted by the app in Auto when this TV has no
     // native path, so the shim's stream ranking must not mark those tracks unplayable.
     handle.shim.set_audio_codecs(
@@ -457,7 +485,8 @@ pub(crate) fn boot() {
         let (backend, shim, path) = (addons, shim.clone(), addons_path.clone());
         shim.clone().account.set_sink(Arc::new(move |set: plx_stremio::AddonSet| {
             log(&format!("nuvio: account addons: {}", describe(&set)));
-            if !save_addons(&set, &path) {
+            let saved = save_addons(&set, &path);
+            if !saved {
                 log("nuvio: could not persist account addons");
             }
             // keep the frame-safe Settings view in step with an off-frame
@@ -467,6 +496,10 @@ pub(crate) fn boot() {
             backend.replace(set);
             shim.addons_changed();
             shim.warm();
+            // The in-memory install stands either way this session; the account worker
+            // withholds its fingerprint stamp on `false`, so the next boot/Sync probe
+            // re-resolves instead of trusting the stale durable file.
+            saved
         }));
     }
     // the old fork's addon-enable seam, adapted to this tree's single redb store
@@ -559,7 +592,10 @@ pub(crate) fn boot() {
                         }
                         Some(old) if old != fp.as_bytes() => {
                             log("nuvio: account addons changed — reloading addon set");
-                            shim.account.load_profile(None);
+                            // The seated profile, not the first: `load_profile(None)` here
+                            // reinstalled profile 1's set on a secondary profile and
+                            // re-stamped the fingerprint with it.
+                            shim.account.reload_seated_profile();
                         }
                         _ => {}
                     }
@@ -777,5 +813,58 @@ mod tests {
         assert_eq!(value["p2pEnabled"], false);
         assert_eq!(value["enableTorrents"], false, "the other fields keep their shape on write");
         assert!(value["torrentServer"].is_null());
+    }
+}
+
+#[cfg(test)]
+mod import_parser_tests {
+    use super::*;
+
+    fn write_import(label: &str, body: &str) -> std::path::PathBuf {
+        let dir = plx_base::testscratch::process_dir(label);
+        let path = dir.join("import.json");
+        std::fs::write(&path, body).unwrap();
+        path
+    }
+
+    #[test]
+    fn a_valid_local_storage_export_imports_addons_and_profile() {
+        let path = write_import("nuvio-import-valid", &serde_json::json!({
+            "local_storage": {
+                "installedAddonUrls": "[\"https://v3-cinemeta.strem.io\"]",
+            },
+            "profile_id": "2"
+        }).to_string());
+        let set = import(&path).expect("valid export imports");
+        assert_eq!(set.addons.len(), 1);
+        assert_eq!(set.addons[0].manifest.id, "com.linvo.cinemeta");
+    }
+
+    #[test]
+    fn the_active_profile_id_is_unquoted_when_profile_id_is_absent() {
+        let path = write_import("nuvio-import-active", &serde_json::json!({
+            "local_storage": {
+                "installedAddonUrls": "{\"__profileScoped\":true,\"version\":1,\"profiles\":{\"1\":[\"https://v3-cinemeta.strem.io\"]}}",
+                "activeProfileId": "\"2\""
+            }
+        }).to_string());
+        let set = import(&path).expect("profile fallback imports");
+        assert_eq!(set.addons.len(), 1);
+    }
+
+    #[test]
+    fn malformed_and_incomplete_exports_return_none() {
+        let malformed = write_import("nuvio-import-bad-json", "not json");
+        assert!(import(&malformed).is_none());
+        let missing = write_import("nuvio-import-missing", &serde_json::json!({"local_storage": {}}).to_string());
+        assert!(import(&missing).is_none());
+        let no_storage = write_import("nuvio-import-no-storage", &serde_json::json!({"profile_id": "1"}).to_string());
+        assert!(import(&no_storage).is_none());
+        let not_array = write_import("nuvio-import-not-array", &serde_json::json!({
+            "local_storage": {"installedAddonUrls": "\"oops\""},
+            "profile_id": "1"
+        }).to_string());
+        assert!(import(&not_array).is_none());
+        assert!(import(&plx_base::testscratch::process_dir("nuvio-import-nofile").join("missing.json")).is_none());
     }
 }

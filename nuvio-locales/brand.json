@@ -17,6 +17,10 @@
       "github.com/theshadillac/nuvio-native/issues"
     ],
     [
+      "plyn.tv/releases/latest.json",
+      "github.com/theshadillac/nuvio-native/releases/latest/download/com.theshadillac.plynuvio.manifest.json"
+    ],
+    [
       "plyn.tv",
       "github.com/theshadillac/nuvio-native"
     ],
@@ -86,69 +90,50 @@
     ]
   ],
   "override": {
-    "settings.playback.skip_interval": {
-      "en": "Skip forward", "es": "Saltar adelante", "be": "Пераход наперад", "ca": "Salta endavant",
-      "fr": "Saut avant", "it": "Salto avanti", "pt": "Saltar para a frente", "de": "Sprung vorwärts",
-      "hu": "Ugrás előre", "ru": "Перемотка вперёд", "pl": "Przeskok do przodu",
-      "nl": "Vooruit springen", "hr": "Skok naprijed", "sq": "Kërce përpara"
-    },
-    "settings.playback.skip_interval.copy": {
-      "en": "How far one press of Right jumps ahead in the player.",
-      "es": "Cuánto avanza el reproductor con cada pulsación de Derecha.",
-      "be": "Наколькі адно націсканне Управа пераходзіць наперад у прайгравальніку.",
-      "ca": "Quant avança el reproductor amb cada pulsació de Dreta.",
-      "fr": "La distance parcourue vers l'avant par un appui sur Droite dans le lecteur.",
-      "it": "Quanto salta in avanti il lettore con una pressione di Destra.",
-      "pt": "Quanto avança o leitor com cada toque em Direita.",
-      "de": "Wie weit ein Druck auf Rechts im Player vorwärts springt.",
-      "hu": "Mennyit ugrik előre a lejátszó a Jobbra gomb egy nyomására.",
-      "ru": "Насколько одно нажатие «Вправо» перематывает вперёд в плеере.",
-      "pl": "Jak daleko przeskakuje do przodu jedno naciśnięcie W prawo w odtwarzaczu.",
-      "nl": "Hoe ver één druk op Rechts vooruit springt in de speler.",
-      "hr": "Koliko jedan pritisak tipke Desno skoči naprijed u playeru.",
-      "sq": "Sa kërcen përpara lojtësi me një shtypje të Djathtas."
-    },
     "settings.about.body": {
-      "en": "Version {version}\nBuild {build}\n\nShex — a fork of Nuvio Native and Płyń (formerly PlxNative) under GPL-3.0-or-later\nUpstream © Gleb Linnik and contributors\n\ngithub.com/theshadillac/nuvio-native\n\nThis product uses the TMDB API but is not endorsed or certified by TMDB.\nwww.themoviedb.org\n\nPosters by BetterPosters (btttr.cc); Rotten Tomatoes scores come from that addon.\n\nShex is independent and is not affiliated with Plex or LG.",
-      "es": "Versión {version}\nCompilación {build}\n\nShex — una bifurcación de Płyń (GPL-3.0-or-later)\nCódigo original © Gleb Linnik y colaboradores\n\ngithub.com/theshadillac/nuvio-native\n\nThis product uses the TMDB API but is not endorsed or certified by TMDB.\nwww.themoviedb.org\n\nCarteles de BetterPosters (btttr.cc); las puntuaciones de Rotten Tomatoes provienen de ese addon.\n\nShex es independiente y no está afiliada a Plex ni a LG.",
-      "be": "Версія {version}\nЗборка {build}\n\nShex — форк Płyń (GPL-3.0-or-later)\nАрыгінальны код © Gleb Linnik і ўдзельнікі праекта\n\ngithub.com/theshadillac/nuvio-native\n\nThis product uses the TMDB API but is not endorsed or certified by TMDB.\nwww.themoviedb.org\n\nПостары ад BetterPosters (btttr.cc); ацэнкі Rotten Tomatoes пастаўляе гэты дадатак.\n\nShex — незалежная праграма, не звязаная з Plex або LG.",
-      "ca": "Versió {version}\nBuild {build}\n\nShex — una bifurcació de Płyń (GPL-3.0-or-later)\nCodi original © Gleb Linnik i col·laboradors\n\ngithub.com/theshadillac/nuvio-native\n\nThis product uses the TMDB API but is not endorsed or certified by TMDB.\nwww.themoviedb.org\n\nCartells de BetterPosters (btttr.cc); les puntuacions de Rotten Tomatoes provenen d'aquest addon.\n\nShex és independent i no està afiliada a Plex ni a LG.",
-      "fr": "Version {version}\nBuild {build}\n\nShex — un fork de Płyń (GPL-3.0-or-later)\nCode amont © Gleb Linnik et les contributeurs\n\ngithub.com/theshadillac/nuvio-native\n\nThis product uses the TMDB API but is not endorsed or certified by TMDB.\nwww.themoviedb.org\n\nAffiches par BetterPosters (btttr.cc) ; les notes Rotten Tomatoes proviennent de cet addon.\n\nShex est indépendante et n'est affiliée ni à Plex ni à LG.",
-      "it": "Versione {version}\nBuild {build}\n\nShex — un fork di Płyń (GPL-3.0-or-later)\nCodice originale © Gleb Linnik e collaboratori\n\ngithub.com/theshadillac/nuvio-native\n\nThis product uses the TMDB API but is not endorsed or certified by TMDB.\nwww.themoviedb.org\n\nLocandine di BetterPosters (btttr.cc); i punteggi Rotten Tomatoes provengono da questo addon.\n\nShex è indipendente e non è affiliata a Plex o LG.",
-      "pt": "Versão {version}\nBuild {build}\n\nShex — um fork do Płyń (GPL-3.0-or-later)\nCódigo original © Gleb Linnik e colaboradores\n\ngithub.com/theshadillac/nuvio-native\n\nThis product uses the TMDB API but is not endorsed or certified by TMDB.\nwww.themoviedb.org\n\nCartazes da BetterPosters (btttr.cc); as classificações Rotten Tomatoes vêm desse addon.\n\nA Shex é independente e não está afiliada à Plex nem à LG.",
-      "de": "Version {version}\nBuild {build}\n\nShex — ein Fork von Płyń (GPL-3.0-or-later)\nUrsprünglicher Code © Gleb Linnik und Mitwirkende\n\ngithub.com/theshadillac/nuvio-native\n\nThis product uses the TMDB API but is not endorsed or certified by TMDB.\nwww.themoviedb.org\n\nPoster von BetterPosters (btttr.cc); die Rotten-Tomatoes-Werte stammen von diesem Addon.\n\nShex ist unabhängig und weder mit Plex noch mit LG verbunden.",
-      "hu": "Verzió {version}\nBuild {build}\n\nShex — a Płyń elágazása (GPL-3.0-or-later)\nEredeti kód © Gleb Linnik és közreműködők\n\ngithub.com/theshadillac/nuvio-native\n\nThis product uses the TMDB API but is not endorsed or certified by TMDB.\nwww.themoviedb.org\n\nPoszterek: BetterPosters (btttr.cc); a Rotten Tomatoes pontszámok ettől a kiegészítőtől származnak.\n\nA Shex független, és nem kapcsolódik a Plexhez vagy az LG-hez.",
-      "ru": "Версия {version}\nСборка {build}\n\nShex — форк Płyń (GPL-3.0-or-later)\nОригинальный код © Gleb Linnik и участники проекта\n\ngithub.com/theshadillac/nuvio-native\n\nThis product uses the TMDB API but is not endorsed or certified by TMDB.\nwww.themoviedb.org\n\nПостеры от BetterPosters (btttr.cc); оценки Rotten Tomatoes предоставляет этот надстрой.\n\nShex — независимое приложение, не связанное с Plex или LG.",
-      "pl": "Wersja {version}\nBuild {build}\n\nShex — fork Płyń (GPL-3.0-or-later)\nOryginalny kod © Gleb Linnik i współtwórcy\n\ngithub.com/theshadillac/nuvio-native\n\nThis product uses the TMDB API but is not endorsed or certified by TMDB.\nwww.themoviedb.org\n\nPlakaty od BetterPosters (btttr.cc); oceny Rotten Tomatoes pochodzą z tego dodatku.\n\nShex jest niezależna i nie jest powiązana z Plex ani LG.",
-      "nl": "Versie {version}\nBuild {build}\n\nShex — een fork van Płyń (GPL-3.0-or-later)\nOorspronkelijke code © Gleb Linnik en bijdragers\n\ngithub.com/theshadillac/nuvio-native\n\nThis product uses the TMDB API but is not endorsed or certified by TMDB.\nwww.themoviedb.org\n\nPosters van BetterPosters (btttr.cc); Rotten Tomatoes-scores komen van die addon.\n\nShex is onafhankelijk en niet verbonden met Plex of LG."
+      "en": "Version {version}\nBuild {build}\n\nShex — a fork of Nuvio Native and Płyń (formerly PlxNative) under GPL-3.0-or-later\nUpstream © Gleb Linnik and contributors\n\ngithub.com/theshadillac/nuvio-native\n\nThis product uses the TMDB API but is not endorsed or certified by TMDB.\nwww.themoviedb.org\n\nPosters by PostersPlus (postersplus.cc).\n\nShex is independent and is not affiliated with Plex or LG.",
+      "es": "Versión {version}\nCompilación {build}\n\nShex — una bifurcación de Płyń (GPL-3.0-or-later)\nCódigo original © Gleb Linnik y colaboradores\n\ngithub.com/theshadillac/nuvio-native\n\nThis product uses the TMDB API but is not endorsed or certified by TMDB.\nwww.themoviedb.org\n\nCarteles de PostersPlus (postersplus.cc).\n\nShex es independiente y no está afiliada a Plex ni a LG.",
+      "be": "Версія {version}\nЗборка {build}\n\nShex — форк Płyń (GPL-3.0-or-later)\nАрыгінальны код © Gleb Linnik і ўдзельнікі праекта\n\ngithub.com/theshadillac/nuvio-native\n\nThis product uses the TMDB API but is not endorsed or certified by TMDB.\nwww.themoviedb.org\n\nПостары ад PostersPlus (postersplus.cc).\n\nShex — незалежная праграма, не звязаная з Plex або LG.",
+      "ca": "Versió {version}\nBuild {build}\n\nShex — una bifurcació de Płyń (GPL-3.0-or-later)\nCodi original © Gleb Linnik i col·laboradors\n\ngithub.com/theshadillac/nuvio-native\n\nThis product uses the TMDB API but is not endorsed or certified by TMDB.\nwww.themoviedb.org\n\nCartells de PostersPlus (postersplus.cc).\n\nShex és independent i no està afiliada a Plex ni a LG.",
+      "fr": "Version {version}\nBuild {build}\n\nShex — un fork de Płyń (GPL-3.0-or-later)\nCode amont © Gleb Linnik et les contributeurs\n\ngithub.com/theshadillac/nuvio-native\n\nThis product uses the TMDB API but is not endorsed or certified by TMDB.\nwww.themoviedb.org\n\nAffiches par PostersPlus (postersplus.cc).\n\nShex est indépendante et n'est affiliée ni à Plex ni à LG.",
+      "it": "Versione {version}\nBuild {build}\n\nShex — un fork di Płyń (GPL-3.0-or-later)\nCodice originale © Gleb Linnik e collaboratori\n\ngithub.com/theshadillac/nuvio-native\n\nThis product uses the TMDB API but is not endorsed or certified by TMDB.\nwww.themoviedb.org\n\nLocandine di PostersPlus (postersplus.cc).\n\nShex è indipendente e non è affiliata a Plex o LG.",
+      "pt": "Versão {version}\nBuild {build}\n\nShex — um fork do Płyń (GPL-3.0-or-later)\nCódigo original © Gleb Linnik e colaboradores\n\ngithub.com/theshadillac/nuvio-native\n\nThis product uses the TMDB API but is not endorsed or certified by TMDB.\nwww.themoviedb.org\n\nCartazes do PostersPlus (postersplus.cc).\n\nA Shex é independente e não está afiliada à Plex nem à LG.",
+      "de": "Version {version}\nBuild {build}\n\nShex — ein Fork von Płyń (GPL-3.0-or-later)\nUrsprünglicher Code © Gleb Linnik und Mitwirkende\n\ngithub.com/theshadillac/nuvio-native\n\nThis product uses the TMDB API but is not endorsed or certified by TMDB.\nwww.themoviedb.org\n\nPoster von PostersPlus (postersplus.cc).\n\nShex ist unabhängig und weder mit Plex noch mit LG verbunden.",
+      "hu": "Verzió {version}\nBuild {build}\n\nShex — a Płyń elágazása (GPL-3.0-or-later)\nEredeti kód © Gleb Linnik és közreműködők\n\ngithub.com/theshadillac/nuvio-native\n\nThis product uses the TMDB API but is not endorsed or certified by TMDB.\nwww.themoviedb.org\n\nPoszterek: PostersPlus (postersplus.cc).\n\nA Shex független, és nem kapcsolódik a Plexhez vagy az LG-hez.",
+      "ru": "Версия {version}\nСборка {build}\n\nShex — форк Płyń (GPL-3.0-or-later)\nОригинальный код © Gleb Linnik и участники проекта\n\ngithub.com/theshadillac/nuvio-native\n\nThis product uses the TMDB API but is not endorsed or certified by TMDB.\nwww.themoviedb.org\n\nПостеры от PostersPlus (postersplus.cc).\n\nShex — независимое приложение, не связанное с Plex или LG.",
+      "pl": "Wersja {version}\nBuild {build}\n\nShex — fork Płyń (GPL-3.0-or-later)\nOryginalny kod © Gleb Linnik i współtwórcy\n\ngithub.com/theshadillac/nuvio-native\n\nThis product uses the TMDB API but is not endorsed or certified by TMDB.\nwww.themoviedb.org\n\nPlakaty od PostersPlus (postersplus.cc).\n\nShex jest niezależna i nie jest powiązana z Plex ani LG.",
+      "nl": "Versie {version}\nBuild {build}\n\nShex — een fork van Płyń (GPL-3.0-or-later)\nOorspronkelijke code © Gleb Linnik en bijdragers\n\ngithub.com/theshadillac/nuvio-native\n\nThis product uses the TMDB API but is not endorsed or certified by TMDB.\nwww.themoviedb.org\n\nPosters van PostersPlus (postersplus.cc).\n\nShex is onafhankelijk en niet verbonden met Plex of LG.",
+      "zh": "版本 {version}\n构建 {build}\n\nShex — Płyń（原 PlxNative）的 GPL-3.0-or-later 分支\n上游 © Gleb Linnik 及贡献者\n\ngithub.com/theshadillac/nuvio-native\n\nThis product uses the TMDB API but is not endorsed or certified by TMDB.\nwww.themoviedb.org\n\n海报由 PostersPlus 提供（postersplus.cc）。\n\nShex 是独立应用，与 Plex 或 LG 无关联。"
     },
     "settings.legal.privacy.responsible_body": {
-      "en": "Shex contributors are responsible only for data this app stores locally and for optional reports you choose to share. Upstream PlxNative is © Gleb Linnik and contributors.",
-      "es": "Los colaboradores de Shex son responsables solo de los datos que esta app guarda localmente y de los informes opcionales que decides compartir. PlxNative, el proyecto original, es © Gleb Linnik y colaboradores.",
-      "be": "Удзельнікі Shex адказваюць толькі за даныя, якія гэта праграма захоўвае лакальна, і за неабавязковыя справаздачы, якія вы вырашылі даслаць. Арыгінальны PlxNative © Gleb Linnik і ўдзельнікі.",
-      "ca": "Els col·laboradors de Shex són responsables només de les dades que aquesta app desa localment i dels informes opcionals que decideix compartir. El PlxNative original és © Gleb Linnik i col·laboradors.",
-      "fr": "Les contributeurs de Shex sont responsables uniquement des données que cette app stocke localement et des rapports facultatifs que vous choisissez de partager. PlxNative, le projet d'origine, est © Gleb Linnik et contributeurs.",
-      "it": "I contributori di Shex sono responsabili solo dei dati che questa app memorizza localmente e delle segnalazioni opzionali che scegli di condividere. Il PlxNative originale è © Gleb Linnik e collaboratori.",
-      "pt": "Os colaboradores da Shex são responsáveis apenas pelos dados que esta app guarda localmente e pelos relatórios opcionais que decidir partilhar. O PlxNative original é © Gleb Linnik e colaboradores.",
-      "de": "Die Mitwirkenden von Shex sind nur für die lokal gespeicherten Daten und für optional geteilte Berichte verantwortlich. Das ursprüngliche PlxNative ist © Gleb Linnik und Mitwirkende.",
-      "hu": "A Shex közreműködői csak azért az adatért felelnek, amelyet ez az alkalmazás helyben tárol, és azokért az opcionális jelentésekért, amelyeket Ön megosztani dönt. Az eredeti PlxNative © Gleb Linnik és közreműködők.",
-      "ru": "Участники Shex отвечают только за данные, которые приложение хранит локально, и за дополнительные отчёты, которые вы решаете отправить. Оригинальный PlxNative © Gleb Linnik и участники.",
-      "pl": "Współtwórcy Shex odpowiadają tylko za dane przechowywane lokalnie przez tę aplikację oraz za opcjonalne raporty, które zdecydujesz się udostępnić. Oryginalny PlxNative to © Gleb Linnik i współtwórcy.",
-      "nl": "De bijdragers van Shex zijn alleen verantwoordelijk voor de gegevens die deze app lokaal opslaat en voor de optionele rapporten die je besluit te delen. Het oorspronkelijke PlxNative is © Gleb Linnik en bijdragers."
+      "en": "Shex contributors are responsible only for data this app stores locally and for optional reports you choose to share. Upstream Płyń (formerly PlxNative) is © Gleb Linnik and contributors.",
+      "es": "Los colaboradores de Shex son responsables solo de los datos que esta app guarda localmente y de los informes opcionales que decides compartir. Płyń, el proyecto original, es © Gleb Linnik y colaboradores.",
+      "be": "Удзельнікі Shex адказваюць толькі за даныя, якія гэта праграма захоўвае лакальна, і за неабавязковыя справаздачы, якія вы вырашылі даслаць. Арыгінальны Płyń © Gleb Linnik і ўдзельнікі.",
+      "ca": "Els col·laboradors de Shex són responsables només de les dades que aquesta app desa localment i dels informes opcionals que decideix compartir. El Płyń original és © Gleb Linnik i col·laboradors.",
+      "fr": "Les contributeurs de Shex sont responsables uniquement des données que cette app stocke localement et des rapports facultatifs que vous choisissez de partager. Płyń, le projet d'origine, est © Gleb Linnik et contributeurs.",
+      "it": "I contributori di Shex sono responsabili solo dei dati che questa app memorizza localmente e delle segnalazioni opzionali che scegli di condividere. Il Płyń originale è © Gleb Linnik e collaboratori.",
+      "pt": "Os colaboradores da Shex são responsáveis apenas pelos dados que esta app guarda localmente e pelos relatórios opcionais que decidir partilhar. O Płyń original é © Gleb Linnik e colaboradores.",
+      "de": "Die Mitwirkenden von Shex sind nur für die lokal gespeicherten Daten und für optional geteilte Berichte verantwortlich. Das ursprüngliche Płyń ist © Gleb Linnik und Mitwirkende.",
+      "hu": "A Shex közreműködői csak azért az adatért felelnek, amelyet ez az alkalmazás helyben tárol, és azokért az opcionális jelentésekért, amelyeket Ön megosztani dönt. Az eredeti Płyń © Gleb Linnik és közreműködők.",
+      "ru": "Участники Shex отвечают только за данные, которые приложение хранит локально, и за дополнительные отчёты, которые вы решаете отправить. Оригинальный Płyń © Gleb Linnik и участники.",
+      "pl": "Współtwórcy Shex odpowiadają tylko za dane przechowywane lokalnie przez tę aplikację oraz za opcjonalne raporty, które zdecydujesz się udostępnić. Oryginalny Płyń to © Gleb Linnik i współtwórcy.",
+      "nl": "De bijdragers van Shex zijn alleen verantwoordelijk voor de gegevens die deze app lokaal opslaat en voor de optionele rapporten die je besluit te delen. Het oorspronkelijke Płyń is © Gleb Linnik en bijdragers.",
+      "zh": "Shex 贡献者仅对本应用在本地存储的数据以及你选择分享的可选报告负责。上游 Płyń 的版权归 © Gleb Linnik 及贡献者所有。"
     },
     "settings.legal.privacy.plex_body": {
-      "en": "Shex uses your Nuvio account and the Stremio addons you configure. Metadata and artwork come from TMDB and BetterPosters. With a Plex token on this television, it also asks plex.tv for the Plex servers on your account and plays from them; Plex handles that data under its own privacy policy. Your account providers handle the data sent to them; this app's developer does not receive it.",
-      "es": "Shex usa tu cuenta de Nuvio y los addons de Stremio que configuras. Los metadatos y las carátulas proceden de TMDB y BetterPosters. Tu proveedor de cuenta gestiona los datos que recibe; el desarrollador de esta app no los recibe.",
-      "be": "Shex выкарыстоўвае ваш уліковы запіс Nuvio і дадатак Stremio, якія вы наладзілі. Метаданыя і малюнкі паступаюць ад TMDB і BetterPosters. Ваш правайдэр уліковага запісу апрацоўвае даныя, якія яму адпраўляюцца; распрацоўшчык гэтай праграмы іх не атрымлівае.",
-      "ca": "Shex utilitza el teu compte de Nuvio i els addons d'Stremio que configures. Les dades i les imatges provenen de TMDB i BetterPosters. El proveïdor del teu compte gestiona les dades que rep; el desenvolupador d'aquesta app no les rep.",
-      "fr": "Shex utilise votre compte Nuvio et les addons Stremio que vous configurez. Les métadonnées et les images proviennent de TMDB et BetterPosters. Votre fournisseur de compte traite les données qu'il reçoit ; le développeur de cette app ne les reçoit pas.",
-      "it": "Shex usa il tuo account Nuvio e gli addon Stremio che configuri. Metadati e immagini provengono da TMDB e BetterPosters. Il tuo fornitore dell'account gestisce i dati che riceve; lo sviluppatore di questa app non li riceve.",
-      "pt": "A Shex usa a sua conta Nuvio e os addons Stremio que configura. Os metadados e as imagens vêm da TMDB e da BetterPosters. O seu provedor de conta trata os dados que recebe; o desenvolvedor desta app não os recebe.",
-      "de": "Shex verwendet dein Nuvio-Konto und die Stremio-Addons, die du einrichtest. Metadaten und Bilder stammen von TMDB und BetterPosters. Dein Kontoprovider verarbeitet die an ihn gesendeten Daten; der Entwickler dieser App erhält sie nicht.",
-      "hu": "A Shex a Nuvio-fiókodat és a beállított Stremio-kiegészítőket használja. A metaadatok és képek a TMDB-ről és a BetterPostersről származnak. A fiókod szolgáltatója kezeli a neki küldött adatokat; az alkalmazás fejlesztője nem kapja meg őket.",
-      "ru": "Shex использует вашу учётную запись Nuvio и настроенные вами надстройки Stremio. Метаданные и изображения поступают от TMDB и BetterPosters. Поставщик вашей учётной записи обрабатывает отправленные ему данные; разработчик этого приложения их не получает.",
-      "pl": "Shex korzysta z Twojego konta Nuvio i skonfigurowanych dodatków Stremio. Metadane i grafiki pochodzą z TMDB i BetterPosters. Dostawca Twojego konta przetwarza wysyłane do niego dane; twórca tej aplikacji ich nie otrzymuje.",
-      "nl": "Shex gebruikt je Nuvio-account en de Stremio-addons die je instelt. Metagegevens en afbeeldingen komen van TMDB en BetterPosters. Je accountprovider verwerkt de gegevens die het ontvangt; de ontwikkelaar van deze app ontvangt ze niet."
+      "en": "Shex uses your Nuvio account and the Stremio addons you configure. Metadata and artwork come from TMDB and PostersPlus. With a Plex token on this television, it also asks plex.tv for the Plex servers on your account and plays from them; Plex handles that data under its own privacy policy. Your account providers handle the data sent to them; this app's developer does not receive it.",
+      "es": "Shex usa tu cuenta de Nuvio y los addons de Stremio que configuras. Los metadatos y las carátulas proceden de TMDB y PostersPlus. Tu proveedor de cuenta gestiona los datos que recibe; el desarrollador de esta app no los recibe.",
+      "be": "Shex выкарыстоўвае ваш уліковы запіс Nuvio і дадатак Stremio, якія вы наладзілі. Метаданыя і малюнкі паступаюць ад TMDB і PostersPlus. Ваш правайдэр уліковага запісу апрацоўвае даныя, якія яму адпраўляюцца; распрацоўшчык гэтай праграмы іх не атрымлівае.",
+      "ca": "Shex utilitza el teu compte de Nuvio i els addons d'Stremio que configures. Les dades i les imatges provenen de TMDB i PostersPlus. El proveïdor del teu compte gestiona les dades que rep; el desenvolupador d'aquesta app no les rep.",
+      "fr": "Shex utilise votre compte Nuvio et les addons Stremio que vous configurez. Les métadonnées et les images proviennent de TMDB et PostersPlus. Votre fournisseur de compte traite les données qu'il reçoit ; le développeur de cette app ne les reçoit pas.",
+      "it": "Shex usa il tuo account Nuvio e gli addon Stremio che configuri. Metadati e immagini provengono da TMDB e PostersPlus. Il tuo fornitore dell'account gestisce i dati che riceve; lo sviluppatore di questa app non li riceve.",
+      "pt": "A Shex usa a sua conta Nuvio e os addons Stremio que configura. Os metadados e as imagens vêm da TMDB e da PostersPlus. O seu provedor de conta trata os dados que recebe; o desenvolvedor desta app não os recebe.",
+      "de": "Shex verwendet dein Nuvio-Konto und die Stremio-Addons, die du einrichtest. Metadaten und Bilder stammen von TMDB und PostersPlus. Dein Kontoprovider verarbeitet die an ihn gesendeten Daten; der Entwickler dieser App erhält sie nicht.",
+      "hu": "A Shex a Nuvio-fiókodat és a beállított Stremio-kiegészítőket használja. A metaadatok és képek a TMDB-ről és a PostersPlusről származnak. A fiókod szolgáltatója kezeli a neki küldött adatokat; az alkalmazás fejlesztője nem kapja meg őket.",
+      "ru": "Shex использует вашу учётную запись Nuvio и настроенные вами надстройки Stremio. Метаданные и изображения поступают от TMDB и PostersPlus. Поставщик вашей учётной записи обрабатывает отправленные ему данные; разработчик этого приложения их не получает.",
+      "pl": "Shex korzysta z Twojego konta Nuvio i skonfigurowanych dodatków Stremio. Metadane i grafiki pochodzą z TMDB i PostersPlus. Dostawca Twojego konta przetwarza wysyłane do niego dane; twórca tej aplikacji ich nie otrzymuje.",
+      "nl": "Shex gebruikt je Nuvio-account en de Stremio-addons die je instelt. Metagegevens en afbeeldingen komen van TMDB en PostersPlus. Je accountprovider verwerkt de gegevens die het ontvangt; de ontwikkelaar van deze app ontvangt ze niet.",
+      "zh": "Shex 使用你的 Nuvio 账户以及你配置的 Stremio 插件。元数据和图片来自 TMDB 和 PostersPlus。你的账户提供商处理发送给它的数据；本应用的开发者不会收到这些数据。"
     },
     "settings.legal.privacy.servers_body": {
       "en": "To browse and play streams, Shex talks to the addons you configured. Those addon operators handle the requests; this app's developer does not receive them.",
@@ -162,22 +147,24 @@
       "hu": "A streamek böngészéséhez és lejátszásához a Shex a beállított kiegészítőkkel kommunikál. Azok üzemeltetői kezelik a kéréseket; az alkalmazás fejlesztője nem kapja meg őket.",
       "ru": "Для просмотра и воспроизведения потоков Shex обращается к настроенным вами надстройкам. Их операторы обрабатывают запросы; разработчик этого приложения их не получает.",
       "pl": "Aby przeglądać i odtwarzać strumienie, Shex komunikuje się ze skonfiguranymi dodatkami. Ich operatorzy obsługują żądania; twórca tej aplikacji ich nie otrzymuje.",
-      "nl": "Om streams te doorzoeken en af te spelen communiceert Shex met de addons die je hebt ingesteld. Hun exploitanten verwerken de verzoeken; de ontwikkelaar van deze app ontvangt ze niet."
+      "nl": "Om streams te doorzoeken en af te spelen communiceert Shex met de addons die je hebt ingesteld. Hun exploitanten verwerken de verzoeken; de ontwikkelaar van deze app ontvangt ze niet.",
+      "zh": "为了浏览和播放流，Shex 会与你配置的插件通信。这些插件的运营者处理相关请求；本应用的开发者不会收到它们。"
     },
     "settings.legal.privacy.contact_body": "Privacy questions: github.com/theshadillac/nuvio-native/issues",
     "settings.legal.trademarks.body": {
-      "en": "TMDB and the TMDB logo are trademarks of The Movie Database. BetterPosters is a third-party Stremio addon. LG and webOS are trademarks of LG Electronics Inc.\n\nShex is an independent, unofficial fork of PlxNative (GPL-3.0-or-later, © Gleb Linnik and contributors). It is not affiliated with, endorsed by or sponsored by Plex, Inc., LG Electronics Inc. or The Movie Database.",
-      "es": "TMDB y el logo de TMDB son marcas de The Movie Database. BetterPosters es un addon de Stremio de terceros. LG y webOS son marcas de LG Electronics Inc.\n\nShex es una bifurcación independiente y no oficial de PlxNative (GPL-3.0-or-later, © Gleb Linnik y colaboradores). No está afiliada a, respaldada por ni patrocinada por Plex, Inc., LG Electronics Inc. ni The Movie Database.",
-      "be": "TMDB і лагатып TMDB з'яўляюцца гандлёвымі маркамі The Movie Database. BetterPosters — старонні дадатак Stremio. LG і webOS з'яўляюцца гандлёвымі маркамі LG Electronics Inc.\n\nShex — незалежны неафіцыйны форк PlxNative (GPL-3.0-or-later, © Gleb Linnik і ўдзельнікі). Ён не звязаны з Plex, Inc., LG Electronics Inc. або The Movie Database і не падтрымліваецца імі.",
-      "ca": "TMDB i el logotip de TMDB són marques de The Movie Database. BetterPosters és un addon de Stremio de tercers. LG i webOS són marques de LG Electronics Inc.\n\nShex és una bifurcació independent i no oficial de PlxNative (GPL-3.0-or-later, © Gleb Linnik i col·laboradors). No està afiliada a, avalada ni patrocinada per Plex, Inc., LG Electronics Inc. ni The Movie Database.",
-      "fr": "TMDB et le logo TMDB sont des marques de The Movie Database. BetterPosters est un addon Stremio tiers. LG et webOS sont des marques de LG Electronics Inc.\n\nShex est un fork indépendant et non officiel de PlxNative (GPL-3.0-or-later, © Gleb Linnik et contributeurs). Il n'est affilié à, approuvé ni sponsorisé par Plex, Inc., LG Electronics Inc. ou The Movie Database.",
-      "it": "TMDB e il logo TMDB sono marchi di The Movie Database. BetterPosters è un addon Stremio di terze parti. LG e webOS sono marchi di LG Electronics Inc.\n\nShex è un fork indipendente e non ufficiale di PlxNative (GPL-3.0-or-later, © Gleb Linnik e collaboratori). Non è affiliata a, approvata né sponsorizzata da Plex, Inc., LG Electronics Inc. o The Movie Database.",
-      "pt": "A TMDB e o logótipo TMDB são marcas da The Movie Database. A BetterPosters é um addon Stremio de terceiros. A LG e a webOS são marcas da LG Electronics Inc.\n\nA Shex é um fork independente e não oficial do PlxNative (GPL-3.0-or-later, © Gleb Linnik e colaboradores). Não está afiliada à Plex, Inc., à LG Electronics Inc. nem à The Movie Database, não sendo por elas aprovada nem patrocinada.",
-      "de": "TMDB und das TMDB-Logo sind Marken von The Movie Database. BetterPosters ist ein Addon von Drittanbietern für Stremio. LG und webOS sind Marken von LG Electronics Inc.\n\nShex ist ein unabhängiger, inoffizieller Fork von PlxNative (GPL-3.0-or-later, © Gleb Linnik und Mitwirkende). Er ist weder mit Plex, Inc., LG Electronics Inc. oder The Movie Database verbunden noch von ihnen unterstützt oder gesponsert.",
-      "hu": "A TMDB és a TMDB logó a The Movie Database védjegyei. A BetterPosters egy harmadik féltől származó Stremio-kiegészítő. Az LG és a webOS az LG Electronics Inc. védjegyei.\n\nA Shex a PlxNative független, nem hivatalos elágazása (GPL-3.0-or-later, © Gleb Linnik és közreműködők). Nem kapcsolódik a Plex, Inc.-hez, az LG Electronics Inc.-hez vagy a The Movie Database-hez, és nem is támogatják, illetve szponzorálják.",
-      "ru": "TMDB и логотип TMDB являются товарными знаками The Movie Database. BetterPosters — сторонняя надстройка Stremio. LG и webOS являются товарными знаками LG Electronics Inc.\n\nShex — независимый неофициальный форк PlxNative (GPL-3.0-or-later, © Gleb Linnik и участники). Он не связан с Plex, Inc., LG Electronics Inc. или The Movie Database и не одобрен ими.",
-      "pl": "TMDB i logo TMDB są znakami towarowymi The Movie Database. BetterPosters to zewnętrzny dodatek Stremio. LG i webOS są znakami towarowymi LG Electronics Inc.\n\nShex jest niezależnym, nieoficjalnym forkiem PlxNative (GPL-3.0-or-later, © Gleb Linnik i współtwórcy). Nie jest powiązana z Plex, Inc., LG Electronics Inc. ani The Movie Database, nie jest przez nie popierana ani sponsorowana.",
-      "nl": "TMDB en het TMDB-logo zijn handelsmerken van The Movie Database. BetterPosters is een addon van een derde partij voor Stremio. LG en webOS zijn handelsmerken van LG Electronics Inc.\n\nShex is een onafhankelijke, officieuze fork van PlxNative (GPL-3.0-or-later, © Gleb Linnik en bijdragers). Het is niet verbonden met, goedgekeurd door of gesponsord door Plex, Inc., LG Electronics Inc. of The Movie Database."
+      "en": "TMDB and the TMDB logo are trademarks of The Movie Database. PostersPlus is a third-party poster service. LG and webOS are trademarks of LG Electronics Inc.\n\nShex is an independent, unofficial fork of Płyń (formerly PlxNative), GPL-3.0-or-later, © Gleb Linnik and contributors. It is not affiliated with, endorsed by or sponsored by Plex, Inc., LG Electronics Inc. or The Movie Database.",
+      "es": "TMDB y el logo de TMDB son marcas de The Movie Database. PostersPlus es un servicio de carteles de terceros. LG y webOS son marcas de LG Electronics Inc.\n\nShex es una bifurcación independiente y no oficial de Płyń (GPL-3.0-or-later, © Gleb Linnik y colaboradores). No está afiliada a, respaldada por ni patrocinada por Plex, Inc., LG Electronics Inc. ni The Movie Database.",
+      "be": "TMDB і лагатып TMDB з'яўляюцца гандлёвымі маркамі The Movie Database. PostersPlus — старонні сэрвіс плакатаў. LG і webOS з'яўляюцца гандлёвымі маркамі LG Electronics Inc.\n\nShex — незалежны неафіцыйны форк Płyń (GPL-3.0-or-later, © Gleb Linnik і ўдзельнікі). Ён не звязаны з Plex, Inc., LG Electronics Inc. або The Movie Database і не падтрымліваецца імі.",
+      "ca": "TMDB i el logotip de TMDB són marques de The Movie Database. PostersPlus és un servei de cartells de tercers. LG i webOS són marques de LG Electronics Inc.\n\nShex és una bifurcació independent i no oficial de Płyń (GPL-3.0-or-later, © Gleb Linnik i col·laboradors). No està afiliada a, avalada ni patrocinada per Plex, Inc., LG Electronics Inc. ni The Movie Database.",
+      "fr": "TMDB et le logo TMDB sont des marques de The Movie Database. PostersPlus est un service d'affiches tiers. LG et webOS sont des marques de LG Electronics Inc.\n\nShex est un fork indépendant et non officiel de Płyń (GPL-3.0-or-later, © Gleb Linnik et contributeurs). Il n'est affilié à, approuvé ni sponsorisé par Plex, Inc., LG Electronics Inc. ou The Movie Database.",
+      "it": "TMDB e il logo TMDB sono marchi di The Movie Database. PostersPlus è un servizio di locandine di terze parti. LG e webOS sono marchi di LG Electronics Inc.\n\nShex è un fork indipendente e non ufficiale di Płyń (GPL-3.0-or-later, © Gleb Linnik e collaboratori). Non è affiliata a, approvata né sponsorizzata da Plex, Inc., LG Electronics Inc. o The Movie Database.",
+      "pt": "A TMDB e o logótipo TMDB são marcas da The Movie Database. O PostersPlus é um serviço de cartazes de terceiros. A LG e a webOS são marcas da LG Electronics Inc.\n\nA Shex é um fork independente e não oficial do Płyń (GPL-3.0-or-later, © Gleb Linnik e colaboradores). Não está afiliada à Plex, Inc., à LG Electronics Inc. nem à The Movie Database, não sendo por elas aprovada nem patrocinada.",
+      "de": "TMDB und das TMDB-Logo sind Marken von The Movie Database. PostersPlus ist ein Poster-Dienst von Drittanbietern. LG und webOS sind Marken von LG Electronics Inc.\n\nShex ist ein unabhängiger, inoffizieller Fork von Płyń (GPL-3.0-or-later, © Gleb Linnik und Mitwirkende). Er ist weder mit Plex, Inc., LG Electronics Inc. oder The Movie Database verbunden noch von ihnen unterstützt oder gesponsert.",
+      "hu": "A TMDB és a TMDB logó a The Movie Database védjegyei. A PostersPlus egy harmadik féltől származó poszterszolgáltatás. Az LG és a webOS az LG Electronics Inc. védjegyei.\n\nA Shex a Płyń független, nem hivatalos elágazása (GPL-3.0-or-later, © Gleb Linnik és közreműködők). Nem kapcsolódik a Plex, Inc.-hez, az LG Electronics Inc.-hez vagy a The Movie Database-hez, és nem is támogatják, illetve szponzorálják.",
+      "ru": "TMDB и логотип TMDB являются товарными знаками The Movie Database. PostersPlus — сторонний сервис постеров. LG и webOS являются товарными знаками LG Electronics Inc.\n\nShex — независимый неофициальный форк Płyń (GPL-3.0-or-later, © Gleb Linnik и участники). Он не связан с Plex, Inc., LG Electronics Inc. или The Movie Database и не одобрен ими.",
+      "pl": "TMDB i logo TMDB są znakami towarowymi The Movie Database. PostersPlus to zewnętrzna usługa plakatowa. LG i webOS są znakami towarowymi LG Electronics Inc.\n\nShex jest niezależnym, nieoficjalnym forkiem Płyń (GPL-3.0-or-later, © Gleb Linnik i współtwórcy). Nie jest powiązana z Plex, Inc., LG Electronics Inc. ani The Movie Database, nie jest przez nie popierana ani sponsorowana.",
+      "nl": "TMDB en het TMDB-logo zijn handelsmerken van The Movie Database. PostersPlus is een posterservice van een derde partij. LG en webOS zijn handelsmerken van LG Electronics Inc.\n\nShex is een onafhankelijke, officieuze fork van Płyń (GPL-3.0-or-later, © Gleb Linnik en bijdragers). Het is niet verbonden met, goedgekeurd door of gesponsord door Plex, Inc., LG Electronics Inc. of The Movie Database.",
+      "zh": "TMDB 和 TMDB 徽标是 The Movie Database 的商标。PostersPlus 是第三方海报服务。LG 和 webOS 是 LG Electronics Inc. 的商标。\n\nShex 是 Płyń（GPL-3.0-or-later，© Gleb Linnik 及贡献者）的独立、非官方分支。它与 Plex, Inc.、LG Electronics Inc. 或 The Movie Database 无关联，也未获其认可或赞助。"
     },
     "settings.legal.contact.body": {
       "en": "Privacy questions may be opened as an issue at github.com/theshadillac/nuvio-native/issues.\n\nSecurity vulnerabilities may be reported privately through GitHub Security Advisories for theshadillac/nuvio-native. Please do not include account tokens, addon URLs or personal media information in a report.",
@@ -191,21 +178,23 @@
       "hu": "A magánélettel kapcsolatos kérdéseket issue-ként lehet feltenni a github.com/theshadillac/nuvio-native/issues oldalon.\n\nA biztonsági sebezhetőségeket privát módon lehet jelenteni a theshadillac/nuvio-native GitHub Security Advisories szolgáltatásán. Kérjük, ne adjon meg fiókokat, kiegészítő URL-eket vagy személyes adatokat a jelentésben.",
       "ru": "Вопросы о конфиденциальности можно отправить как issue на github.com/theshadillac/nuvio-native/issues.\n\nУязвимости безопасности можно сообщить приватно через GitHub Security Advisories для theshadillac/nuvio-native. Не включайте в отчёт токены учётной записи, адреса надстроек или личную информацию.",
       "pl": "Pytania o prywatność można zgłosić jako issue na github.com/theshadillac/nuvio-native/issues.\n\nLuki w zabezpieczeniach można zgłosić prywatnie przez GitHub Security Advisories dla theshadillac/nuvio-native. Nie umieszczaj w raporcie tokenów konta, adresów dodatków ani danych osobowych.",
-      "nl": "Privacyvragen kunnen als issue worden geopend op github.com/theshadillac/nuvio-native/issues.\n\nBeveiligingskwetsbaarheden kunnen privé worden gemeld via GitHub Security Advisories voor theshadillac/nuvio-native. Neem geen accounttokens, addon-URL's of persoonlijke informatie op in een rapport."
+      "nl": "Privacyvragen kunnen als issue worden geopend op github.com/theshadillac/nuvio-native/issues.\n\nBeveiligingskwetsbaarheden kunnen privé worden gemeld via GitHub Security Advisories voor theshadillac/nuvio-native. Neem geen accounttokens, addon-URL's of persoonlijke informatie op in een rapport.",
+      "zh": "隐私问题可通过 github.com/theshadillac/nuvio-native/issues 提交。\n\n安全漏洞可通过 theshadillac/nuvio-native 的 GitHub Security Advisories 私下报告。报告中请勿包含账户令牌、插件 URL 或个人媒体信息。"
     },
     "settings.legal.opensource.body": {
-      "en": "Shex is a fork of Nuvio Native, itself a fork of PlxNative, licensed GPL-3.0-or-later. Upstream copyright (c) 2026 Gleb Linnik and contributors is preserved; fork changes are © Nuvio Native and Shex contributors. You may modify and redistribute under these terms. There is no warranty, to the extent permitted by law.\n\nThird-party components retain their own licences. The package includes THIRD-PARTY-NOTICES.md and licence texts for the Rust runtime and crates, FFmpeg, Sentry Native, libunwind, NanoSVG, fonts and icons.",
-      "es": "Shex es una bifurcación de PlxNative, licenciada bajo GPL-3.0-or-later. Se conserva el copyright original (c) 2026 de Gleb Linnik y colaboradores; los cambios del fork son © colaboradores de Shex. Puedes modificarla y redistribuirla con estos términos. No hay garantía, en la medida permitida por la ley.\n\nLos componentes de terceros conservan sus propias licencias. El paquete incluye THIRD-PARTY-NOTICES.md y los textos de licencia del entorno y crates de Rust, FFmpeg, Sentry Native, libunwind, NanoSVG, fuentes e iconos.",
-      "be": "Shex — форк PlxNative пад ліцэнзіяй GPL-3.0-or-later. Арыгінальнае аўтарскае права (c) 2026 Gleb Linnik і ўдзельнікі захавана; змены форка © удзельнікі Shex. Вы можаце змяняць і распаўсюджваць яго на гэтых умовах. Гарантыі няма, наколькі гэта дазволена законам.\n\nСтароннія кампаненты захоўваюць уласныя ліцэнзіі. Пакет змяшчае THIRD-PARTY-NOTICES.md і тэксты ліцэнзій для Rust, FFmpeg, Sentry Native, libunwind, NanoSVG, шрыфтоў і іконкаў.",
-      "ca": "Shex és una bifurcació de PlxNative, amb llicència GPL-3.0-or-later. Es conserva el copyright original (c) 2026 de Gleb Linnik i col·laboradors; els canvis del fork són © col·laboradors de Shex. Pots modificar-la i redistribuir-la amb aquests termes. No hi ha garantia, en la mesura permesa per la llei.\n\nEls components de tercers conserven les seves llicències. El paquet inclou THIRD-PARTY-NOTICES.md i els textos de llicència de Rust, FFmpeg, Sentry Native, libunwind, NanoSVG, fonts i icones.",
-      "fr": "Shex est un fork de PlxNative, sous licence GPL-3.0-or-later. Le copyright amont (c) 2026 Gleb Linnik et contributeurs est conservé ; les modifications du fork sont © contributeurs de Shex. Vous pouvez le modifier et le redistribuer selon ces termes. Aucune garantie n'est fournie, dans la mesure permise par la loi.\n\nLes composants tiers conservent leurs propres licences. Le paquet inclut THIRD-PARTY-NOTICES.md et les textes de licence de Rust, FFmpeg, Sentry Native, libunwind, NanoSVG, des polices et des icônes.",
-      "it": "Shex è un fork di PlxNative, con licenza GPL-3.0-or-later. Il copyright originale (c) 2026 Gleb Linnik e collaboratori è preservato; le modifiche del fork sono © contributori di Shex. Puoi modificarlo e redistribuirlo secondo questi termini. Non c'è garanzia, entro i limiti consentiti dalla legge.\n\nI componenti di terze parti mantengono le proprie licenze. Il pacchetto include THIRD-PARTY-NOTICES.md e i testi di licenza di Rust, FFmpeg, Sentry Native, libunwind, NanoSVG, font e icone.",
-      "pt": "A Shex é um fork do PlxNative, licenciado sob GPL-3.0-or-later. O copyright original (c) 2026 Gleb Linnik e colaboradores é preservado; as alterações do fork são © colaboradores da Shex. Pode modificá-lo e redistribuí-lo sob estes termos. Não há garantia, na medida permitida por lei.\n\nOs componentes de terceiros mantêm as suas próprias licenças. O pacote inclui THIRD-PARTY-NOTICES.md e os textos de licença do Rust, FFmpeg, Sentry Native, libunwind, NanoSVG, fontes e ícones.",
-      "de": "Shex ist ein Fork von PlxNative unter GPL-3.0-or-later. Das ursprüngliche Urheberrecht (c) 2026 Gleb Linnik und Mitwirkende bleibt erhalten; die Änderungen des Forks sind © Mitwirkende von Shex. Du darfst es unter diesen Bedingungen ändern und weiterverbreiten. Es gibt keine Gewähr, soweit gesetzlich zulässig.\n\nKomponenten von Drittanbietern behalten ihre eigenen Lizenzen. Das Paket enthält THIRD-PARTY-NOTICES.md sowie Lizenztexte für Rust, FFmpeg, Sentry Native, libunwind, NanoSVG, Schriften und Symbole.",
-      "hu": "A Shex a PlxNative GPL-3.0-or-later licenciájú elágazása. Az eredeti szerzői jog (c) 2026 Gleb Linnik és közreműködők megmarad; az elágazás módosításai © a Shex közreműködői. E feltételek mellett módosíthatja és terjesztheti. A jogszabályok által lehetővé tett mértékben nincs garancia.\n\nA harmadik féltől származó összetevők saját licenceiket tartják meg. A csomag tartalmazza a THIRD-PARTY-NOTICES.md-t és a Rust, FFmpeg, Sentry Native, libunwind, NanoSVG, betűkészletek és ikonok licencszövegeit.",
-      "ru": "Shex — форк PlxNative под лицензией GPL-3.0-or-later. Оригинальное авторское право (c) 2026 Gleb Linnik и участники сохранено; изменения форка © участники Shex. Вы можете изменять и распространять его на этих условиях. Гарантий нет, насколько это допускает закон.\n\nСторонние компоненты сохраняют свои лицензии. Пакет содержит THIRD-PARTY-NOTICES.md и тексты лицензий Rust, FFmpeg, Sentry Native, libunwind, NanoSVG, шрифтов и иконок.",
-      "pl": "Shex to fork PlxNative na licencji GPL-3.0-or-later. Oryginalne prawa autorskie (c) 2026 Gleb Linnik i współtwórcy zostają zachowane; zmiany w forku są © współtwórców Shex. Możesz go modyfikować i rozpowszechniać na tych warunkach. Nie ma gwarancji, w zakresie dozwolonym przez prawo.\n\nKomponenty stron trzecich zachowują własne licencje. Pakiet zawiera THIRD-PARTY-NOTICES.md oraz teksty licencji Rust, FFmpeg, Sentry Native, libunwind, NanoSVG, czcionek i ikon.",
-      "nl": "Shex is een fork van PlxNative onder GPL-3.0-or-later. Het oorspronkelijke auteursrecht (c) 2026 Gleb Linnik en bijdragers blijft behouden; de wijzigingen in de fork zijn © bijdragers van Shex. Je mag het onder deze voorwaarden wijzigen en verspreiden. Er is geen garantie, voor zover de wet dit toestaat.\n\nOnderdelen van derden behouden hun eigen licenties. Het pakket bevat THIRD-PARTY-NOTICES.md en de licentieteksten voor Rust, FFmpeg, Sentry Native, libunwind, NanoSVG, lettertypen en pictogrammen."
+      "en": "Shex is a fork of Nuvio Native, itself a fork of Płyń (formerly PlxNative), licensed GPL-3.0-or-later. Upstream copyright (c) 2026 Gleb Linnik and contributors is preserved; fork changes are © Nuvio Native and Shex contributors. You may modify and redistribute under these terms. There is no warranty, to the extent permitted by law.\n\nThird-party components retain their own licences. The package includes THIRD-PARTY-NOTICES.md and licence texts for the Rust runtime and crates, FFmpeg, Sentry Native, libunwind, NanoSVG, fonts and icons. Torrent playback uses the seedpipe engine (Apache-2.0; see THIRD-PARTY-NOTICES.md §2.9).",
+      "es": "Shex es una bifurcación de Płyń, licenciada bajo GPL-3.0-or-later. Se conserva el copyright original (c) 2026 de Gleb Linnik y colaboradores; los cambios del fork son © colaboradores de Shex. Puedes modificarla y redistribuirla con estos términos. No hay garantía, en la medida permitida por la ley.\n\nLos componentes de terceros conservan sus propias licencias. El paquete incluye THIRD-PARTY-NOTICES.md y los textos de licencia del entorno y crates de Rust, FFmpeg, Sentry Native, libunwind, NanoSVG, fuentes e iconos.",
+      "be": "Shex — форк Płyń пад ліцэнзіяй GPL-3.0-or-later. Арыгінальнае аўтарскае права (c) 2026 Gleb Linnik і ўдзельнікі захавана; змены форка © удзельнікі Shex. Вы можаце змяняць і распаўсюджваць яго на гэтых умовах. Гарантыі няма, наколькі гэта дазволена законам.\n\nСтароннія кампаненты захоўваюць уласныя ліцэнзіі. Пакет змяшчае THIRD-PARTY-NOTICES.md і тэксты ліцэнзій для Rust, FFmpeg, Sentry Native, libunwind, NanoSVG, шрыфтоў і іконкаў.",
+      "ca": "Shex és una bifurcació de Płyń, amb llicència GPL-3.0-or-later. Es conserva el copyright original (c) 2026 de Gleb Linnik i col·laboradors; els canvis del fork són © col·laboradors de Shex. Pots modificar-la i redistribuir-la amb aquests termes. No hi ha garantia, en la mesura permesa per la llei.\n\nEls components de tercers conserven les seves llicències. El paquet inclou THIRD-PARTY-NOTICES.md i els textos de llicència de Rust, FFmpeg, Sentry Native, libunwind, NanoSVG, fonts i icones.",
+      "fr": "Shex est un fork de Płyń, sous licence GPL-3.0-or-later. Le copyright amont (c) 2026 Gleb Linnik et contributeurs est conservé ; les modifications du fork sont © contributeurs de Shex. Vous pouvez le modifier et le redistribuer selon ces termes. Aucune garantie n'est fournie, dans la mesure permise par la loi.\n\nLes composants tiers conservent leurs propres licences. Le paquet inclut THIRD-PARTY-NOTICES.md et les textes de licence de Rust, FFmpeg, Sentry Native, libunwind, NanoSVG, des polices et des icônes.",
+      "it": "Shex è un fork di Płyń, con licenza GPL-3.0-or-later. Il copyright originale (c) 2026 Gleb Linnik e collaboratori è preservato; le modifiche del fork sono © contributori di Shex. Puoi modificarlo e redistribuirlo secondo questi termini. Non c'è garanzia, entro i limiti consentiti dalla legge.\n\nI componenti di terze parti mantengono le proprie licenze. Il pacchetto include THIRD-PARTY-NOTICES.md e i testi di licenza di Rust, FFmpeg, Sentry Native, libunwind, NanoSVG, font e icone.",
+      "pt": "A Shex é um fork do Płyń, licenciado sob GPL-3.0-or-later. O copyright original (c) 2026 Gleb Linnik e colaboradores é preservado; as alterações do fork são © colaboradores da Shex. Pode modificá-lo e redistribuí-lo sob estes termos. Não há garantia, na medida permitida por lei.\n\nOs componentes de terceiros mantêm as suas próprias licenças. O pacote inclui THIRD-PARTY-NOTICES.md e os textos de licença do Rust, FFmpeg, Sentry Native, libunwind, NanoSVG, fontes e ícones.",
+      "de": "Shex ist ein Fork von Płyń unter GPL-3.0-or-later. Das ursprüngliche Urheberrecht (c) 2026 Gleb Linnik und Mitwirkende bleibt erhalten; die Änderungen des Forks sind © Mitwirkende von Shex. Du darfst es unter diesen Bedingungen ändern und weiterverbreiten. Es gibt keine Gewähr, soweit gesetzlich zulässig.\n\nKomponenten von Drittanbietern behalten ihre eigenen Lizenzen. Das Paket enthält THIRD-PARTY-NOTICES.md sowie Lizenztexte für Rust, FFmpeg, Sentry Native, libunwind, NanoSVG, Schriften und Symbole.",
+      "hu": "A Shex a Płyń GPL-3.0-or-later licenciájú elágazása. Az eredeti szerzői jog (c) 2026 Gleb Linnik és közreműködők megmarad; az elágazás módosításai © a Shex közreműködői. E feltételek mellett módosíthatja és terjesztheti. A jogszabályok által lehetővé tett mértékben nincs garancia.\n\nA harmadik féltől származó összetevők saját licenceiket tartják meg. A csomag tartalmazza a THIRD-PARTY-NOTICES.md-t és a Rust, FFmpeg, Sentry Native, libunwind, NanoSVG, betűkészletek és ikonok licencszövegeit.",
+      "ru": "Shex — форк Płyń под лицензией GPL-3.0-or-later. Оригинальное авторское право (c) 2026 Gleb Linnik и участники сохранено; изменения форка © участники Shex. Вы можете изменять и распространять его на этих условиях. Гарантий нет, насколько это допускает закон.\n\nСторонние компоненты сохраняют свои лицензии. Пакет содержит THIRD-PARTY-NOTICES.md и тексты лицензий Rust, FFmpeg, Sentry Native, libunwind, NanoSVG, шрифтов и иконок.",
+      "pl": "Shex to fork Płyń na licencji GPL-3.0-or-later. Oryginalne prawa autorskie (c) 2026 Gleb Linnik i współtwórcy zostają zachowane; zmiany w forku są © współtwórców Shex. Możesz go modyfikować i rozpowszechniać na tych warunkach. Nie ma gwarancji, w zakresie dozwolonym przez prawo.\n\nKomponenty stron trzecich zachowują własne licencje. Pakiet zawiera THIRD-PARTY-NOTICES.md oraz teksty licencji Rust, FFmpeg, Sentry Native, libunwind, NanoSVG, czcionek i ikon.",
+      "nl": "Shex is een fork van Płyń onder GPL-3.0-or-later. Het oorspronkelijke auteursrecht (c) 2026 Gleb Linnik en bijdragers blijft behouden; de wijzigingen in de fork zijn © bijdragers van Shex. Je mag het onder deze voorwaarden wijzigen en verspreiden. Er is geen garantie, voor zover de wet dit toestaat.\n\nOnderdelen van derden behouden hun eigen licenties. Het pakket bevat THIRD-PARTY-NOTICES.md en de licentieteksten voor Rust, FFmpeg, Sentry Native, libunwind, NanoSVG, lettertypen en pictogrammen.",
+      "zh": "Shex 是 Płyń 的分支，采用 GPL-3.0-or-later 许可。保留上游版权 (c) 2026 Gleb Linnik 及贡献者；分支更改的版权归 © Shex 贡献者所有。你可以在这些条款下修改和再分发。在适用法律允许的范围内，本软件不提供任何担保。\n\n第三方组件保留其各自的许可证。软件包包含 THIRD-PARTY-NOTICES.md，以及 Rust 运行时和 crate、FFmpeg、Sentry Native、libunwind、NanoSVG、字体和图标的许可证文本。种子下载播放使用 seedpipe 引擎（Apache-2.0；见 THIRD-PARTY-NOTICES.md §2.9）。"
     },
     "settings.consent.delete_scope": {
       "en": "This signs out and removes Shex data stored on this television. It does not delete data already sent to your Nuvio account, Sentry or PostHog.",
@@ -219,7 +208,8 @@
       "hu": "Ez kijelentkeztet, és eltávolítja a Shex ezen a televízión tárolt adatait. Nem törli a Nuvio-fiókodhoz, a Sentryhez vagy a PostHoghoz már elküldött adatokat.",
       "ru": "Это выход из учётной записи и удаление данных Shex на этом телевизоре. Данные, уже отправленные в вашу учётную запись Nuvio, Sentry или PostHog, не удаляются.",
       "pl": "To wylogowuje i usuwa dane Shex przechowywane na tym telewizorze. Nie usuwa danych już wysłanych do Twojego konta Nuvio, Sentry ani PostHog.",
-      "nl": "Hiermee word je uitgelogd en worden de Shex-gegevens op deze tv verwijderd. Gegevens die al naar je Nuvio-account, Sentry of PostHog zijn verstuurd, worden niet verwijderd."
+      "nl": "Hiermee word je uitgelogd en worden de Shex-gegevens op deze tv verwijderd. Gegevens die al naar je Nuvio-account, Sentry of PostHog zijn verstuurd, worden niet verwijderd.",
+      "zh": "这将退出登录并移除此电视上存储的 Shex 数据。它不会删除已发送到你的 Nuvio 账户、Sentry 或 PostHog 的数据。"
     },
     "browse.home.failed": {
       "en": "Can’t reach your addons",
@@ -233,7 +223,8 @@
       "hu": "A kiegészítők nem érhetők el",
       "ru": "Не удалось подключиться к вашим надстройкам",
       "pl": "Nie można połączyć się z Twoimi dodatkami",
-      "nl": "Je addons zijn niet bereikbaar"
+      "nl": "Je addons zijn niet bereikbaar",
+      "zh": "无法连接到你的插件"
     },
     "browse.diagnostics.plex_pass": "{version} · Nuvio",
     "browse.diagnostics.no_plex_pass": "{version}",
@@ -250,7 +241,25 @@
       "hu": "Az Auto a Dolby Visiont használja, ha a TV támogatja. A Ki a HDR10 réteget játssza le. A HDR10 réteg nélküli fájlok lehet, hogy nem játszhatók le.",
       "ru": "Авто использует Dolby Vision, если телевизор его поддерживает. Выкл воспроизводит слой HDR10. Файлы без слоя HDR10 могут не воспроизводиться.",
       "pl": "Auto używa Dolby Vision, gdy telewizor go obsługuje. Wyłącz odtwarza warstwę HDR10. Pliki bez warstwy HDR10 mogą się nie odtwarzać.",
-      "nl": "Auto gebruikt Dolby Vision als de tv dit ondersteunt. Uit speelt de HDR10-laag af. Bestanden zonder HDR10-laag worden mogelijk niet afgespeeld."
+      "nl": "Auto gebruikt Dolby Vision als de tv dit ondersteunt. Uit speelt de HDR10-laag af. Bestanden zonder HDR10-laag worden mogelijk niet afgespeeld.",
+      "zh": "自动会在电视支持时使用 Dolby Vision。关闭则播放 HDR10 层。没有 HDR10 层的文件可能无法播放。"
+    },
+    "settings.detail_autoplay.detail": {
+      "en": "Play trailers automatically on a title page.",
+      "es": "Reproduce automáticamente tráileres en la ficha.",
+      "be": "Што прайграваць аўтаматычна на старонцы твора: трэйлер.",
+      "ca": "Reprodueix automàticament tràilers a la fitxa.",
+      "fr": "Lire automatiquement les bandes-annonces sur la fiche.",
+      "it": "Riproduce automaticamente i trailer nella scheda.",
+      "pt": "Reproduzir trailers automaticamente na página.",
+      "de": "Auf der Titelseite automatisch Trailer abspielen.",
+      "hu": "Előzetesek automatikus lejátszása az adatlapon.",
+      "ru": "Автоматически включать трейлер на странице тайтла.",
+      "pl": "Automatycznie odtwarzaj zwiastuny na stronie tytułu.",
+      "nl": "Speel trailers automatisch af op een titelpagina.",
+      "hr": "Automatski reproduciraj najave na stranici naslova.",
+      "sq": "Luaj automatikisht trailerat në faqen e titullit.",
+      "zh": "在影片详情页自动播放预告片。"
     },
     "widgets.menu.quality_converted_note": {
       "en": "This video needs conversion to play here.",
@@ -265,7 +274,8 @@
       "ru": "Нужно преобразование видео.",
       "pl": "Ten film wymaga konwersji.",
       "nl": "Deze video moet worden omgezet.",
-      "hr": "Video zahtijeva konverziju."
+      "hr": "Video zahtijeva konverziju.",
+      "zh": "此视频需要转换才能在此播放。"
     },
     "widgets.tracks.enh_note_burn": "Subtitles stay on. The picture may look a little softer.",
     "widgets.tracks.enh_reason_not_analyzed": "Not ready for this video yet.",
@@ -275,7 +285,8 @@
     "settings.libraries.more": "Catalogs you leave out stay available on your other devices.",
     "settings.hud.newer_format": {
       "be": "Патрэбна новейшая версія",
-      "ca": "Cal una versió més recent"
+      "ca": "Cal una versió més recent",
+      "zh": "需要更新版本的 Shex"
     },
     "settings.language.restart_hint": {
       "es": "Mantén {key} para cerrar y reabrir la app.",
@@ -285,39 +296,72 @@
       "pl": "Przytrzymaj {key}, aby zamknąć i otworzyć program.",
       "nl": "Houd {key} ingedrukt om de app te herstarten.",
       "hr": "Držite {key} za ponovno pokretanje.",
-      "sq": "Mbani {key} për ta mbyllur dhe rihapur aplikacionin."
+      "sq": "Mbani {key} për ta mbyllur dhe rihapur aplikacionin.",
+      "zh": "按住 {key} 关闭并重新打开应用。"
     },
     "browse.auth.plaintext_remote": {
-      "fr": "Nuvio n’a répondu que sans chiffrement, depuis un autre réseau. Vérifiez l’accès à distance."
+      "fr": "Nuvio n’a répondu que sans chiffrement, depuis un autre réseau. Vérifiez l’accès à distance.",
+      "zh": "你的插件仅在另一网络以未加密方式响应。请检查其设置中的远程访问。"
     },
     "browse.auth.insecure": {
-      "nl": "Je Nuvio-server is gevonden, maar niet via HTTPS bereikbaar. Controleer de beveiligde verbinding en probeer opnieuw."
+      "nl": "Je Nuvio-server is gevonden, maar niet via HTTPS bereikbaar. Controleer de beveiligde verbinding en probeer opnieuw.",
+      "zh": "已找到你的插件，但无法通过 HTTPS 安全连接。请检查网络连接。"
+    },
+    "settings.playback.receiver_audio": {
+      "en": "Receiver passthrough",
+      "zh": "接收器直通"
+    },
+    "settings.playback.receiver_audio.copy": {
+      "en": "Off by default. DTS 5.1 core: webOS 5/6 ARC or optical. High-bitrate eARC: DTS-HD MA, DTS:X and TrueHD on rooted webOS 6 with earc_route, falling back to DTS 5.1 core. Stops and reopens if sound output changes.",
+      "es": "Off by default. DTS 5.1 core: webOS 5/6 ARC or optical. High-bitrate eARC: DTS-HD MA, DTS:X and TrueHD on rooted webOS 6 with earc_route, falling back to DTS 5.1 core. Stops and reopens if sound output changes.",
+      "be": "Off by default. DTS 5.1 core: webOS 5/6 ARC or optical. High-bitrate eARC: DTS-HD MA, DTS:X and TrueHD on rooted webOS 6 with earc_route, falling back to DTS 5.1 core. Stops and reopens if sound output changes.",
+      "ca": "Off by default. DTS 5.1 core: webOS 5/6 ARC or optical. High-bitrate eARC: DTS-HD MA, DTS:X and TrueHD on rooted webOS 6 with earc_route, falling back to DTS 5.1 core. Stops and reopens if sound output changes.",
+      "fr": "Off by default. DTS 5.1 core: webOS 5/6 ARC or optical. High-bitrate eARC: DTS-HD MA, DTS:X and TrueHD on rooted webOS 6 with earc_route, falling back to DTS 5.1 core. Stops and reopens if sound output changes.",
+      "it": "Off by default. DTS 5.1 core: webOS 5/6 ARC or optical. High-bitrate eARC: DTS-HD MA, DTS:X and TrueHD on rooted webOS 6 with earc_route, falling back to DTS 5.1 core. Stops and reopens if sound output changes.",
+      "pt": "Off by default. DTS 5.1 core: webOS 5/6 ARC or optical. High-bitrate eARC: DTS-HD MA, DTS:X and TrueHD on rooted webOS 6 with earc_route, falling back to DTS 5.1 core. Stops and reopens if sound output changes.",
+      "de": "Off by default. DTS 5.1 core: webOS 5/6 ARC or optical. High-bitrate eARC: DTS-HD MA, DTS:X and TrueHD on rooted webOS 6 with earc_route, falling back to DTS 5.1 core. Stops and reopens if sound output changes.",
+      "hu": "Off by default. DTS 5.1 core: webOS 5/6 ARC or optical. High-bitrate eARC: DTS-HD MA, DTS:X and TrueHD on rooted webOS 6 with earc_route, falling back to DTS 5.1 core. Stops and reopens if sound output changes.",
+      "ru": "Off by default. DTS 5.1 core: webOS 5/6 ARC or optical. High-bitrate eARC: DTS-HD MA, DTS:X and TrueHD on rooted webOS 6 with earc_route, falling back to DTS 5.1 core. Stops and reopens if sound output changes.",
+      "pl": "Off by default. DTS 5.1 core: webOS 5/6 ARC or optical. High-bitrate eARC: DTS-HD MA, DTS:X and TrueHD on rooted webOS 6 with earc_route, falling back to DTS 5.1 core. Stops and reopens if sound output changes.",
+      "nl": "Off by default. DTS 5.1 core: webOS 5/6 ARC or optical. High-bitrate eARC: DTS-HD MA, DTS:X and TrueHD on rooted webOS 6 with earc_route, falling back to DTS 5.1 core. Stops and reopens if sound output changes.",
+      "hr": "Off by default. DTS 5.1 core: webOS 5/6 ARC or optical. High-bitrate eARC: DTS-HD MA, DTS:X and TrueHD on rooted webOS 6 with earc_route, falling back to DTS 5.1 core. Stops and reopens if sound output changes.",
+      "sq": "Off by default. DTS 5.1 core: webOS 5/6 ARC or optical. High-bitrate eARC: DTS-HD MA, DTS:X and TrueHD on rooted webOS 6 with earc_route, falling back to DTS 5.1 core. Stops and reopens if sound output changes.",
+      "zh": "默认关闭。DTS 5.1 核心：webOS 5/6 的 ARC 或光纤。高码率 eARC：已获取 root 权限且启用 earc_route 的 webOS 6 上的 DTS-HD MA、DTS:X 和 TrueHD，回退到 DTS 5.1 核心。声音输出更改后会停止并重新打开。"
+    },
+    "settings.playback.skip_interval": {
+      "en": "Skip forward", "es": "Saltar adelante", "be": "Пераход наперад", "ca": "Salta endavant",
+      "fr": "Saut avant", "it": "Salto avanti", "pt": "Saltar para a frente", "de": "Sprung vorwärts",
+      "hu": "Ugrás előre", "ru": "Перемотка вперёд", "pl": "Przeskok do przodu",
+      "nl": "Vooruit springen", "hr": "Skok naprijed", "sq": "Kërce përpara",
+      "zh": "向前跳转"
+    },
+    "settings.playback.skip_interval.copy": {
+      "en": "How far one press of Right jumps ahead in the player.",
+      "es": "Cuánto avanza el reproductor con cada pulsación de Derecha.",
+      "be": "Наколькі адно націсканне Управа пераходзіць наперад у прайгравальніку.",
+      "ca": "Quant avança el reproductor amb cada pulsació de Dreta.",
+      "fr": "La distance parcourue vers l'avant par un appui sur Droite dans le lecteur.",
+      "it": "Quanto salta in avanti il lettore con una pressione di Destra.",
+      "pt": "Quanto avança o leitor com cada toque em Direita.",
+      "de": "Wie weit ein Druck auf Rechts im Player vorwärts springt.",
+      "hu": "Mennyit ugrik előre a lejátszó a Jobbra gomb egy nyomására.",
+      "ru": "Насколько одно нажатие «Вправо» перематывает вперёд в плеере.",
+      "pl": "Jak daleko przeskakuje do przodu jedno naciśnięcie W prawo w odtwarzaczu.",
+      "nl": "Hoe ver één druk op Rechts vooruit springt in de speler.",
+      "hr": "Koliko jedan pritisak tipke Desno skoči naprijed u playeru.",
+      "sq": "Sa kërcen përpara lojtësi me një shtypje të Djathtas.",
+      "zh": "在播放器中按一次右键向前跳转的距离。"
     }
   },
   "add": {
-    "browse.release.in_theaters": {
-      "description": "Shex: the state of a Nuvio film released in theaters with no home release yet: its poster caption, its page's facts line and the stream picker's note.",
-      "en": "In theaters", "es": "En cines", "be": "In theaters",
-      "ca": "In theaters", "fr": "Au cinéma", "it": "Al cinema",
-      "pt": "Nos cinemas", "de": "Im Kino", "hu": "In theaters",
-      "ru": "In theaters", "pl": "In theaters", "nl": "In theaters",
-      "hr": "In theaters", "sq": "In theaters"
-    },
-    "browse.streams.not_out": {
-      "description": "Shex: stream picker note after the film's state (\"In theaters. ...\") when a film not out for home viewing has no streams: nothing streams until it is out. The same English copy in every language for now.",
-      "en": "Nothing to stream until it's out for home viewing. Add it to your Watchlist to find it then.", "es": "Nothing to stream until it's out for home viewing. Add it to your Watchlist to find it then.", "be": "Nothing to stream until it's out for home viewing. Add it to your Watchlist to find it then.",
-      "ca": "Nothing to stream until it's out for home viewing. Add it to your Watchlist to find it then.", "fr": "Nothing to stream until it's out for home viewing. Add it to your Watchlist to find it then.", "it": "Nothing to stream until it's out for home viewing. Add it to your Watchlist to find it then.",
-      "pt": "Nothing to stream until it's out for home viewing. Add it to your Watchlist to find it then.", "de": "Nothing to stream until it's out for home viewing. Add it to your Watchlist to find it then.", "hu": "Nothing to stream until it's out for home viewing. Add it to your Watchlist to find it then.",
-      "ru": "Nothing to stream until it's out for home viewing. Add it to your Watchlist to find it then.", "pl": "Nothing to stream until it's out for home viewing. Add it to your Watchlist to find it then.", "nl": "Nothing to stream until it's out for home viewing. Add it to your Watchlist to find it then.",
-      "hr": "Nothing to stream until it's out for home viewing. Add it to your Watchlist to find it then.", "sq": "Nothing to stream until it's out for home viewing. Add it to your Watchlist to find it then."
-    },
     "widgets.skip.recap": {
       "description": "Player action that skips the offered 'previously on' recap segment at the front of an episode. Deliberately the same English copy in every language.",
       "en": "Skip Recap", "es": "Skip Recap", "be": "Skip Recap",
       "ca": "Skip Recap", "fr": "Skip Recap", "it": "Skip Recap",
       "pt": "Skip Recap", "de": "Skip Recap", "hu": "Skip Recap",
       "ru": "Skip Recap", "pl": "Skip Recap", "nl": "Skip Recap",
-      "hr": "Skip Recap", "sq": "Skip Recap"
+      "hr": "Skip Recap", "sq": "Skip Recap",
+      "zh": "Skip Recap"
     },
     "widgets.watch.recap": {
       "description": "Cancellation action for the automatic recap skip prompt: keep watching the recap. Deliberately the same English copy in every language.",
@@ -325,7 +369,8 @@
       "ca": "Watch Recap", "fr": "Watch Recap", "it": "Watch Recap",
       "pt": "Watch Recap", "de": "Watch Recap", "hu": "Watch Recap",
       "ru": "Watch Recap", "pl": "Watch Recap", "nl": "Watch Recap",
-      "hr": "Watch Recap", "sq": "Watch Recap"
+      "hr": "Watch Recap", "sq": "Watch Recap",
+      "zh": "Watch Recap"
     },
     "settings.addons.sync": {
       "description": "Settings > Addons action row: pull the Nuvio cloud addon list and refresh the catalogs.",
@@ -333,53 +378,8 @@
       "ca": "Sincronitza addons", "fr": "Synchroniser les addons", "it": "Sincronizza addon",
       "pt": "Sincronizar addons", "de": "Addons synchronisieren", "hu": "Addonok szinkronizálása",
       "ru": "Синхронизировать дополнения", "pl": "Synchronizuj dodatki", "nl": "Addons synchroniseren",
-      "hr": "Sinkroniziraj dodatke", "sq": "Sync addons"
-    },
-    "settings.playback.skip_back": {
-      "description": "Shex: Settings > Playback > Player row: how far one press of Left jumps back in the player (Skip interval is now Skip forward).",
-      "en": "Skip back", "es": "Saltar atrás", "be": "Пераход назад", "ca": "Salta enrere",
-      "fr": "Saut arrière", "it": "Salto indietro", "pt": "Saltar para trás", "de": "Sprung zurück",
-      "hu": "Ugrás vissza", "ru": "Перемотка назад", "pl": "Przeskok do tyłu", "nl": "Terug springen",
-      "hr": "Skok natrag", "sq": "Kërce prapa"
-    },
-    "settings.playback.skip_back.copy": {
-      "description": "Shex: the sentence beside the Skip back row.",
-      "en": "How far one press of Left jumps back in the player.",
-      "es": "Cuánto retrocede el reproductor con cada pulsación de Izquierda.",
-      "be": "Наколькі адно націсканне Улева вяртае назад у прайгравальніку.",
-      "ca": "Quant retrocedeix el reproductor amb cada pulsació d'Esquerra.",
-      "fr": "La distance parcourue vers l'arrière par un appui sur Gauche dans le lecteur.",
-      "it": "Quanto salta indietro il lettore con una pressione di Sinistra.",
-      "pt": "Quanto recua o leitor com cada toque em Esquerda.",
-      "de": "Wie weit ein Druck auf Links im Player zurückspringt.",
-      "hu": "Mennyit ugrik vissza a lejátszó a Balra gomb egy nyomására.",
-      "ru": "Насколько одно нажатие «Влево» перематывает назад в плеере.",
-      "pl": "Jak daleko cofa jedno naciśnięcie W lewo w odtwarzaczu.",
-      "nl": "Hoe ver één druk op Links terug springt in de speler.",
-      "hr": "Koliko jedan pritisak tipke Lijevo skoči natrag u playeru.",
-      "sq": "Sa kërcen prapa lojtësi me një shtypje të Majtas."
-    },
-    "settings.account.exit": {
-      "description": "Profile menu row (Shex): close the app completely, as the remote's EXIT key does. Keep the product name Shex as is.",
-      "en": "Exit Shex", "es": "Salir de Shex", "be": "Выйсці з Shex",
-      "ca": "Surt de Shex", "fr": "Quitter Shex", "it": "Esci da Shex",
-      "pt": "Sair da Shex", "de": "Shex beenden", "hu": "Kilépés a Plyńuvióból",
-      "ru": "Выйти из Shex", "pl": "Zamknij Shex", "nl": "Shex afsluiten",
-      "hr": "Izađi iz Plyńuvia", "sq": "Dil nga Shex"
-    },
-    "settings.account.exit_question": {
-      "description": "Shex: the question BACK on Home asks before closing the app. Keep the product name Shex as is.",
-      "en": "Exit Shex?", "es": "¿Salir de Shex?", "be": "Выйсці з Shex?",
-      "ca": "Vols sortir de Shex?", "fr": "Quitter Shex ?", "it": "Uscire da Shex?",
-      "pt": "Sair da Shex?", "de": "Shex beenden?", "hu": "Kilépsz a Plyńuvióból?",
-      "ru": "Выйти из Shex?", "pl": "Zamknąć Shex?", "nl": "Shex afsluiten?",
-      "hr": "Izaći iz Plyńuvia?", "sq": "Të dalësh nga Shex?"
-    },
-    "settings.account.exit_confirm": {
-      "description": "Shex: the answer to the exit question that closes the app (the other answer is Cancel).",
-      "en": "Exit", "es": "Salir", "be": "Выйсці", "ca": "Surt", "fr": "Quitter", "it": "Esci",
-      "pt": "Sair", "de": "Beenden", "hu": "Kilépés", "ru": "Выйти", "pl": "Zamknij", "nl": "Afsluiten",
-      "hr": "Izađi", "sq": "Dil"
+      "hr": "Sinkroniziraj dodatke", "sq": "Sync addons",
+      "zh": "同步插件"
     },
     "settings.addons.syncing": {
       "description": "Settings > Addons action row while the cloud addon pull is in flight.",
@@ -387,163 +387,190 @@
       "ca": "Sincronitzant addons…", "fr": "Synchronisation des addons…", "it": "Sincronizzazione addon…",
       "pt": "Sincronizando addons…", "de": "Addons werden synchronisiert…", "hu": "Addonok szinkronizálása…",
       "ru": "Синхронизация дополнений…", "pl": "Synchronizowanie dodatków…", "nl": "Addons synchroniseren…",
-      "hr": "Sinkroniziranje dodataka…", "sq": "Syncing addons…"
+      "hr": "Sinkroniziranje dodataka…", "sq": "Syncing addons…",
+      "zh": "正在同步插件…"
     },
     "nuvio.profiles.delete_again": {
       "description": "The armed Delete row asks for a second press before removing a Nuvio profile.",
       "en": "Press again", "es": "Pulsa de nuevo", "be": "Націсніце яшчэ раз",
       "ca": "Press again", "fr": "Press again", "it": "Press again", "pt": "Press again",
-      "de": "Press again", "hu": "Press again", "ru": "Press again", "pl": "Press again", "nl": "Press again", "hr": "Press again", "sq": "Press again"
+      "de": "Press again", "hu": "Press again", "ru": "Press again", "pl": "Press again", "nl": "Press again", "hr": "Press again", "sq": "Press again",
+      "zh": "再次按下"
     },
     "nuvio.profiles.detail": {
       "description": "Settings row sentence and page subtitle for Shex profile management: what the page is for. Switching profiles happens on the Who's watching picker, not here.",
       "en": "Add, rename and lock profiles", "es": "Añade, renombra y bloquea perfiles", "be": "Дадайце, перайначуйце і заблакуйце профілі",
       "ca": "Add, rename and lock profiles", "fr": "Add, rename and lock profiles", "it": "Add, rename and lock profiles", "pt": "Add, rename and lock profiles",
-      "de": "Add, rename and lock profiles", "hu": "Add, rename and lock profiles", "ru": "Add, rename and lock profiles", "pl": "Add, rename and lock profiles", "nl": "Add, rename and lock profiles", "hr": "Add, rename and lock profiles", "sq": "Add, rename and lock profiles"
+      "de": "Add, rename and lock profiles", "hu": "Add, rename and lock profiles", "ru": "Add, rename and lock profiles", "pl": "Add, rename and lock profiles", "nl": "Add, rename and lock profiles", "hr": "Add, rename and lock profiles", "sq": "Add, rename and lock profiles",
+      "zh": "添加、重命名和锁定个人资料"
     },
     "nuvio.profiles.add": {
       "description": "Nuvio profile management row.",
       "en": "Add profile", "es": "Añadir perfil", "be": "Дадаць профіль",
       "ca": "Add profile", "fr": "Add profile", "it": "Add profile", "pt": "Add profile",
-      "de": "Add profile", "hu": "Add profile", "ru": "Add profile", "pl": "Add profile", "nl": "Add profile", "hr": "Add profile", "sq": "Add profile"
+      "de": "Add profile", "hu": "Add profile", "ru": "Add profile", "pl": "Add profile", "nl": "Add profile", "hr": "Add profile", "sq": "Add profile",
+      "zh": "添加个人资料"
     },
     "nuvio.profiles.rename": {
       "description": "Nuvio profile management row: edit the selected profile's name.",
       "en": "Rename", "es": "Renombrar", "be": "Перайменаваць",
       "ca": "Rename", "fr": "Rename", "it": "Rename", "pt": "Rename",
-      "de": "Rename", "hu": "Rename", "ru": "Rename", "pl": "Rename", "nl": "Rename", "hr": "Rename", "sq": "Rename"
+      "de": "Rename", "hu": "Rename", "ru": "Rename", "pl": "Rename", "nl": "Rename", "hr": "Rename", "sq": "Rename",
+      "zh": "重命名"
     },
     "nuvio.profiles.avatar": {
       "description": "Nuvio profile management row: open the avatar picker for the selected profile.",
       "en": "Avatar", "es": "Avatar", "be": "Аватар",
       "ca": "Avatar", "fr": "Avatar", "it": "Avatar", "pt": "Avatar",
-      "de": "Avatar", "hu": "Avatar", "ru": "Avatar", "pl": "Avatar", "nl": "Avatar", "hr": "Avatar", "sq": "Avatar"
+      "de": "Avatar", "hu": "Avatar", "ru": "Avatar", "pl": "Avatar", "nl": "Avatar", "hr": "Avatar", "sq": "Avatar",
+      "zh": "头像"
     },
     "nuvio.profiles.primary": {
       "description": "Nuvio profile management toggle: this profile shares the main profile's addons.",
       "en": "Share main addons", "es": "Compartir addons principales", "be": "Выкарыстоўваць асноўныя дадаткі",
       "ca": "Share main addons", "fr": "Share main addons", "it": "Share main addons", "pt": "Share main addons",
-      "de": "Share main addons", "hu": "Share main addons", "ru": "Share main addons", "pl": "Share main addons", "nl": "Share main addons", "hr": "Share main addons", "sq": "Share main addons"
+      "de": "Share main addons", "hu": "Share main addons", "ru": "Share main addons", "pl": "Share main addons", "nl": "Share main addons", "hr": "Share main addons", "sq": "Share main addons",
+      "zh": "共享主个人资料的插件"
     },
     "nuvio.profiles.pin_set": {
       "description": "Nuvio profile management row: create or change this TV's PIN for the selected profile.",
       "en": "Set TV PIN", "es": "Establecer PIN de TV", "be": "Устанавіць PIN ТБ",
       "ca": "Set TV PIN", "fr": "Set TV PIN", "it": "Set TV PIN", "pt": "Set TV PIN",
-      "de": "Set TV PIN", "hu": "Set TV PIN", "ru": "Set TV PIN", "pl": "Set TV PIN", "nl": "Set TV PIN", "hr": "Set TV PIN", "sq": "Set TV PIN"
+      "de": "Set TV PIN", "hu": "Set TV PIN", "ru": "Set TV PIN", "pl": "Set TV PIN", "nl": "Set TV PIN", "hr": "Set TV PIN", "sq": "Set TV PIN",
+      "zh": "设置电视 PIN"
     },
     "nuvio.profiles.pin_clear": {
       "description": "Nuvio profile management row: remove this TV's PIN for the selected profile.",
       "en": "Clear TV PIN", "es": "Quitar PIN de TV", "be": "Выдаліць PIN ТБ",
       "ca": "Clear TV PIN", "fr": "Clear TV PIN", "it": "Clear TV PIN", "pt": "Clear TV PIN",
-      "de": "Clear TV PIN", "hu": "Clear TV PIN", "ru": "Clear TV PIN", "pl": "Clear TV PIN", "nl": "Clear TV PIN", "hr": "Clear TV PIN", "sq": "Clear TV PIN"
+      "de": "Clear TV PIN", "hu": "Clear TV PIN", "ru": "Clear TV PIN", "pl": "Clear TV PIN", "nl": "Clear TV PIN", "hr": "Clear TV PIN", "sq": "Clear TV PIN",
+      "zh": "清除电视 PIN"
     },
     "nuvio.profiles.pin_current": {
       "description": "Prompt while a locked TV profile asks for its current PIN before a change.",
       "en": "Enter current PIN", "es": "Introduce el PIN actual", "be": "Увядзіце цяперашні PIN",
       "ca": "Enter current PIN", "fr": "Enter current PIN", "it": "Enter current PIN", "pt": "Enter current PIN",
-      "de": "Enter current PIN", "hu": "Enter current PIN", "ru": "Enter current PIN", "pl": "Enter current PIN", "nl": "Enter current PIN", "hr": "Enter current PIN", "sq": "Enter current PIN"
+      "de": "Enter current PIN", "hu": "Enter current PIN", "ru": "Enter current PIN", "pl": "Enter current PIN", "nl": "Enter current PIN", "hr": "Enter current PIN", "sq": "Enter current PIN",
+      "zh": "输入当前 PIN"
     },
     "nuvio.profiles.forgot_pin": {
       "description": "Nuvio profile management row: recover a forgotten TV PIN by approving the QR sign-in on the owner's phone.",
       "en": "Forgot PIN? Scan QR", "es": "¿Olvidó el PIN? Escanee QR", "be": "Забылі PIN? Сканіруйце QR",
       "ca": "Forgot PIN? Scan QR", "fr": "Forgot PIN? Scan QR", "it": "Forgot PIN? Scan QR", "pt": "Forgot PIN? Scan QR",
-      "de": "Forgot PIN? Scan QR", "hu": "Forgot PIN? Scan QR", "ru": "Forgot PIN? Scan QR", "pl": "Forgot PIN? Scan QR", "nl": "Forgot PIN? Scan QR", "hr": "Forgot PIN? Scan QR", "sq": "Forgot PIN? Scan QR"
+      "de": "Forgot PIN? Scan QR", "hu": "Forgot PIN? Scan QR", "ru": "Forgot PIN? Scan QR", "pl": "Forgot PIN? Scan QR", "nl": "Forgot PIN? Scan QR", "hr": "Forgot PIN? Scan QR", "sq": "Forgot PIN? Scan QR",
+      "zh": "忘记 PIN？扫描二维码"
     },
     "nuvio.profiles.section_edit": {
       "description": "Section header over the rows that edit the selected Nuvio profile's name and TV PIN.",
       "en": "Edit selected profile", "es": "Editar perfil seleccionado", "be": "Рэдагаваць выбраны профіль",
       "ca": "Edit selected profile", "fr": "Edit selected profile", "it": "Edit selected profile", "pt": "Edit selected profile",
-      "de": "Edit selected profile", "hu": "Edit selected profile", "ru": "Edit selected profile", "pl": "Edit selected profile", "nl": "Edit selected profile", "hr": "Edit selected profile", "sq": "Edit selected profile"
+      "de": "Edit selected profile", "hu": "Edit selected profile", "ru": "Edit selected profile", "pl": "Edit selected profile", "nl": "Edit selected profile", "hr": "Edit selected profile", "sq": "Edit selected profile",
+      "zh": "编辑所选个人资料"
     },
     "nuvio.profiles.section_profiles": {
       "description": "Section header over the Nuvio profile list.",
       "en": "Profiles", "es": "Perfiles", "be": "Профілі",
       "ca": "Profiles", "fr": "Profiles", "it": "Profiles", "pt": "Profiles",
-      "de": "Profiles", "hu": "Profiles", "ru": "Profiles", "pl": "Profiles", "nl": "Profiles", "hr": "Profiles", "sq": "Profiles"
+      "de": "Profiles", "hu": "Profiles", "ru": "Profiles", "pl": "Profiles", "nl": "Profiles", "hr": "Profiles", "sq": "Profiles",
+      "zh": "个人资料"
     },
     "nuvio.profiles.section_manage": {
       "description": "Section header over the rows that manage the selected Nuvio profile (add, avatar, addons, PIN recovery, delete).",
       "en": "Manage", "es": "Gestionar", "be": "Кіраванне",
       "ca": "Manage", "fr": "Manage", "it": "Manage", "pt": "Manage",
-      "de": "Manage", "hu": "Manage", "ru": "Manage", "pl": "Manage", "nl": "Manage", "hr": "Manage", "sq": "Manage"
+      "de": "Manage", "hu": "Manage", "ru": "Manage", "pl": "Manage", "nl": "Manage", "hr": "Manage", "sq": "Manage",
+      "zh": "管理"
     },
     "nuvio.profiles.loading": {
       "description": "Read-out shown on the profile management page while the roster has not loaded; writes stay disabled until it does.",
       "en": "Profiles not loaded yet", "es": "Los perfiles aún no se han cargado", "be": "Профілі яшчэ не загружаны",
       "ca": "Profiles not loaded yet", "fr": "Profiles not loaded yet", "it": "Profiles not loaded yet", "pt": "Profiles not loaded yet",
-      "de": "Profiles not loaded yet", "hu": "Profiles not loaded yet", "ru": "Profiles not loaded yet", "pl": "Profiles not loaded yet", "nl": "Profiles not loaded yet", "hr": "Profiles not loaded yet", "sq": "Profiles not loaded yet"
+      "de": "Profiles not loaded yet", "hu": "Profiles not loaded yet", "ru": "Profiles not loaded yet", "pl": "Profiles not loaded yet", "nl": "Profiles not loaded yet", "hr": "Profiles not loaded yet", "sq": "Profiles not loaded yet",
+      "zh": "个人资料尚未加载"
     },
     "nuvio.profiles.in_use": {
       "description": "Trailing read-out marking the Nuvio profile currently seated on this TV.",
       "en": "In use", "es": "En uso", "be": "Выкарыстоўваецца",
       "ca": "In use", "fr": "In use", "it": "In use", "pt": "In use",
-      "de": "In use", "hu": "In use", "ru": "In use", "pl": "In use", "nl": "In use", "hr": "In use", "sq": "In use"
+      "de": "In use", "hu": "In use", "ru": "In use", "pl": "In use", "nl": "In use", "hr": "In use", "sq": "In use",
+      "zh": "使用中"
     },
     "nuvio.profiles.no_pin": {
       "description": "Trailing read-out on the disabled Clear TV PIN and Forgot PIN rows: there is no PIN on the selected profile to clear or recover.",
       "en": "No PIN set", "es": "Sin PIN", "be": "PIN не ўсталяваны",
       "ca": "No PIN set", "fr": "No PIN set", "it": "No PIN set", "pt": "No PIN set",
-      "de": "No PIN set", "hu": "No PIN set", "ru": "No PIN set", "pl": "No PIN set", "nl": "No PIN set", "hr": "No PIN set", "sq": "No PIN set"
+      "de": "No PIN set", "hu": "No PIN set", "ru": "No PIN set", "pl": "No PIN set", "nl": "No PIN set", "hr": "No PIN set", "sq": "No PIN set",
+      "zh": "未设置 PIN"
     },
     "nuvio.profiles.delete_seated": {
       "description": "Trailing read-out on the disabled Delete row when the selected profile is the one in use on this TV.",
       "en": "Switch first", "es": "Cambie primero", "be": "Спачатку пераключыцеся",
       "ca": "Switch first", "fr": "Switch first", "it": "Switch first", "pt": "Switch first",
-      "de": "Switch first", "hu": "Switch first", "ru": "Switch first", "pl": "Switch first", "nl": "Switch first", "hr": "Switch first", "sq": "Switch first"
+      "de": "Switch first", "hu": "Switch first", "ru": "Switch first", "pl": "Switch first", "nl": "Switch first", "hr": "Switch first", "sq": "Switch first",
+      "zh": "请先切换"
     },
     "nuvio.profiles.delete_question": {
       "description": "Title of the confirmation alert before a Nuvio profile is deleted.",
       "en": "Delete this profile?", "es": "¿Eliminar este perfil?", "be": "Выдаліць гэты профіль?",
       "ca": "Delete this profile?", "fr": "Delete this profile?", "it": "Delete this profile?", "pt": "Delete this profile?",
-      "de": "Delete this profile?", "hu": "Delete this profile?", "ru": "Delete this profile?", "pl": "Delete this profile?", "nl": "Delete this profile?", "hr": "Delete this profile?", "sq": "Delete this profile?"
+      "de": "Delete this profile?", "hu": "Delete this profile?", "ru": "Delete this profile?", "pl": "Delete this profile?", "nl": "Delete this profile?", "hr": "Delete this profile?", "sq": "Delete this profile?",
+      "zh": "删除此个人资料？"
     },
     "nuvio.profiles.delete_body": {
       "description": "Body of the confirmation alert before a Nuvio profile is deleted: what goes away and that it cannot be undone.",
       "en": "The profile and its local watch history on this TV will be removed. This cannot be undone.", "es": "El perfil y su historial local en este TV se eliminarán. Esto no se puede deshacer.", "be": "Профіль і яго лакальная гісторыя на гэтым тэлевізары будуць выдалены. Гэта нельга адмяніць.",
       "ca": "The profile and its local watch history on this TV will be removed. This cannot be undone.", "fr": "The profile and its local watch history on this TV will be removed. This cannot be undone.", "it": "The profile and its local watch history on this TV will be removed. This cannot be undone.", "pt": "The profile and its local watch history on this TV will be removed. This cannot be undone.",
-      "de": "The profile and its local watch history on this TV will be removed. This cannot be undone.", "hu": "The profile and its local watch history on this TV will be removed. This cannot be undone.", "ru": "The profile and its local watch history on this TV will be removed. This cannot be undone.", "pl": "The profile and its local watch history on this TV will be removed. This cannot be undone.", "nl": "The profile and its local watch history on this TV will be removed. This cannot be undone.", "hr": "The profile and its local watch history on this TV will be removed. This cannot be undone.", "sq": "The profile and its local watch history on this TV will be removed. This cannot be undone."
+      "de": "The profile and its local watch history on this TV will be removed. This cannot be undone.", "hu": "The profile and its local watch history on this TV will be removed. This cannot be undone.", "ru": "The profile and its local watch history on this TV will be removed. This cannot be undone.", "pl": "The profile and its local watch history on this TV will be removed. This cannot be undone.", "nl": "The profile and its local watch history on this TV will be removed. This cannot be undone.", "hr": "The profile and its local watch history on this TV will be removed. This cannot be undone.", "sq": "The profile and its local watch history on this TV will be removed. This cannot be undone.",
+      "zh": "此个人资料及其在此电视上的本地观看记录将被移除。此操作无法撤销。"
     },
     "nuvio.profiles.write_failed": {
       "description": "Read-out shown when a profile change could not be saved.",
       "en": "That change couldn't be saved. Try again.", "es": "No se pudo guardar el cambio. Inténtelo de nuevo.", "be": "Змены не ўдалося захаваць. Паспрабуйце яшчэ раз.",
       "ca": "That change couldn't be saved. Try again.", "fr": "That change couldn't be saved. Try again.", "it": "That change couldn't be saved. Try again.", "pt": "That change couldn't be saved. Try again.",
-      "de": "That change couldn't be saved. Try again.", "hu": "That change couldn't be saved. Try again.", "ru": "That change couldn't be saved. Try again.", "pl": "That change couldn't be saved. Try again.", "nl": "That change couldn't be saved. Try again.", "hr": "That change couldn't be saved. Try again.", "sq": "That change couldn't be saved. Try again."
+      "de": "That change couldn't be saved. Try again.", "hu": "That change couldn't be saved. Try again.", "ru": "That change couldn't be saved. Try again.", "pl": "That change couldn't be saved. Try again.", "nl": "That change couldn't be saved. Try again.", "hr": "That change couldn't be saved. Try again.", "sq": "That change couldn't be saved. Try again.",
+      "zh": "无法保存该更改。请重试。"
     },
     "nuvio.profiles.pin_wrong": {
       "description": "Read-out shown when the current TV PIN entered on the profile page did not match.",
       "en": "Wrong PIN — nothing was changed.", "es": "PIN incorrecto: no se cambió nada.", "be": "Няправільны PIN — нічога не зменена.",
       "ca": "Wrong PIN — nothing was changed.", "fr": "Wrong PIN — nothing was changed.", "it": "Wrong PIN — nothing was changed.", "pt": "Wrong PIN — nothing was changed.",
-      "de": "Wrong PIN — nothing was changed.", "hu": "Wrong PIN — nothing was changed.", "ru": "Wrong PIN — nothing was changed.", "pl": "Wrong PIN — nothing was changed.", "nl": "Wrong PIN — nothing was changed.", "hr": "Wrong PIN — nothing was changed.", "sq": "Wrong PIN — nothing was changed."
+      "de": "Wrong PIN — nothing was changed.", "hu": "Wrong PIN — nothing was changed.", "ru": "Wrong PIN — nothing was changed.", "pl": "Wrong PIN — nothing was changed.", "nl": "Wrong PIN — nothing was changed.", "hr": "Wrong PIN — nothing was changed.", "sq": "Wrong PIN — nothing was changed.",
+      "zh": "PIN 错误 — 未做任何更改。"
     },
     "nuvio.profiles.avatar_none": {
       "description": "Read-out on the avatar picker page when the avatar catalog could not be loaded.",
       "en": "No avatars available", "es": "No hay avatares disponibles", "be": "Аватараў няма",
       "ca": "No avatars available", "fr": "No avatars available", "it": "No avatars available", "pt": "No avatars available",
-      "de": "No avatars available", "hu": "No avatars available", "ru": "No avatars available", "pl": "No avatars available", "nl": "No avatars available", "hr": "No avatars available", "sq": "No avatars available"
+      "de": "No avatars available", "hu": "No avatars available", "ru": "No avatars available", "pl": "No avatars available", "nl": "No avatars available", "hr": "No avatars available", "sq": "No avatars available",
+      "zh": "没有可用的头像"
     },
     "nuvio.profiles.primary_detail": {
       "description": "Sub-line under the Share main addons toggle: what sharing the main profile's addons means.",
       "en": "Use profile 1's addons instead of this profile's own", "es": "Usar los addons del perfil 1", "be": "Выкарыстоўваць дадаткі профілю 1 замест уласных",
       "ca": "Use profile 1's addons instead of this profile's own", "fr": "Use profile 1's addons instead of this profile's own", "it": "Use profile 1's addons instead of this profile's own", "pt": "Use profile 1's addons instead of this profile's own",
-      "de": "Use profile 1's addons instead of this profile's own", "hu": "Use profile 1's addons instead of this profile's own", "ru": "Use profile 1's addons instead of this profile's own", "pl": "Use profile 1's addons instead of this profile's own", "nl": "Use profile 1's addons instead of this profile's own", "hr": "Use profile 1's addons instead of this profile's own", "sq": "Use profile 1's addons instead of this profile's own"
+      "de": "Use profile 1's addons instead of this profile's own", "hu": "Use profile 1's addons instead of this profile's own", "ru": "Use profile 1's addons instead of this profile's own", "pl": "Use profile 1's addons instead of this profile's own", "nl": "Use profile 1's addons instead of this profile's own", "hr": "Use profile 1's addons instead of this profile's own", "sq": "Use profile 1's addons instead of this profile's own",
+      "zh": "使用个人资料 1 的插件，而非此个人资料自己的插件"
     },
     "nuvio.profiles.retry": {
       "description": "Button on the profile management page while the roster has not loaded: ask for it again.",
       "en": "Try again", "es": "Intentar de nuevo", "be": "Паспрабаваць яшчэ раз",
       "ca": "Try again", "fr": "Try again", "it": "Try again", "pt": "Try again",
-      "de": "Try again", "hu": "Try again", "ru": "Try again", "pl": "Try again", "nl": "Try again", "hr": "Try again", "sq": "Try again"
+      "de": "Try again", "hu": "Try again", "ru": "Try again", "pl": "Try again", "nl": "Try again", "hr": "Try again", "sq": "Try again",
+      "zh": "重试"
     },
     "nuvio.profiles.pin_mismatch": {
       "description": "Read-out shown when the two entries of a new TV PIN do not match.",
       "en": "Those PINs didn't match — nothing was changed.", "es": "Los PIN no coinciden: no se cambió nada.", "be": "PIN не супадаюць — нічога не зменена.",
       "ca": "Those PINs didn't match — nothing was changed.", "fr": "Those PINs didn't match — nothing was changed.", "it": "Those PINs didn't match — nothing was changed.", "pt": "Those PINs didn't match — nothing was changed.",
-      "de": "Those PINs didn't match — nothing was changed.", "hu": "Those PINs didn't match — nothing was changed.", "ru": "Those PINs didn't match — nothing was changed.", "pl": "Those PINs didn't match — nothing was changed.", "nl": "Those PINs didn't match — nothing was changed.", "hr": "Those PINs didn't match — nothing was changed.", "sq": "Those PINs didn't match — nothing was changed."
+      "de": "Those PINs didn't match — nothing was changed.", "hu": "Those PINs didn't match — nothing was changed.", "ru": "Those PINs didn't match — nothing was changed.", "pl": "Those PINs didn't match — nothing was changed.", "nl": "Those PINs didn't match — nothing was changed.", "hr": "Those PINs didn't match — nothing was changed.", "sq": "Those PINs didn't match — nothing was changed.",
+      "zh": "两次输入的 PIN 不一致 — 未做任何更改。"
     },
     "nuvio.profiles.pin_confirm": {
       "description": "Prompt for the second entry of a new TV PIN.",
       "en": "Enter new PIN again", "es": "Introduce el PIN nuevo otra vez", "be": "Увядзіце новы PIN яшчэ раз",
       "ca": "Enter new PIN again", "fr": "Enter new PIN again", "it": "Enter new PIN again", "pt": "Enter new PIN again",
-      "de": "Enter new PIN again", "hu": "Enter new PIN again", "ru": "Enter new PIN again", "pl": "Enter new PIN again", "nl": "Enter new PIN again", "hr": "Enter new PIN again", "sq": "Enter new PIN again"
+      "de": "Enter new PIN again", "hu": "Enter new PIN again", "ru": "Enter new PIN again", "pl": "Enter new PIN again", "nl": "Enter new PIN again", "hr": "Enter new PIN again", "sq": "Enter new PIN again",
+      "zh": "再次输入新 PIN"
     },
     "browse.list.add": {
       "description": "Nuvio account My List action/status.",
@@ -558,7 +585,8 @@
       "hu": "Add to My List",
       "ru": "Add to My List",
       "pl": "Add to My List",
-      "nl": "Add to My List", "hr": "Add to My List", "sq": "Add to My List"
+      "nl": "Add to My List", "hr": "Add to My List", "sq": "Add to My List",
+      "zh": "添加到我的列表"
     },
     "browse.list.remove": {
       "description": "Nuvio account My List action/status.",
@@ -573,7 +601,8 @@
       "hu": "Remove from My List",
       "ru": "Remove from My List",
       "pl": "Remove from My List",
-      "nl": "Remove from My List", "hr": "Remove from My List", "sq": "Remove from My List"
+      "nl": "Remove from My List", "hr": "Remove from My List", "sq": "Remove from My List",
+      "zh": "从我的列表移除"
     },
     "browse.list.retry": {
       "description": "Nuvio account My List action/status.",
@@ -588,7 +617,8 @@
       "hu": "Retry My List",
       "ru": "Retry My List",
       "pl": "Retry My List",
-      "nl": "Retry My List", "hr": "Retry My List", "sq": "Retry My List"
+      "nl": "Retry My List", "hr": "Retry My List", "sq": "Retry My List",
+      "zh": "重试我的列表"
     },
     "browse.list.saving": {
       "description": "Nuvio account My List action/status.",
@@ -603,7 +633,8 @@
       "hu": "Syncing My List…",
       "ru": "Syncing My List…",
       "pl": "Syncing My List…",
-      "nl": "Syncing My List…", "hr": "Syncing My List…", "sq": "Syncing My List…"
+      "nl": "Syncing My List…", "hr": "Syncing My List…", "sq": "Syncing My List…",
+      "zh": "正在同步我的列表…"
     },
     "browse.list.signin": {
       "description": "Nuvio account My List action/status.",
@@ -618,7 +649,8 @@
       "hu": "Sign in for My List",
       "ru": "Sign in for My List",
       "pl": "Sign in for My List",
-      "nl": "Sign in for My List", "hr": "Sign in for My List", "sq": "Sign in for My List"
+      "nl": "Sign in for My List", "hr": "Sign in for My List", "sq": "Sign in for My List",
+      "zh": "登录以使用我的列表"
     },
     "browse.streams.empty": {
       "description": "Addon stream picker status",
@@ -633,7 +665,8 @@
       "hu": "No playable streams found.",
       "ru": "No playable streams found.",
       "pl": "No playable streams found.",
-      "nl": "No playable streams found.", "hr": "No playable streams found.", "sq": "No playable streams found."
+      "nl": "No playable streams found.", "hr": "No playable streams found.", "sq": "No playable streams found.",
+      "zh": "未找到可播放的流。"
     },
     "browse.streams.failed": {
       "description": "Addon stream picker status",
@@ -648,7 +681,8 @@
       "hu": "Couldn’t load streams.",
       "ru": "Couldn’t load streams.",
       "pl": "Couldn’t load streams.",
-      "nl": "Couldn’t load streams.", "hr": "Couldn’t load streams.", "sq": "Couldn’t load streams."
+      "nl": "Couldn’t load streams.", "hr": "Couldn’t load streams.", "sq": "Couldn’t load streams.",
+      "zh": "无法加载流。"
     },
     "browse.streams.loading": {
       "description": "Addon stream picker status",
@@ -663,7 +697,8 @@
       "hu": "Finding streams…",
       "ru": "Finding streams…",
       "pl": "Finding streams…",
-      "nl": "Finding streams…", "hr": "Finding streams…", "sq": "Finding streams…"
+      "nl": "Finding streams…", "hr": "Finding streams…", "sq": "Finding streams…",
+      "zh": "正在查找流…"
     },
     "browse.streams.other": {
       "description": "Fallback group name for streams whose addon returned no name",
@@ -678,7 +713,8 @@
       "hu": "Other sources",
       "ru": "Other sources",
       "pl": "Other sources",
-      "nl": "Other sources", "hr": "Other sources", "sq": "Other sources"
+      "nl": "Other sources", "hr": "Other sources", "sq": "Other sources",
+      "zh": "其他来源"
     },
     "library_header.catalogs": {
       "description": "Library header control: opens the menu of addon catalogs this library can list (Netflix Movies, Top Rated, ...). It is the label alone — the menu’s check marks the catalog in force — so keep it to one short word.",
@@ -693,7 +729,8 @@
       "hu": "Katalógusok",
       "ru": "Catalogs",
       "pl": "Catalogs",
-      "nl": "Catalogs", "hr": "Catalogs", "sq": "Catalogs"
+      "nl": "Catalogs", "hr": "Catalogs", "sq": "Catalogs",
+      "zh": "目录"
     },
     "settings.addons.detail": {
       "description": "Settings, account, onboarding or privacy UI: settings.addons.detail",
@@ -708,7 +745,8 @@
       "hu": "Enable or disable installed addons for this session",
       "ru": "Enable or disable installed addons for this session",
       "pl": "Enable or disable installed addons for this session",
-      "nl": "Enable or disable installed addons for this session", "hr": "Enable or disable installed addons for this session", "sq": "Enable or disable installed addons for this session"
+      "nl": "Enable or disable installed addons for this session", "hr": "Enable or disable installed addons for this session", "sq": "Enable or disable installed addons for this session",
+      "zh": "为此会话启用或禁用已安装的插件"
     },
     "settings.addons.section": {
       "description": "Settings, account, onboarding or privacy UI: settings.addons.section",
@@ -723,7 +761,8 @@
       "hu": "Addons",
       "ru": "Addons",
       "pl": "Addons",
-      "nl": "Addons", "hr": "Addons", "sq": "Addons"
+      "nl": "Addons", "hr": "Addons", "sq": "Addons",
+      "zh": "插件"
     },
     "settings.addons.title": {
       "description": "Settings, account, onboarding or privacy UI: settings.addons.title",
@@ -738,14 +777,16 @@
       "hu": "Addons",
       "ru": "Addons",
       "pl": "Addons",
-      "nl": "Addons", "hr": "Addons", "sq": "Addons"
+      "nl": "Addons", "hr": "Addons", "sq": "Addons",
+      "zh": "插件"
     },
     "settings.home_catalogues.title": {
       "description": "Settings row and page title: the addon catalogs that stand on Home and in what order. Short.",
       "en": "Home catalogs", "es": "Catálogos del inicio", "be": "Каталогі на галоўнай",
       "ca": "Catàlegs a l'inici", "fr": "Catalogues de l'accueil",
       "it": "Home catalogs", "pt": "Home catalogs", "de": "Home catalogs", "hu": "Home catalogs",
-      "ru": "Home catalogs", "pl": "Home catalogs", "nl": "Home catalogs", "hr": "Home catalogs", "sq": "Home catalogs"
+      "ru": "Home catalogs", "pl": "Home catalogs", "nl": "Home catalogs", "hr": "Home catalogs", "sq": "Home catalogs",
+      "zh": "主页目录"
     },
     "settings.home_catalogues.detail": {
       "description": "Sentence beside the Settings root while the Home catalogs row has focus, and the page's subtitle: what the page chooses. One sentence.",
@@ -762,28 +803,32 @@
       "pl": "Choose which addon catalogs stand on Home, and the order they stand in.",
       "nl": "Choose which addon catalogs stand on Home, and the order they stand in.",
       "hr": "Choose which addon catalogs stand on Home, and the order they stand in.",
-      "sq": "Choose which addon catalogs stand on Home, and the order they stand in."
+      "sq": "Choose which addon catalogs stand on Home, and the order they stand in.",
+      "zh": "选择哪些插件目录显示在主页，以及它们的排列顺序。"
     },
     "settings.home_catalogues.value_default": {
       "description": "Trailing read-out of the Home catalogs row when no preference is recorded: the catalogs stand in the order their addons list them. Short.",
       "en": "Addon order", "es": "Orden del addon", "be": "Парадак дадатку",
       "ca": "Ordre de l'addon", "fr": "Ordre de l'addon",
       "it": "Addon order", "pt": "Addon order", "de": "Addon order", "hu": "Addon order",
-      "ru": "Addon order", "pl": "Addon order", "nl": "Addon order", "hr": "Addon order", "sq": "Addon order"
+      "ru": "Addon order", "pl": "Addon order", "nl": "Addon order", "hr": "Addon order", "sq": "Addon order",
+      "zh": "插件顺序"
     },
     "settings.home_catalogues.value_custom": {
       "description": "Trailing read-out of the Home catalogs row when a preference is in effect but no catalog stands on Home to name first. Short.",
       "en": "Custom order", "es": "Orden personalizado", "be": "Свой парадак",
       "ca": "Ordre personalitzat", "fr": "Ordre personnalisé",
       "it": "Custom order", "pt": "Custom order", "de": "Custom order", "hu": "Custom order",
-      "ru": "Custom order", "pl": "Custom order", "nl": "Custom order", "hr": "Custom order", "sq": "Custom order"
+      "ru": "Custom order", "pl": "Custom order", "nl": "Custom order", "hr": "Custom order", "sq": "Custom order",
+      "zh": "自定义顺序"
     },
     "settings.home_catalogues.reset": {
       "description": "Button row at the end of the Home catalogs page: puts every catalog back in addon order and shows them all. Short imperative.",
       "en": "Reset to addon order", "es": "Restablecer al orden del addon", "be": "Скінуць да парадку дадатку",
       "ca": "Restablir a l'ordre de l'addon", "fr": "Rétablir l'ordre de l'addon",
       "it": "Reset to addon order", "pt": "Reset to addon order", "de": "Reset to addon order", "hu": "Reset to addon order",
-      "ru": "Reset to addon order", "pl": "Reset to addon order", "nl": "Reset to addon order", "hr": "Reset to addon order", "sq": "Reset to addon order"
+      "ru": "Reset to addon order", "pl": "Reset to addon order", "nl": "Reset to addon order", "hr": "Reset to addon order", "sq": "Reset to addon order",
+      "zh": "重置为插件顺序"
     },
     "settings.home_catalogues.state_idle": {
       "description": "Sentence on the Home catalogs page while a catalog row has focus: OK picks it up to move, Right shows or hides it on Home.",
@@ -800,7 +845,8 @@
       "pl": "Press OK to move this catalog up or down. Right shows or hides it on Home.",
       "nl": "Press OK to move this catalog up or down. Right shows or hides it on Home.",
       "hr": "Press OK to move this catalog up or down. Right shows or hides it on Home.",
-      "sq": "Press OK to move this catalog up or down. Right shows or hides it on Home."
+      "sq": "Press OK to move this catalog up or down. Right shows or hides it on Home.",
+      "zh": "按 OK 可上下移动此目录。向右可显示或隐藏主页上的此目录。"
     },
     "settings.home_catalogues.state_moving": {
       "description": "Sentence on the Home catalogs page while a catalog has been picked up to be moved. Up and Down, OK and Back name the remote's buttons.",
@@ -817,7 +863,8 @@
       "pl": "Moving this catalog. Up and Down move it, OK puts it here, and Back puts it back.",
       "nl": "Moving this catalog. Up and Down move it, OK puts it here, and Back puts it back.",
       "hr": "Moving this catalog. Up and Down move it, OK puts it here, and Back puts it back.",
-      "sq": "Moving this catalog. Up and Down move it, OK puts it here, and Back puts it back."
+      "sq": "Moving this catalog. Up and Down move it, OK puts it here, and Back puts it back.",
+      "zh": "正在移动此目录。上、下可移动，OK 将其放在此处，返回则放回原处。"
     },
     "settings.home_catalogues.state_confirm": {
       "description": "Sentence on the Home catalogs page after OK on Reset: the second OK resets, any other button cancels.",
@@ -834,7 +881,8 @@
       "pl": "Press OK again to put every catalog back in addon order and show them all. Any other button keeps yours.",
       "nl": "Press OK again to put every catalog back in addon order and show them all. Any other button keeps yours.",
       "hr": "Press OK again to put every catalog back in addon order and show them all. Any other button keeps yours.",
-      "sq": "Press OK again to put every catalog back in addon order and show them all. Any other button keeps yours."
+      "sq": "Press OK again to put every catalog back in addon order and show them all. Any other button keeps yours.",
+      "zh": "再按一次 OK 将所有目录恢复为插件顺序并全部显示。按其他任何按键保留你的顺序。"
     },
     "settings.home_catalogues.state_reset": {
       "description": "Sentence on the Home catalogs page while the Reset row has focus.",
@@ -851,7 +899,8 @@
       "pl": "Puts every catalog back in addon order and shows them all.",
       "nl": "Puts every catalog back in addon order and shows them all.",
       "hr": "Puts every catalog back in addon order and shows them all.",
-      "sq": "Puts every catalog back in addon order and shows them all."
+      "sq": "Puts every catalog back in addon order and shows them all.",
+      "zh": "将所有目录恢复为插件顺序并全部显示。"
     },
     "settings.home_catalogues.state_reset_done": {
       "description": "Sentence on the Home catalogs page right after the reset.",
@@ -868,7 +917,8 @@
       "pl": "Your catalogs are back in addon order, all shown.",
       "nl": "Your catalogs are back in addon order, all shown.",
       "hr": "Your catalogs are back in addon order, all shown.",
-      "sq": "Your catalogs are back in addon order, all shown."
+      "sq": "Your catalogs are back in addon order, all shown.",
+      "zh": "你的目录已恢复为插件顺序，并全部显示。"
     },
     "settings.home_catalogues.state_dropped": {
       "description": "Sentence on the Home catalogs page right after a catalog was put down in its new place.",
@@ -885,7 +935,8 @@
       "pl": "Put down in its new place on Home.",
       "nl": "Put down in its new place on Home.",
       "hr": "Put down in its new place on Home.",
-      "sq": "Put down in its new place on Home."
+      "sq": "Put down in its new place on Home.",
+      "zh": "已放到主页上的新位置。"
     },
     "settings.home_catalogues.empty": {
       "description": "Sentence on the Home catalogs page when no addon catalogs are installed to manage.",
@@ -902,7 +953,8 @@
       "pl": "No addon catalogs yet. Install an addon that offers catalogs first.",
       "nl": "No addon catalogs yet. Install an addon that offers catalogs first.",
       "hr": "No addon catalogs yet. Install an addon that offers catalogs first.",
-      "sq": "No addon catalogs yet. Install an addon that offers catalogs first."
+      "sq": "No addon catalogs yet. Install an addon that offers catalogs first.",
+      "zh": "尚无插件目录。请先安装提供目录的插件。"
     },
     "settings.playback.p2p": {
       "description": "Settings > Playback section heading: the peer-to-peer (torrent) streaming settings.",
@@ -917,7 +969,8 @@
       "hu": "P2P Streaming",
       "ru": "P2P Streaming",
       "pl": "P2P Streaming",
-      "nl": "P2P Streaming", "hr": "P2P Streaming", "sq": "P2P Streaming"
+      "nl": "P2P Streaming", "hr": "P2P Streaming", "sq": "P2P Streaming",
+      "zh": "P2P 串流"
     },
     "settings.playback.p2p_enable": {
       "description": "Settings > Playback toggle: whether torrent streams may be offered in the Source Picker.",
@@ -932,7 +985,8 @@
       "hu": "Enable P2P",
       "ru": "Enable P2P",
       "pl": "Enable P2P",
-      "nl": "Enable P2P", "hr": "Enable P2P", "sq": "Enable P2P"
+      "nl": "Enable P2P", "hr": "Enable P2P", "sq": "Enable P2P",
+      "zh": "启用 P2P"
     },
     "settings.playback.p2p_enable.detail": {
       "description": "Settings > Playback: what the Enable P2P toggle does.",
@@ -947,7 +1001,8 @@
       "hu": "Offer torrents in the Source Picker.",
       "ru": "Offer torrents in the Source Picker.",
       "pl": "Offer torrents in the Source Picker.",
-      "nl": "Offer torrents in the Source Picker.", "hr": "Offer torrents in the Source Picker.", "sq": "Offer torrents in the Source Picker."
+      "nl": "Offer torrents in the Source Picker.", "hr": "Offer torrents in the Source Picker.", "sq": "Offer torrents in the Source Picker.",
+      "zh": "在来源选择器中提供种子下载。"
     },
     "settings.playback.p2p_off": {
       "description": "Settings > Playback read-out for the P2P switch when it is off.",
@@ -962,7 +1017,8 @@
       "hu": "Off",
       "ru": "Off",
       "pl": "Off",
-      "nl": "Off", "hr": "Off", "sq": "Off"
+      "nl": "Off", "hr": "Off", "sq": "Off",
+      "zh": "关闭"
     },
     "settings.playback.p2p_on": {
       "description": "Settings > Playback read-out for the P2P switch when it is on.",
@@ -977,7 +1033,8 @@
       "hu": "On",
       "ru": "On",
       "pl": "On",
-      "nl": "On", "hr": "On", "sq": "On"
+      "nl": "On", "hr": "On", "sq": "On",
+      "zh": "开启"
     },
     "settings.playback.audio_conversion": {
       "description": "Settings > Playback row directly below Dolby Vision: how surround audio the TV cannot decode itself is converted. PCM Stereo is the default; AC-3 5.1 keeps the surround channels.",
@@ -992,7 +1049,8 @@
       "hu": "Audio Conversion",
       "ru": "Конвертация аудио",
       "pl": "Konwersja audio",
-      "nl": "Audio Conversion", "hr": "Audio Conversion", "sq": "Audio Conversion"
+      "nl": "Audio Conversion", "hr": "Audio Conversion", "sq": "Audio Conversion",
+      "zh": "音频转换"
     },
     "settings.playback.audio_conversion.copy": {
       "description": "Explanation of the Audio Conversion setting, directly below Dolby Vision. PCM Stereo downmixes surround tracks the TV cannot decode to stereo; AC-3 5.1 encodes them on the TV and keeps up to 5.1 channels. Tracks the TV decodes itself are never converted either way.",
@@ -1007,7 +1065,8 @@
       "hu": "Surround sound the TV cannot decode itself is converted on the TV. PCM Stereo plays it in stereo; AC-3 5.1 keeps the surround channels. Sound the TV decodes itself is never converted.",
       "ru": "Surround sound the TV cannot decode itself is converted on the TV. PCM Stereo plays it in stereo; AC-3 5.1 keeps the surround channels. Sound the TV decodes itself is never converted.",
       "pl": "Surround sound the TV cannot decode itself is converted on the TV. PCM Stereo plays it in stereo; AC-3 5.1 keeps the surround channels. Sound the TV decodes itself is never converted.",
-      "nl": "Surround sound the TV cannot decode itself is converted on the TV. PCM Stereo plays it in stereo; AC-3 5.1 keeps the surround channels. Sound the TV decodes itself is never converted.", "hr": "Surround sound the TV cannot decode itself is converted on the TV. PCM Stereo plays it in stereo; AC-3 5.1 keeps the surround channels. Sound the TV decodes itself is never converted.", "sq": "Surround sound the TV cannot decode itself is converted on the TV. PCM Stereo plays it in stereo; AC-3 5.1 keeps the surround channels. Sound the TV decodes itself is never converted."
+      "nl": "Surround sound the TV cannot decode itself is converted on the TV. PCM Stereo plays it in stereo; AC-3 5.1 keeps the surround channels. Sound the TV decodes itself is never converted.", "hr": "Surround sound the TV cannot decode itself is converted on the TV. PCM Stereo plays it in stereo; AC-3 5.1 keeps the surround channels. Sound the TV decodes itself is never converted.", "sq": "Surround sound the TV cannot decode itself is converted on the TV. PCM Stereo plays it in stereo; AC-3 5.1 keeps the surround channels. Sound the TV decodes itself is never converted.",
+      "zh": "电视自身无法解码的环绕声会在电视上转换。PCM 立体声会以立体声播放；AC-3 5.1 会保留环绕声道。电视能自行解码的声音永远不会被转换。"
     },
     "settings.playback.audio_conversion.pcm_stereo": {
       "description": "Choice for the Audio Conversion setting: surround sound the TV cannot decode itself is decoded in the app and played in stereo PCM.",
@@ -1022,7 +1081,8 @@
       "hu": "PCM Stereo",
       "ru": "PCM Stereo",
       "pl": "PCM Stereo",
-      "nl": "PCM Stereo", "hr": "PCM Stereo", "sq": "PCM Stereo"
+      "nl": "PCM Stereo", "hr": "PCM Stereo", "sq": "PCM Stereo",
+      "zh": "PCM 立体声"
     },
     "settings.playback.audio_conversion.ac3_surround": {
       "description": "Choice for the Audio Conversion setting: surround sound the TV cannot decode itself is encoded to AC-3 5.1 on the TV, keeping the surround channels.",
@@ -1037,7 +1097,77 @@
       "hu": "AC-3 5.1",
       "ru": "AC-3 5.1",
       "pl": "AC-3 5.1",
-      "nl": "AC-3 5.1", "hr": "AC-3 5.1", "sq": "AC-3 5.1"
+      "nl": "AC-3 5.1", "hr": "AC-3 5.1", "sq": "AC-3 5.1",
+      "zh": "AC-3 5.1"
+    },
+    "browse.release.in_theaters": {
+      "description": "Shex: the state of a Nuvio film released in theaters with no home release yet: its poster caption, its page's facts line and the stream picker's note.",
+      "en": "In theaters", "es": "En cines", "be": "In theaters",
+      "ca": "In theaters", "fr": "Au cinéma", "it": "Al cinema",
+      "pt": "Nos cinemas", "de": "Im Kino", "hu": "In theaters",
+      "ru": "In theaters", "pl": "In theaters", "nl": "In theaters",
+      "hr": "In theaters", "sq": "In theaters",
+      "zh": "院线上映中"
+    },
+    "browse.streams.not_out": {
+      "description": "Shex: stream picker note after the film's state (\"In theaters. ...\") when a film not out for home viewing has no streams: nothing streams until it is out. The same English copy in every language for now.",
+      "en": "Nothing to stream until it's out for home viewing. Add it to your Watchlist to find it then.", "es": "Nothing to stream until it's out for home viewing. Add it to your Watchlist to find it then.", "be": "Nothing to stream until it's out for home viewing. Add it to your Watchlist to find it then.",
+      "ca": "Nothing to stream until it's out for home viewing. Add it to your Watchlist to find it then.", "fr": "Nothing to stream until it's out for home viewing. Add it to your Watchlist to find it then.", "it": "Nothing to stream until it's out for home viewing. Add it to your Watchlist to find it then.",
+      "pt": "Nothing to stream until it's out for home viewing. Add it to your Watchlist to find it then.", "de": "Nothing to stream until it's out for home viewing. Add it to your Watchlist to find it then.", "hu": "Nothing to stream until it's out for home viewing. Add it to your Watchlist to find it then.",
+      "ru": "Nothing to stream until it's out for home viewing. Add it to your Watchlist to find it then.", "pl": "Nothing to stream until it's out for home viewing. Add it to your Watchlist to find it then.", "nl": "Nothing to stream until it's out for home viewing. Add it to your Watchlist to find it then.",
+      "hr": "Nothing to stream until it's out for home viewing. Add it to your Watchlist to find it then.", "sq": "Nothing to stream until it's out for home viewing. Add it to your Watchlist to find it then.",
+      "zh": "上线家庭观看前暂无可播放的内容。加入待看清单，上线后即可找到。"
+    },
+    "settings.playback.skip_back": {
+      "description": "Shex: Settings > Playback > Player row: how far one press of Left jumps back in the player (Skip interval is now Skip forward).",
+      "en": "Skip back", "es": "Saltar atrás", "be": "Пераход назад", "ca": "Salta enrere",
+      "fr": "Saut arrière", "it": "Salto indietro", "pt": "Saltar para trás", "de": "Sprung zurück",
+      "hu": "Ugrás vissza", "ru": "Перемотка назад", "pl": "Przeskok do tyłu", "nl": "Terug springen",
+      "hr": "Skok natrag", "sq": "Kërce prapa",
+      "zh": "向后跳转"
+    },
+    "settings.playback.skip_back.copy": {
+      "description": "Shex: the sentence beside the Skip back row.",
+      "en": "How far one press of Left jumps back in the player.",
+      "es": "Cuánto retrocede el reproductor con cada pulsación de Izquierda.",
+      "be": "Наколькі адно націсканне Улева вяртае назад у прайгравальніку.",
+      "ca": "Quant retrocedeix el reproductor amb cada pulsació d'Esquerra.",
+      "fr": "La distance parcourue vers l'arrière par un appui sur Gauche dans le lecteur.",
+      "it": "Quanto salta indietro il lettore con una pressione di Sinistra.",
+      "pt": "Quanto recua o leitor com cada toque em Esquerda.",
+      "de": "Wie weit ein Druck auf Links im Player zurückspringt.",
+      "hu": "Mennyit ugrik vissza a lejátszó a Balra gomb egy nyomására.",
+      "ru": "Насколько одно нажатие «Влево» перематывает назад в плеере.",
+      "pl": "Jak daleko cofa jedno naciśnięcie W lewo w odtwarzaczu.",
+      "nl": "Hoe ver één druk op Links terug springt in de speler.",
+      "hr": "Koliko jedan pritisak tipke Lijevo skoči natrag u playeru.",
+      "sq": "Sa kërcen prapa lojtësi me një shtypje të Majtas.",
+      "zh": "在播放器中按一次左键向后跳转的距离。"
+    },
+    "settings.account.exit": {
+      "description": "Profile menu row (Shex): close the app completely, as the remote's EXIT key does. Keep the product name Shex as is.",
+      "en": "Exit Shex", "es": "Salir de Shex", "be": "Выйсці з Shex",
+      "ca": "Surt de Shex", "fr": "Quitter Shex", "it": "Esci da Shex",
+      "pt": "Sair da Shex", "de": "Shex beenden", "hu": "Kilépés a Plyńuvióból",
+      "ru": "Выйти из Shex", "pl": "Zamknij Shex", "nl": "Shex afsluiten",
+      "hr": "Izađi iz Plyńuvia", "sq": "Dil nga Shex",
+      "zh": "退出 Shex"
+    },
+    "settings.account.exit_question": {
+      "description": "Shex: the question BACK on Home asks before closing the app. Keep the product name Shex as is.",
+      "en": "Exit Shex?", "es": "¿Salir de Shex?", "be": "Выйсці з Shex?",
+      "ca": "Vols sortir de Shex?", "fr": "Quitter Shex ?", "it": "Uscire da Shex?",
+      "pt": "Sair da Shex?", "de": "Shex beenden?", "hu": "Kilépsz a Plyńuvióból?",
+      "ru": "Выйти из Shex?", "pl": "Zamknąć Shex?", "nl": "Shex afsluiten?",
+      "hr": "Izaći iz Plyńuvia?", "sq": "Të dalësh nga Shex?",
+      "zh": "退出 Shex？"
+    },
+    "settings.account.exit_confirm": {
+      "description": "Shex: the answer to the exit question that closes the app (the other answer is Cancel).",
+      "en": "Exit", "es": "Salir", "be": "Выйсці", "ca": "Surt", "fr": "Quitter", "it": "Esci",
+      "pt": "Sair", "de": "Beenden", "hu": "Kilépés", "ru": "Выйти", "pl": "Zamknij", "nl": "Afsluiten",
+      "hr": "Izađi", "sq": "Dil",
+      "zh": "退出"
     },
     "browse.chrome.playlists": {
       "description": "Shex: the Playlists tab: the name the top strip's playlist icon is read out by, and the title of its page, which lists the account's movie and TV playlists.",
@@ -1054,7 +1184,8 @@
       "pl": "Playlists",
       "nl": "Playlists",
       "hr": "Playlists",
-      "sq": "Playlists"
+      "sq": "Playlists",
+      "zh": "播放列表"
     },
     "browse.playlist.kind": {
       "description": "Shex: the facts line of a playlist's page before its item count is known.",
@@ -1071,7 +1202,8 @@
       "pl": "Playlist",
       "nl": "Playlist",
       "hr": "Playlist",
-      "sq": "Playlist"
+      "sq": "Playlist",
+      "zh": "播放列表"
     },
     "browse.playlist.meta": {
       "args": {"items": "str"},
@@ -1089,7 +1221,8 @@
       "pl": "{items} · Playlist",
       "nl": "{items} · Playlist",
       "hr": "{items} · Playlist",
-      "sq": "{items} · Playlist"
+      "sq": "{items} · Playlist",
+      "zh": "{items} · 播放列表"
     },
     "browse.playlist.shuffle": {
       "description": "Shex: the button on a playlist's page that plays the playlist in a random order.",
@@ -1106,7 +1239,8 @@
       "pl": "Shuffle",
       "nl": "Shuffle",
       "hr": "Shuffle",
-      "sq": "Shuffle"
+      "sq": "Shuffle",
+      "zh": "随机播放"
     },
     "browse.playlists.empty": {
       "description": "Shex: the Playlists tab when the account has no movie or TV playlists.",
@@ -1123,7 +1257,8 @@
       "pl": "No playlists yet",
       "nl": "No playlists yet",
       "hr": "No playlists yet",
-      "sq": "No playlists yet"
+      "sq": "No playlists yet",
+      "zh": "还没有播放列表"
     },
     "browse.playlists.empty_hint": {
       "description": "Shex: under the empty Playlists tab: where playlists come from.",
@@ -1140,7 +1275,8 @@
       "pl": "Make a playlist of movies or shows in Plex, and it shows up here.",
       "nl": "Make a playlist of movies or shows in Plex, and it shows up here.",
       "hr": "Make a playlist of movies or shows in Plex, and it shows up here.",
-      "sq": "Make a playlist of movies or shows in Plex, and it shows up here."
+      "sq": "Make a playlist of movies or shows in Plex, and it shows up here.",
+      "zh": "在 Plex 中创建电影或节目的播放列表，它就会显示在这里。"
     },
     "browse.playlists.no_server": {
       "description": "Shex: the Playlists tab when the account's own media server cannot be reached.",
@@ -1157,7 +1293,8 @@
       "pl": "Playlists come from your own Plex server, which isn't connected right now.",
       "nl": "Playlists come from your own Plex server, which isn't connected right now.",
       "hr": "Playlists come from your own Plex server, which isn't connected right now.",
-      "sq": "Playlists come from your own Plex server, which isn't connected right now."
+      "sq": "Playlists come from your own Plex server, which isn't connected right now.",
+      "zh": "播放列表来自你自己的 Plex 服务器，但它现在未连接。"
     },
     "widgets.next.item": {
       "description": "Shex: the Up Next button that starts the next film of a playlist (an episode's says Next Episode).",
@@ -1174,7 +1311,8 @@
       "pl": "Play Next",
       "nl": "Play Next",
       "hr": "Play Next",
-      "sq": "Play Next"
+      "sq": "Play Next",
+      "zh": "播放下一个"
     },
     "player.up_next.item_seconds_left": {
       "args": {"seconds": "i64"},
@@ -1192,7 +1330,8 @@
       "pl": "Play Next · {seconds} s",
       "nl": "Play Next · {seconds} s",
       "hr": "Play Next · {seconds} s",
-      "sq": "Play Next · {seconds} s"
+      "sq": "Play Next · {seconds} s",
+      "zh": "播放下一个 · {seconds} 秒"
     }
   }
 }

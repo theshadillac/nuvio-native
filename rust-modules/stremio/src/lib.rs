@@ -1,6 +1,6 @@
 //! NuvioNative backend: the Stremio addon protocol, the Nuvio account import, and stream
 //! classification. This crate knows nothing about Plex or the UI; the PMS shim (`plx_pmsshim`)
-//! adapts it to the PMS dialect the PlxNative front end already speaks.
+//! adapts it to the PMS dialect the Płyń front end already speaks.
 //!
 //! CONTRACT (fixed by the lead; the shim codes against it): the types in [`model`] and the
 //! functions/methods re-exported below. Extend freely; do not rename or remove without telling the
@@ -32,9 +32,9 @@ pub use addons_tmdb::*;
 pub mod addon_http;
 pub use addon_http as http;
 
-// the in-process C torrent engine, ported from the old fork. It is the only
-// streaming engine on device; the Node `server.js` fallback is retired.
-pub mod sbengine;
+// the in-process seedpipe torrent engine behind the old C engine's facade.
+// It is the only streaming engine on device; the Node `server.js` fallback is retired.
+pub mod torrentengine;
 
 pub mod torrent;
 pub use torrent::playable_url;

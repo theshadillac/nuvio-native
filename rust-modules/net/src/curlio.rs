@@ -2252,8 +2252,6 @@ impl<A: UrlAuthorizer> CurlSource<A> {
                         Err(_) => return -1,
                     }
                 }
-                // Fork Nuvio: no chunk owed — an open-ended body that stopped short of its
-                // declared size is a cut, not EOF (Płyń #1796; a finite chunk never reads as short).
                 return if self.failed || self.ended_short() { -1 } else { 0 };
             }
             if self.perform().is_err() {

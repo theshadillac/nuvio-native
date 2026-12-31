@@ -1,6 +1,6 @@
 //! TMDB movie/TV metadata for the in-process PMS shim (cast, recommendations, title logos,
 //! trailers, person pages, franchise shelves). This is a Nuvio-only enrichment source: upstream
-//! PlxNative talks to Plex, not TMDB, so there is no equivalent module to extend.
+//! Płyń talks to Plex, not TMDB, so there is no equivalent module to extend.
 //!
 //! added as a fork-owned metadata client. The shim needs one HTTP request per
 //! detail row (`append_to_response=credits,recommendations,images,videos`) and a 15-minute cache,
@@ -116,10 +116,11 @@ fn shared_cache() -> Arc<ResponseCache> {
     CACHE.get_or_init(|| Arc::new(Mutex::new(HashMap::new()))).clone()
 }
 
-/// One in-flight fetch per cache key. A detail prefetch and the click it warmed both miss the
-/// cache for the same title; the second must wait for the download already running, not start a
-/// second one. upstream's `plx_base::flight` does not exist in this fork, so this
-/// is a small local Condvar-based single-flight scoped to this module's cache keys.
+/// One in-flight fetch per cache key. Concurrent detail reads (the item, related and extras
+/// legs of one open) miss the cache for the same title together; the second must wait for the
+/// download already running, not start a second one. upstream's `plx_base::flight` does not
+/// exist in this fork, so this is a small local Condvar-based single-flight scoped to this
+/// module's cache keys.
 struct Flight {
     done: Mutex<bool>,
     wake: Condvar,
@@ -632,6 +633,15 @@ impl TmdbClient {
         Ok(response.results)
     }
 
+    /// One numbered page of `GET /movie/{id}/recommendations` (20 a page).
+    /// The details append only ever carries page 1, which a franchise can
+    /// almost entirely fill — the Related shelf's top-up walks pages 2+ when
+    /// page 1 leaves it short of non-members.
+    pub fn recommendations_page(&self, movie_id: u64, page: u32) -> Result<Vec<TmdbMovie>> {
+        let response: TmdbRecommendations = self.get(&format!("/movie/{movie_id}/recommendations?page={page}"))?;
+        Ok(response.results)
+    }
+
     pub fn movie_external_ids(&self, id: u64) -> Result<Option<String>> {
         let response: ExternalIdsResponse = self.get(&format!("/movie/{id}/external_ids"))?;
         Ok(trimmed_imdb_id(&response))
@@ -933,10 +943,24 @@ mod tests {
         let fixture = cache_key("http://127.0.0.1:9/3", "/movie/603");
         assert_ne!(real, fixture, "the same path on a different origin is a different entry");
         assert_eq!(real.0, API_BASE);
-        // By construction there is no key material to leak: changing only the
-        // client's api_key cannot change the key a lookup is stored under.
-        let other_key_same_base = cache_key(API_BASE, "/movie/603");
-        assert_eq!(real, other_key_same_base);
+        assert_eq!(real, cache_key(API_BASE, "/movie/603"));
+        let safe_debug = format!("{real:?}");
+        assert!(!safe_debug.to_ascii_lowercase().contains("api_key"), "no key material in the key: {safe_debug}");
+    }
+
+    #[test]
+    fn a_client_url_carries_the_key_but_its_cache_key_does_not() {
+        let client = TmdbClient {
+            api_key: "SECRETKEY".into(),
+            api_base: "http://127.0.0.1:9/3".into(),
+            cache: shared_cache(),
+            flights: shared_flights(),
+        };
+        let url = client.url("/movie/603");
+        assert!(url.contains("api_key=SECRETKEY"), "the request URL needs the credential: {url}");
+        assert!(!format!("{:?}", client).contains("SECRETKEY"), "Debug must redact the credential");
+        let key = cache_key("http://127.0.0.1:9/3", "/movie/603");
+        assert!(!format!("{key:?}").contains("SECRETKEY"), "the cache key never holds the key");
     }
 
     #[test]

@@ -184,6 +184,7 @@ SUBJECT_BEARING = ("*.card.*", "detail.episodes.*", "detail.season.*", "filmogra
                    "player.section.*", "player.failure.try_again", "player.failure.play_automatically",
                    "more.fold.previous", "more.fold.next", "more.fold.from_beginning", "more.rung.*",
                    "menu.audio.*", "menu.sub.*", "menu.off", "menu.forced", "menu.hit.*",
+                   "watch-party.watch", "player.room.play_anyway",
                    "collection.head.play", "collection.head.shuffle")
 
 

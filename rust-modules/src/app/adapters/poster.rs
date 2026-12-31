@@ -40,6 +40,8 @@
 //!
 //! The explicit `ServerId::UNSET` namespace is credential-free public content, not a Plex slot. Its HTTPS PNG filename
 //! names its SHA-256, checked on every disk hit and network response; it uses the same workers and cache without PMS IO.
+//! Its other keys, `/plx/bundled/<file>.jpg|png` (`tex::BUNDLED_PREFIX`), are pictures shipped in the package and read
+//! from the install directory (`bundled_file`, `load_bundled`): never downloaded, so no digest; the package is their integrity.
 //!
 //! The server is a FIELD on the slot, not a prefix on the key, deliberately: a `u16` compare is
 //! the cheaper half of the per-frame identity scan, so it goes first, and the key stays exactly
@@ -423,7 +425,7 @@ fn park_retry(s: &mut Pslot) -> ResourceOutcome {
 /// Bytes that arrived but did not decode are the decoder's verdict and final too.
 fn is_transient(outcome: &plx_plex::plex::ArtFetch) -> bool {
     match outcome {
-        plx_plex::plex::ArtFetch::Bytes(_) => false,
+        plx_plex::plex::ArtFetch::Bytes(_) | plx_plex::plex::ArtFetch::TooLarge => false,
         plx_plex::plex::ArtFetch::Status(s) => matches!(s, 401 | 403 | 408 | 429 | 500..=599),
         plx_plex::plex::ArtFetch::NoResponse => true,
     }
@@ -696,7 +698,7 @@ fn built_key(srv: ServerId, path: &str, w: c_int, h: c_int, png: bool) -> Option
     }
     if srv == ServerId::UNSET {
         let key = KEY_MEMO.with(|memo| memo.borrow_mut().get_or_build(srv.raw(), path, w, h, png, 0,
-            || content_png(path).map_or_else(String::new, |_| path.to_owned())));
+            || if content_png(path).is_some() || bundled_file(path).is_some() { path.to_owned() } else { String::new() }));
         return is_fetchable(&key).then_some(key);
     }
     let c = plx_plex::plex::client_for(srv)?;
@@ -744,6 +746,34 @@ fn content_png(url: &str) -> Option<plx_data::hudpacks::Sha> {
     let address = plx_data::hudpacks::address::parse(url).ok()?;
     if address.dev_source() || !url.starts_with("https://") || url.contains(['?', '#']) { return None }
     plx_data::hudpacks::Sha::parse(url.rsplit('/').next()?.strip_suffix(".png")?)
+}
+
+/// The install-directory file a bundled key names (`tex::BUNDLED_PREFIX` + a plain `[a-z0-9-]+.jpg|png`
+/// filename), or `None` for any other key. The filename rule keeps a key from naming a path outside
+/// the install directory.
+fn bundled_file(key: &str) -> Option<&str> {
+    let name = key.strip_prefix(tex::BUNDLED_PREFIX)?;
+    let (stem, ext) = name.rsplit_once('.')?;
+    let plain = !stem.is_empty()
+        && stem.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        && matches!(ext, "jpg" | "png");
+    plain.then_some(name)
+}
+
+/// Read and decode a bundled picture from the install directory on a poster worker. A missing or
+/// undecodable file is logged once per process and leaves the tile its skeleton.
+fn load_bundled(name: &str) -> Option<(c_int, c_int, Box<[u8]>)> {
+    let bytes = match std::fs::read(plx_base::paths::in_app_dir(name)) {
+        Ok(bytes) => bytes,
+        Err(e) => {
+            static LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            if !LOGGED.swap(true, Ordering::Relaxed) {
+                plx_base::eventlog::log(&format!("posters: bundled picture {name} unreadable ({e})"));
+            }
+            return None;
+        }
+    };
+    decode_owned_rgba(&bytes)
 }
 
 /// The transcoder request for `path` drawn in a `w`×`h` logical box — the one builder behind
@@ -1509,8 +1539,8 @@ impl tex::Source for PosterSource {
         match built_key(srv, path, w, h, png) {
             Some(k) => {
                 if trace::armed() { trace::set_current(trace::draw_id(srv.raw(), path, w, h, png)); }
-                // Fork Nuvio: a hero warm (the dwell probe ahead of a click) keeps its
-                // tier through the warm path, below drawn demand (see `next_wanted`).
+                // Fork Nuvio: a hero warm keeps its tier through the warm path, below
+                // drawn demand (see `next_wanted`).
                 let r = lookup_art(srv, &k, Touch::Warm, derive, hero_request(path, w)).1;
                 if trace::armed() { trace::set_current(0); }
                 r
@@ -1616,8 +1646,8 @@ fn next_wanted(slots: &[Pslot; PT_CAP]) -> Option<usize> {
     // and clearLogo in the same first frame as a screenful of cast/related/poster demand,
     // and draw order alone let headshots take the workers while the hero ground stayed
     // blank seconds longer. Tiers, highest first: drawn hero, drawn ordinary, warming
-    // hero (a dwell probe ahead of the click), warming ordinary. Frame/LRU order applies
-    // inside a tier exactly as above, so ordinary demand keeps its anti-starvation rule.
+    // hero, warming ordinary. Frame/LRU order applies inside a tier exactly as above, so
+    // ordinary demand keeps its anti-starvation rule.
     //
     // At most ONE cover is in flight store-wide: a cover is a plex.tv read plus a fetch from Plex's
     // image host (a WAN round-trip pair, up to the transport's whole budget when the link is down),
@@ -2191,7 +2221,7 @@ fn request_box(key: &str) -> Option<(c_int, c_int)> {
 const CAP_BOX_MAX_PX: i64 = 500 * 750;
 
 /// Fork Nuvio: downscale a decoded RGBA image in place (the old fork's `cap_dims` follow-up).
-/// Some addon CDNs (btttr.cc) answer 500×750 for a 250×375 card: 1.5 MB of RGBA, over
+/// Some addon CDNs (postersplus.cc) answer 500×750 for a 250×375 card: 1.5 MB of RGBA, over
 /// `tex::RESIDENCY_BYTES`, which makes every fast-scroll poster a solo `Residency` frame (fps
 /// 44–54 with `budget …/solo:residency` on the TV). Keeping it under the threshold leaves it an
 /// ordinary `Poster` take — no spinner, no frame stall.
@@ -2308,7 +2338,9 @@ fn poster_worker() {
         let mut baked_final = false;
         // Revoked servers cannot use disk as a route around sign-out. Keep this client snapshot
         // for both identity and transport; a later registry repoint must not mix the two.
-        if let Some(sha) = (srv == ServerId::UNSET).then(|| content_png(&key_s)).flatten() {
+        if let Some(name) = (srv == ServerId::UNSET).then(|| bundled_file(&key_s)).flatten() {
+            raw = load_bundled(name);
+        } else if let Some(sha) = (srv == ServerId::UNSET).then(|| content_png(&key_s)).flatten() {
             let loaded = load_content_png(&key_s, sha, cache_gen, decode_owned_rgba);
             raw = loaded.art;
             transient = loaded.transient;
@@ -2350,7 +2382,7 @@ fn poster_worker() {
                 let loaded = load_art(client, srv, &key_s, cache_gen, decode_owned_rgba);
                 raw = loaded.art.map(|(dw, dh, buf)| {
                     // Fork Nuvio: the old fork's oversized-art cap, now on owned buffers. Without
-                    // it a btttr.cc card decode is a solo `Residency` take on every fast scroll.
+                    // it a postersplus.cc card decode is a solo `Residency` take on every fast scroll.
                     match request_box(&key_s).and_then(|(bw, bh)| cap_dims(dw, dh, bw, bh)) {
                         Some((cw, ch)) => {
                             let (b, cw, ch) = downscale_owned(buf, dw, dh, cw, ch);
@@ -4159,6 +4191,7 @@ mod tests {
             assert!(is_transient(&ArtFetch::Status(s)), "{s} can change");
         }
         assert!(is_transient(&ArtFetch::NoResponse), "no response is the boot window's shape");
+        assert!(!is_transient(&ArtFetch::TooLarge), "oversized artwork will not shrink on retry");
         assert!(!is_transient(&ArtFetch::Bytes(vec![1])), "bytes are the decoder's to judge");
     }
 
@@ -4732,7 +4765,7 @@ mod tests {
         slots[9] = want(40, 400, true); // ordinary drawn, newest frame
         slots[20] = want(1, 1, true); // hero drawn, stalest stamps in the store
         slots[20].hero = true;
-        slots[1] = want(60, 5, false); // hero warm (dwell probe), never drawn
+        slots[1] = want(60, 5, false); // hero warm, never drawn
         slots[1].hero = true;
         slots[2] = want(60, 6, false); // ordinary warm
         assert_eq!(next_wanted(&slots), Some(20), "drawn hero beats every ordinary draw");

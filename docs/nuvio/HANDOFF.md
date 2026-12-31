@@ -6,19 +6,20 @@ Everything from "Build and TV" below is the original 2026-10-10 snapshot, kept a
 product branch is `nuvio-native` in https://github.com/Rofocale11/nuvio-native; the authoritative
 old fork is https://github.com/Rofocale11/nuvio-native-old (branch `nuvio-native`), pinned in
 `MERGE-AUDIT-HISTORY.md`. The current upstream merge point and its gate results are in
-`MERGE-AUDIT.md`. The first public fork release was v0.1.0 and the current release is v0.1.2;
-`RELEASE.md` records the runbook. The shipping engine is v0.1.5 after the v0.1.7 migration was
-reverted. Facts that supersede the snapshot:
+`MERGE-AUDIT.md`. The first public fork release was v0.1.0 and the current release is v0.1.7;
+`RELEASE.md` records the runbook. The shipping engine is vendored seedpipe 1.5.2. Facts that
+supersede the snapshot:
 
-- Stable builds are **v0.1.2**: `pkg/appinfo.json` and `rust-modules/Cargo.toml` carry it and the
-  stable IPK is `pkg/com.nuvionative.app_0.1.2_arm.ipk`. Debug builds emit
-  `pkg/com.nuvionative.app.debug_0.1.2_arm.ipk`. App id is `com.nuvionative.app` (debug `.debug`);
+- Stable builds are **v0.1.7**: `pkg/appinfo.json` and `rust-modules/Cargo.toml` carry it and the
+  stable IPK is `pkg/com.nuvionative.app_0.1.7_arm.ipk`. Debug builds emit
+  `pkg/com.nuvionative.app.debug_0.1.7_arm.ipk`. App id is `com.nuvionative.app` (debug `.debug`);
   `requiredPermissions` is empty. The 0.8.0 names below are historical.
 - Every durable record is in **one `nuvio.redb`** — no DB8, no `plxstorage` helper, no DB8
   permission grant. Self-heal quarantines unreadable canonical records; a 50 MiB soft budget
   sheds only cache rows. References to DB8 restoration below describe the pre-migration builds.
-- Torrents run through the **in-process C++ engine** (`libsbengine.so`, no Node fallback), not a
-  separate Stremio-compatible server. Settings > Playback has a P2P switch (absent key means ON)
+- Torrents run through the **in-process pure-Rust seedpipe engine** (no Node fallback), not a
+  separate Stremio-compatible server. See `TORRENT-ENGINE.md` for the TV profile and the
+  verification still owed on the set. Settings > Playback has a P2P switch (absent key means ON)
   and Settings > Addons lists/flips installed addons; Default quality, Direct Play and Playback
   engine rows are hidden, not deleted. A torrent/debrid diagnostics panel replaced the inert
   playback-controller placeholders.
@@ -26,30 +27,33 @@ reverted. Facts that supersede the snapshot:
   `make FLAVOR=stable RELEASE=1 deploy` (`verify-deploy: 50 files match`). Playback startup is one
   gate on what Starfish holds — see `PLAYBACK.md`; the owner confirmed it behaves well. Dated
   device confirmations, gate counts and the remaining replay-fixture gap are in `VALIDATION.md`.
-- The torrent engine's 1 MiB prebuffer only keeps a cold probe from seeing a zero-byte URL; it does
-  nothing for playback now that the player holds Play until Starfish has three seconds. The ~3.8 s
-  reclaim is implemented as a hint: when `ProbeCache::cached_for` has a successful durable
-  content-keyed entry for this torrent+file (`probe-cache.json` in `shim_probe.rs`), `shim_pms`
-  passes `skip_prebuffer` into `sbengine::resolve_stream_with_hint`, skipping only the engine
-  prebuffer wait. Metadata, stream readiness, probing and refusal still gate play. Device timing
-  evidence is still required before claiming a measured speedup on the TV.
+- The torrent engine no longer waits on a 1 MiB prebuffer before returning the stream URL: that
+  threshold cannot fire before a full piece verifies on 4 MiB-piece torrents and only added up to
+  10 s of Preparing. `resolve_open` opens the prebuffer session and serves the loopback URL as soon
+  as metadata is in; seedpipe's blocked reads wait for the first piece, and the player's startup
+  prime still holds Play. Metadata, stream readiness, probing and refusal still gate play.
 - Live TV is served from the installed addon `tv` catalogs (`pmsshim/src/shim_livetv.rs`): each
   catalog item is a channel, its on-now hour is the airing, and a tune opens a session whose HLS
   playlist the shim rewrites onto its own origin and proxies. The proxy decrypts AES-128-CBC
-  segments and strips the key tag, so an encrypted addon channel plays clear TS through the app's
-  existing live-HLS path. The HLS segment reader takes H.264 or HEVC video and AAC, AC-3 or E-AC-3
+  segments and strips the key tag; for clear-key SAMPLE-AES MPEG-TS it decrypts the per-sample
+  H.264 NAL units and AAC/AC-3/E-AC-3 frames in memory before serving clear TS. For CMAF/fMP4 it
+  proxies the `#EXT-X-MAP` init segment and media segments separately and serves a combined
+  init+media probe URL. The HLS segment reader takes H.264 or HEVC video and AAC, AC-3 or E-AC-3
   audio (`hls_accepts_codecs`, with an HEVC Annex-B framer that caches VPS/SPS/PPS across tuner
-  cuts). SAMPLE-AES and DRM key formats are refused. There is no EPG behind an addon, so the guide
-  knows only that synthesized hour, and a conversion request is refused.
+  cuts); direct addon HLS also supports MPEG-TS and CMAF/fMP4 (`#EXT-X-MAP`, init segment
+  prepended to each media segment). SAMPLE-AES for fMP4, SAMPLE-AES for HEVC, and DRM key formats
+  are refused by name; a direct addon playlist carrying `#EXT-X-KEY` is still refused because the
+  player reads that playlist itself (the Live TV proxy is where AES-128 and clear-key SAMPLE-AES
+  are decrypted). There is no EPG behind an addon, so the guide knows only that synthesized hour,
+  and a conversion request is refused.
 - HLS gaps that cannot be closed in this tree: **DRM**. A playlist whose `#EXT-X-KEY` names
   `com.apple.streamingkeydelivery` (FairPlay) or a Widevine/CENC key format releases its key only
   to a DRM module the television is not licensed to expose; there is no key material a client can
   fetch, so no lawful or possible decrypt exists. Those channels refuse by name and stay
-  unplayable here. Two smaller gaps are open but closable, and are not refused for a principle:
-  CMAF/fMP4 HLS (`#EXT-X-MAP`) needs the repo's existing DASH fMP4 demux adapted to the HLS
-  segment loop, and clear-key SAMPLE-AES needs per-sample NAL decryption in the segment parser.
-  Neither is implemented today; a channel using them refuses with the feature's own name.
-  Remaining PMS
+  unplayable here. The remaining clear-key combinations are refused with their feature's own name
+  rather than a principle: SAMPLE-AES over fMP4 and SAMPLE-AES with HEVC over MPEG-TS are not
+  implemented, and encrypted direct addon HLS playlists still take the player's own path rather
+  than the Live TV proxy's decrypt path. Remaining PMS
   gaps that cannot be closed in this tree: a real SSE push feed needs a live session table
   the shim does not have; `shim_http::Response::stream` exists for finite streaming bodies, but the
   route is parked with a 404 so the client stops reconnecting rather than retrying an empty 200

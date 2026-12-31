@@ -531,6 +531,9 @@ impl AltSourcesScreen {
             delay_ms,
             reply: crate::registry::NuvioReply { to: fx.from(), request: req },
             retry,
+            // Fork Nuvio: the picker poll carries no playing-file duration; only the
+            // player's background poll parses late markers against one.
+            duration_ms: 0,
         })));
     }
 
@@ -583,6 +586,12 @@ impl AltSourcesScreen {
         let rows = &self.rows;
         let arg = &self.arg;
         let menu = &mut self.menu;
+        // Fork Nuvio: the Streams picker has its own wider ceiling; source copies keep the shared cap.
+        menu.set_max_panel_w(if stream_mode {
+            plx_appkit::source_list::STREAM_MENU_MAX_W
+        } else {
+            plx_ui::table::MENU_MAX_W
+        });
         let mut build = move |page: Option<usize>| {
             build_page(stream_mode, stream_choices, stream_error, stream_pending, not_out, rows, arg, page)
         };
@@ -663,7 +672,7 @@ impl AltSourcesScreen {
     /// names the copy to open / commits a stream / re-arms the fetch. Pure over the menu's `Out`.
     fn perform<H: AppLike>(&mut self, out: Out<Action>, fx: &mut Effects<'_, H>) {
         match out {
-            Out::Stay | Out::Moved | Out::Edge => {}
+            Out::Stay | Out::Moved | Out::Edge | Out::Stepped(..) => {}
             Out::Dismiss => self.dismiss(fx),
             Out::Picked(Action::None) => self.dismiss(fx),
             Out::Picked(Action::Open { sid, rk }) => {

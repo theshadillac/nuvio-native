@@ -716,6 +716,7 @@ fn text_fit_inputs() -> RootInputs {
         trace: plx_os::playback_trace::Status::Off,
         signed_in: true, multi_user: false, library_count: 0,
         auto_sign_in: false, detail_autoplay: plx_plex::plex::session::DetailAutoplay::Trailers, resolution: UiResolution::Auto, resolution_offered: false,
+        update_check_offered: false, update_check: true,
         language: plx_os::i18n::Preference::System,
         under_posters: plx_plex::plex::session::UnderPosters::DEFAULT, plaintext: Vec::new(),
         library_order: plx_os::i18n::msg::library_order_value_server().to_string(),
@@ -1017,8 +1018,11 @@ fn the_settings_root_asks_for_the_missing_poster_only_on_its_under_posters_row_a
         out
     };
     let under = RootId::UnderPosters.key().0;
-    form_focus(&mut root.form, RootId::Favourites.key().0);
-    assert!(hub_asks(tick(&mut root, on(RootId::Favourites.key().0))).is_empty(), "another row: nothing asked");
+    // Fork Nuvio: Favorite libraries is hidden, so Playback is the neighbouring row that asks
+    // for no poster (it stood next to Under posters either way).
+    form_focus(&mut root.form, RootId::Playback.key().0);
+    assert_eq!(root.form.selected_id(), Some(&RootId::Playback), "premise: Playback is selected");
+    assert!(hub_asks(tick(&mut root, on(RootId::Playback.key().0))).is_empty(), "another row: nothing asked");
     form_focus(&mut root.form, under);
     assert_eq!(root.form.selected_id(), Some(&RootId::UnderPosters), "premise: the row is selected");
     let asked = tick(&mut root, on(under));

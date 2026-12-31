@@ -52,8 +52,10 @@ only inside `plx_play_uri`), and the composition joins it to the product's calla
 capabilities as `ProductEvidence { display, callable, certified }`. `ProductEvidence::permits` and
 `ResolvePort::could_qualify_pms` read only whether that display is ready, and offer a source only through
 `certified` capabilities: the production evidence certifies nothing and the product's `ProductQualifier`
-(`app/adapters/backends.rs`, which also holds LG's one display rule, a Part with several audio tracks stays
-on Standard on the exported window) answers `Unknown`, which is what keeps the ACB binding from being offered a source.
+(`app/adapters/backends.rs`, which attaches `NativeTrackCheck::Sole` for single-audio Parts and
+`NativeTrackCheck::Audio` for multi-audio Parts across both `Exported` and `Acb`, so `UriBackend`
+matches against `sourceInfo` and fails closed to Feed when `sourceInfo` is absent, unmatched, or
+ambiguous) answers `Unknown`, which is what keeps the ACB binding from being offered a source.
 The one exception is a viewer who turned on Settings > Video & playback > Playback engine > Experimental
 (`UriEngine::On`, per profile, off by default): the route snapshots it into `ResolveEnv::uri_engine`,
 `OriginalRequest::uri_opt_in` carries it to the worker, `ProductQualifier` then answers the original
@@ -73,10 +75,14 @@ which omits `platformSupportDTS` / `"dts-support"` on `GenericPipeline` demuxers
 `dts_restore_plus` patch is installed (`Caps::dts_restored`, `UriDecline::PipelineNoDts`; Feed decodes natively
 or learns a stall). It is
 NOT the server's decision, which the URI offer is made before (no Media Decision Engine round trip), so a
-file that clears these checks but that the server would still convert is offered all the same. A converted PMS output
-(`qualify_pms`) and any file whose Part carries a subtitle stream, whether or not a subtitle is on (the
-plan asks for `TrackChoice::Off`, which the opt-in does not certify), stay unqualified too, so those play on
-Feed; a URI failure keeps the one handoff to Feed.
+file that clears these checks but that the server would still convert is offered all the same. A converted PMS output (`qualify_pms`), a selected embedded subtitle (`SubtitleNotCarried`, since webOS
+does not certify embedded subtitle rendering yet), a burned subtitle (`SubtitleBurn`), and a selected
+external sidecar (`ClientSubtitle`) stay unqualified too, so those play on Feed; a URI failure keeps
+the one handoff to Feed. For opted-in viewers, `ProductEvidence::opt_in_certifies` certifies
+`subtitle_off: true` (`ProductEvidence::CALLABLE.subtitle_off = true`), so files with embedded
+subtitle streams when subtitles are `Off` (`TrackChoice::Off`, using `option.subtitle.show = false`
+at `load` and `setSubtitleEnable(false)`), as well as sidecar-only Parts with no selected subtitle
+(`TrackChoice::Unspecified`), qualify for URI.
 
 The sequence's last step (`Op::Display`, the full-screen `setDisplayWindow` and `setState(PLAYING)`)
 goes through `PlaneOwner::show`, not straight to the sink: the C seam (`acb_finish`) returns the task id
@@ -369,6 +375,11 @@ something.
   This bounded preroll may prime before common startup receives a viewer Play command: the
   viewer still wants Pause, so no such command is owed. It leaves `startup_play_commanded`
   untouched; ordinary startup without a paused-seek preroll still waits for that command.
+  A Pause the common startup takes before its first Play (`Startup::intercept_control`, which
+  dispatches nothing) reaches the same state: `transport::set_transport_paused` follows the
+  runner's acceptance with `player::pause` and `FeedCommand::ViewerHoldsStartup`, so the Engine is
+  held as a paused start is (`startup_user_held`) and the next Play is the `ResumeInitial` that
+  reopens the gate (`startup_pause_tests.rs`).
   **On the ACB route (webOS 4) the landing also needs the video plane BOUND**
   (`plx_play_feed::feed_pump::plane_shows_the_picture`): the plane connects only through `setMediaVideoData` +
   `acb_start` (`Stage::Streaming`), and a tick counted before that is a picture the panel never
@@ -535,7 +546,7 @@ something.
   evidence: the C1's `kisscurl-koli` limits Opus to stereo, and records that Vorbis is refused; a row
   may also declare the Dolby Vision splitter IDR-first (`jhericurl-jervisbay`, webOS 5.5.0-19), which
   takes no audio away and is not skipped by `nativeaudiowide`),
-  minus the refusals this install learned. Auto's own stereo ceiling for Opus
+  minus the refusals this launch learned. Auto's own stereo ceiling for Opus
   (`OPUS_AUTO_MAX_CHANNELS`) stays as it is; the rows add a ceiling Force Direct Play also holds
   (`Caps::forced_feeds_audio_track`). FLAC, ALAC and LPCM (and DTS when app-decoded under `AppLossy`) are not native: the app decodes them and feeds PCM
   (`ff_pcm.rs`, `devcaps::APP_DECODED`), so a PCM or non-1x speed Load never publishes `native_audio::fed()` or raises the NAMED refusal below
@@ -556,7 +567,7 @@ something.
   unmeasured row is measured. A row is DECODED IN THE APP only where it is in force
   (`Caps::app_decodes_lossy_track`, the one answer): the trigger puts every lossy row in force (even where the set has the
   decoder); otherwise Force Direct Play has no native path for the track on a set without a DTS row (webOS 10+, or a refusal
-  the install learned) AND the track has at most two channels, or the recovery rung below put the codec in force (`Caps::with_app_lossy_for`).
+  learned in this launch) AND the track has at most two channels, or the recovery rung below put the codec in force (`Caps::with_app_lossy_for`).
   **The app never mixes a source of more than two channels down to stereo by default** (owner decision 2026-10-28;
   D1(b) and D2 as amended). `devcaps::app_decode_mixes_down(channels)` (channels outside 1..=2, so an unknown
   width counts too) is the ONE predicate, `Caps::app_may_mix_down` its gate, and both the planner and the recovery
@@ -607,20 +618,18 @@ something.
   in `type=18 num=200 Audio Codec Not Supported` before any picture (`sf_event.rs`'s callback counts
   `FeedRaw::native_audio_refusals` only while `native_audio::fed()` says the audio was fed natively; the
   machine turns it into `RecoveryEffect::ConfirmRefusal { Evidence::Named }`, which the pump runs as
-  `session::record_named_refusal`: one write to the install-scope `native_audio_refused` preference,
-  stamped with the firmware `devcaps::learning_firmware()` reads). That preference is the ONE list of
+  `session::record_named_refusal`: records the refusal in process-lifetime memory (never persisted
+  to disk, #1715, so a transient eARC/AVR glitch never locks out a codec across restarts), stamped
+  with the firmware `devcaps::learning_firmware()` reads. That in-memory table is the ONE list of
   refusals: `devcaps` keeps no list and takes none directly, and `devcaps::caps()` is **write-once**
   (the boot snapshot, one `Arc` for the life of the process; nothing folds a refusal into it). A
   play's START value is derived at the app's play-start edge, once: `devcaps::start_caps` over the
-  rows in force of the stored record (`session::peek().applied_refusals()`, which only ever removes
-  native audio, `Caps::minus`), and the attempt carries it. A write is queued on the storage worker,
-  so a row reaches the NEXT play's start once it has landed, not the play in flight, and the recovery
-  below never waits for it: it rebuilds from the attempt's own narrowed `start`. A write that does not
-  land (unwritable storage) leaves the record as it was, as it does for every preference: the next
-  play loads the combination, is refused once more, and the ladder converts it, one refused Load
-  slower. Under Force Direct Play a row in force refuses before any Load: the Forced audio gate
-  (`route/plan.rs`, `ForcedFailure::Audio`) reads the attempt's start value, so the read-out names
-  the codec and offers Switch to Auto. **A row is applied only on facet-clean proof** (S2a, #1046):
+  rows in force (`session::applied_audio_refusals()`, which only ever removes native audio,
+  `Caps::minus`), and the attempt carries it. The row reaches the NEXT play's start immediately, not
+  the play in flight, and the recovery below never waits for it: it rebuilds from the attempt's own
+  narrowed `start`. Under Force Direct Play a row in force refuses before any Load: the Forced audio
+  gate (`route/plan.rs`, `ForcedFailure::Audio`) reads the attempt's start value, so the read-out
+  names the codec and offers Switch to Auto. **A row is applied only on facet-clean proof** (S2a, #1046):
   a NAMED refusal
   (`num=200`, the stall) applies at once (its row has no `proofs`), but the DTS 601 of #695 names no
   codec, so it is learned the other way. The machine's facet flight lands (`FlightLanded` carries the
@@ -629,14 +638,13 @@ something.
   already showed a picture (a request that played the facet natively proves nothing about it: the
   machine's `pictured`); the first picture of that converted reload emits
   `ConfirmRefusal { Evidence::Proof }`, and a second Load before it (a track switch, a restore after
-  Home, a seek reload) drops the pending proof. `session::record_refusal_proof` stores the proof
-  as ONE counted proof for `(build, codec, raw channels)`. A row applies once it holds
+  Home, a seek reload) drops the pending proof. `session::record_refusal_proof` records the proof
+  in memory as ONE counted proof for `(build, codec, raw channels)`. A row applies once it holds
   `LEARNED_REFUSAL_PROOFS` (2) proofs, so one rescued play teaches nothing and a second one changes the
   next start's `start`. A video facet flight, a both-facets rescue (the HLS contingency or the manual encode), a rollback, a Load timeout, a source failure and a
-  conversion whose video was transcoded too prove nothing and write nothing; an unknown channel count
-  (`0`) is never stored as a proof. A named refusal REPLACES a counted row (`proofs` becomes `None`,
-  applied at once) and a proof never downgrades a named row (`Session::with_native_audio_refusal`
-  merges; proofs add, capped). The failed open then
+  conversion whose video was transcoded too prove nothing and record nothing; an unknown channel count
+  (`0`) is never recorded as a proof. A named refusal REPLACES a counted row (`proofs` becomes `None`,
+  applied at once) and a proof never downgrades a named row (proofs add, capped). The failed open then
   recovers on the
   pre-picture recovery path every failed open uses, in the same frame: the request's `OpenRecovery`
   machine (`recovery.rs`, owned by `PlaybackSession::recovery`, driven by `pump.rs`'s
@@ -701,7 +709,7 @@ something.
   transcode, and a resolve-time `PlayVerdict::Server` refusal, are not covered;
   (7) the read-out.
   The facet and both-facets rungs together are bounded by `MAX_RECOVERY_FLIGHTS` (2) per request, the facet rung runs once, and the
-  rollback is not counted. A facet `start` already lacks (`start.without(facet) == start`: a stored
+  rollback is not counted. A facet `start` already lacks (`start.without(facet) == start`: a learned
   refusal that `devcaps::start_caps` took out of `start`) narrows nothing and gets no flight, so a
   conversion that is still refused cannot loop; a refused conversion dispatch goes on to the next rung
   too (HLS for a cold Auto Original, else for a source of at most two channels the app decode and then the manual encode when earned, for a surround source the manual encode when earned and then the app decode, else the read-out), and a refused rollback is terminal. The viewer
@@ -744,21 +752,18 @@ something.
   the both-facets encode while the source's video is still fed and not yet excluded, else the read-out);
   it used to return from the watchdog with nothing done and leave the viewer on "Buffering..." for good
   (TV run G, 2026-10-26). Garbled playback (no stall, no event) still needs a static row. The event log
-  has `native audio: watching`, `STALL, no picture`, the `remembered` line, `devcaps: play start less learned
-  refusals` (once per play whose start value a stored row narrowed), and once per play the fed packets'
-  `max` and `p95` size (the C1's 6-channel Opus decoder stalls at packets of 1536 B and above).
-  A learned row records the firmware BUILD it was watched on (`tv::device::Info::build`, nyx's
-  `core_os_release`, e.g. `6.5.3-47`). A refusal is evidence only on its own build, so an LG update
-  gets a fresh native try: the answer ignores another build's rows (and rows an older record never
-  tagged), and the first refusal or proof learned on the new build writes the list back without them
-  (`Session::with_native_audio_refusal`). The static rows are keyed on the codename and are not
-  forgotten.
+  has `native audio: watching`, `STALL, no picture`, the `remembered for this launch` line,
+  `devcaps: play start less learned refusals` (once per play whose start value a learned row narrowed),
+  and once per play the fed packets' `max` and `p95` size (the C1's 6-channel Opus decoder stalls at
+  packets of 1536 B and above).
+  Learned rows are held in memory for the current launch only (never persisted to disk, #1715), and
+  record the firmware BUILD they were watched on (`tv::device::Info::build`, nyx's `core_os_release`,
+  e.g. `6.5.3-47`). The static rows are keyed on the codename and are not forgotten.
   Debug switches (debug builds, files under `/tmp/<app id>/`, read at app start):
   `plxnative-nativeaudiowide` ignores the last two layers; with `plxnative-nativeaudiolearn` beside it
   the exclusions stay ignored but refusals are learned and applied (the demo: a stall, a learned row,
-  an automatic server-converted replay); `plxnative-nativeaudioforget` applies no stored row this run
-  (a row recorded during the run is stored but does not apply either, until the next launch; the
-  request in flight still converts). `plxnative-refuse601` publishes the
+  an automatic server-converted replay); `plxnative-nativeaudioforget` applies no learned row this run
+  (the request in flight still converts). `plxnative-refuse601` publishes the
   firmware's `type=18 num=601` through `sf_on_event` once per play request, after the Load returned and
   before a picture (`pump.rs`'s `inject_refuse601`; the file is read only inside that open window, once
   the request is not yet refused), so a DTS item on the mock server reproduces #695 on the TV: the

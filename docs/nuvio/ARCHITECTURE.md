@@ -1,12 +1,12 @@
 # Nuvio Native architecture
 
-Nuvio Native is a fork of PlxNative (GPL-3.0-or-later, upstream GLinnik21/plx-native; the fixed
+Nuvio Native is a fork of Płyń (formerly PlxNative), licensed under GPL-3.0-or-later (upstream GLinnik21/plx-native; the fixed
 import point is recorded in `MERGE-AUDIT-HISTORY.md`) that browses and plays content from Stremio
-addons — the same addons a user configured in Nuvio — with PlxNative's GPU-rendered UI and native
+addons — the same addons a user configured in Nuvio — with Płyń's GPU-rendered UI and native
 Starfish/ACB video pipeline.
 
-Current state: the product branch is `nuvio-native`; the current stable release is v0.1.2 and the
-shipping engine is v0.1.5 after the reverted v0.1.7 migration. The current upstream merge point and its gate
+Current state: the product branch is `nuvio-native`; the current stable release is v0.1.7 and the
+shipping engine is vendored seedpipe 1.5.2. The current upstream merge point and its gate
 results are recorded in `MERGE-AUDIT.md`. The sections below are snapshots, not claims about a
 future commit. Dated delivery history lives in `HANDOFF.md` and `VALIDATION.md`; the upstream
 conflict surface is in `MERGE-AUDIT-HISTORY.md`.
@@ -15,9 +15,9 @@ conflict surface is in `MERGE-AUDIT-HISTORY.md`.
 
 - **Nuvio has no backend that speaks PMS or plex.tv.** Content comes from Stremio addons over
   HTTPS; the Nuvio account supplies the signed-in addon list and watch state. The shim therefore
-  translates PlxNative's PMS REST calls into addon requests and account RPCs — there is no server
+  translates Płyń's PMS REST calls into addon requests and account RPCs — there is no server
   to point the client at (`PMSSHIM.md` §1).
-- **PlxNative's Plex coupling is deep but sits behind one HTTP boundary.** ~52k lines of `plex/`
+- **Płyń's Plex coupling is deep but sits behind one HTTP boundary.** ~52k lines of `plex/`
   (~173k across `plex/`, `session/` and `data/`) speak the PMS REST dialect; the UI, player, media
   pipeline and stores consume the typed results. The endpoints and fields the app actually uses
   are catalogued and live-verified in `docs/pms-api.md` (`docs/plex-openapi.json` is the full spec);
@@ -30,7 +30,7 @@ conflict surface is in `MERGE-AUDIT-HISTORY.md`.
 
 ```
  ┌──────────────── one native process (the .ipk) ────────────────┐
- │  PlxNative UI / stores / player   (unchanged where possible)   │
+ │  Płyń UI / stores / player   (unchanged where possible)   │
  │          │  PMS REST over http://127.0.0.1:<port>               │
  │          ▼                                                      │
  │  plx_pmsshim  — in-process HTTP server, PMS dialect             │
@@ -44,7 +44,7 @@ conflict surface is in `MERGE-AUDIT-HISTORY.md`.
 
 - Catalogs → PMS library sections and Home hubs. Metas → movie/show/season/episode items.
   Search → `/hubs/search`. Streams → the item's `Media[]` list (one Media per stream, with
-  resolution/codec/HDR/size/bitrate from `plx_stremio::classify`), so PlxNative's existing
+  resolution/codec/HDR/size/bitrate from `plx_stremio::classify`), so Płyń's existing
   version/source picker is the stream picker. Part URLs answer **302** to the stream's real URL unless `behaviorHints.proxyHeaders`
   is present; then the shim streams bytes with `CurlSource` (`PMSSHIM.md` §9). The decision endpoint waits for discovery/probing
   and refuses media that cannot direct play; the native route uses its probed fields.
@@ -63,18 +63,18 @@ conflict surface is in `MERGE-AUDIT-HISTORY.md`.
   `language.json`) are read once as migration sources and written into redb. DB8 records cannot
   be migrated — no helper is available to read them — so anything that lived only there starts
   fresh.
-- Torrents (`infoHash`): played through the **in-process C++ engine** (`libsbengine.so`, `dlopen`ed
-  beside the binary by `plx_stremio::sbengine`, never linked). `boot::start_p2p_service` starts it
-  on a parked thread with durable swarm state and a RAM-backed payload window; the shim resolves a
-  stream with `sbengine::resolve_stream` and serves it on the engine's own loopback Range URL.
-  When the library cannot load, torrents are unavailable — there is deliberately no Node fallback.
-  Debrid-resolved HTTP links from Torrentio/AIOStreams play directly and need no engine. The
-  shipped `js-service/trailer-decipher.js` is the trailer decipher child, independent of the P2P
-  engine: system Node keeps one persistent child (spawned lazily on the first trailer resolve,
-  lifetime bounded by its stdin pipe) from `<app_dir>/js-service/`.
-  `ci/build-sbengine.sh` builds the engine (Nuvio Engine + libtorrent 2.0.12 + statically linked
-  OpenSSL 1.1.1) and the Makefile stages it in both `deploy` and the `.ipk`, where its bytes are
-  pinned by `pkg/link-evidence/<flavour>/unreceipted.sha256`.
+- Torrents (`infoHash`): played through the **in-process seedpipe engine** (pure Rust, vendored
+  at `vendor/seedpipe`, linked into the app; `docs/nuvio/TORRENT-ENGINE.md` is the contract).
+  `boot::start_p2p_service` starts it on a parked thread with the upstream TV profile (32 MiB
+  RAM slab pool, burst off, in-memory state); the shim resolves a stream with
+  `torrentengine::resolve_stream` and serves it on the engine's own loopback Range URL. When the
+  engine cannot start, torrents are unavailable — there is deliberately no Node fallback.
+  Debrid-resolved HTTP links from Torrentio/AIOStreams play directly and need no engine. Trailers
+  are resolved in-process by `shim_trailer::InnertubeResolver` through the platform's libcurl;
+  there is no child process, no Node dependency and no shipped JavaScript.
+  The engine is ordinary Rust in the ARM staticlib — no separate `.so`, no firmware grading;
+  neither the Makefile nor the CI package workflows stage the retired `libsbengine.so`
+  any more (see TORRENT-ENGINE.md §8).
 - Release discovery permits plaintext credentials for the registered in-process shim
   only when its origin, token and machine identity match the boot registration and
   its address is literal loopback. Identity probing and authenticated library admission
@@ -83,8 +83,8 @@ conflict surface is in `MERGE-AUDIT-HISTORY.md`.
   shim carries the token but validates nothing (`shim_core.rs:26-27`; `PMSSHIM.md` §2–3).
 - Rating-source preference lives in the native canonical session record; the shim
   retains supplied IMDb and Rotten Tomatoes scores so cached details can switch
-  providers. It does not replace a missing RT detail score with IMDb. BetterPosters
-  image URLs request RT directly; these baked-in poster scores are independent of
+  providers. It does not replace a missing RT detail score with IMDb. PostersPlus
+  image URLs carry the service's weighted score; these baked-in poster scores are independent of
   the native detail-score preference. Original artwork is retained as a fetch fallback.
 - My List uses Nuvio's `sync_pull_library`, `sync_push_library_items` and
   `sync_delete_library_items` RPCs. Writes contain one title and the active profile,
@@ -227,27 +227,23 @@ sidecar:
 The opposite direction (`tmdb:<n>` → `tt…`, used by `imdb_base()` for account identity/watch mirroring
 and addon id translation, **not** for hub posters) is deliberately **not** a redb row in this tree:
 `Shim::imdb_ids` is a bounded in-memory map (512 entries, negative answers cached too). A hub row's
-poster is `poster_url(id, original)` with the item's own id; only a literal `tt…` id is rewritten to
-BetterPosters (`shim_backend.rs:158-162`, `shim_pms.rs:6386-6399`; `PMSSHIM.md` §7). See
-`ID-MANAGEMENT.md` and `TMDB.md`. The 50 MiB soft budget sheds expired and oldest cache rows only;
-`IMDB_TMDB` and the durable tables are never discarded to meet it. Meta/enrich rows carry the same
-TTL envelope as catalog/subtitle rows, so all four cache tables participate correctly in the
+poster is `poster_url(type, id, original)` with the item's own id: a literal `tt…` id is rewritten to
+PostersPlus by `AddonBackend::poster`, and a `tmdb:<n>` id is rewritten to the TMDB form by
+`poster_url` itself (`shim_backend.rs`; `PMSSHIM.md` §7). See
+`ID-MANAGEMENT.md` and `TMDB.md`. The 50 MiB soft budget purges expired TTL rows, compacts an
+over-budget file first so redb's copy-on-write free pages are not sized as live data, and only if
+the compacted file is still over
+budget sheds cache rows by priority (expired envelopes first, then trailer/subtitle/series-meta/
+movie-meta/enrichment/catalog). `IMDB_TMDB` and the durable tables are never discarded to meet
+it; in-session enforcement budgets live stored bytes (durable plus cache), not the COW file
+length. Meta/enrich rows carry TTL envelopes too, so all five cache tables (`MetaCache`,
+`EnrichCache`, `SubtitleCache`, `CatalogCache`, `TrailerCache`) participate correctly in the
 boot-time purge and shed (2026-11-26; `PMSSHIM.md` §11).
-
-### Focus-warm (sans-IO)
-
-Home issues one background shim metadata GET when focus rests on a card for 750 ms, so the shim's
-cache is warm before OK. The screen is a machine: it emits the typed `MetadataCmd::Warm { sid, rk }`
-command; the application runner executes a single `client_for(sid)?.metadata(rk)` GET on a worker
-and drops the body. No Detail is installed, `current()` and the loading/generation counters are
-untouched, and no store notice is raised (a notice would relayout a mounted Detail page). The
-runner dedups by `(sid, rk)` for 60 s and releases the key if the worker is refused. A scroll step
-(300-500 ms per card) never reaches the dwell.
 
 ## App identity
 
 - appid `com.nuvionative.app` (debug: `com.nuvionative.app.debug`), title "Nuvio Native". Installs
   beside `space.nuvio.webos`; never touches it.
-- Packaging version is **0.1.2** — `pkg/appinfo.json`, `ipkroot/ctl/control` and the Cargo
+- Packaging version is **0.1.7** — `pkg/appinfo.json`, `ipkroot/ctl/control` and the Cargo
   manifests agree, and `requiredPermissions` is empty because the app declares no DB8/keymanager
   service. Earlier 0.8.0 package names in the dated docs are historical.

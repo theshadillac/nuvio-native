@@ -14,7 +14,7 @@ use std::path::Path;
 
 /// every table in the one file. A new durable record must be added here as well
 /// as to `Table`, or a privacy erase would silently leave it behind.
-pub const ALL_TABLES: [Table; 15] = [
+pub const ALL_TABLES: [Table; 17] = [
     Table::HelperObjects,
     Table::HelperKeys,
     Table::LocalSettings,
@@ -29,7 +29,9 @@ pub const ALL_TABLES: [Table; 15] = [
     Table::ImdbTmdb,
     Table::SubtitleCache,
     Table::CatalogCache,
+    Table::TrailerCache,
     Table::AddedAt,
+    Table::TorrentEngine,
 ];
 
 /// clear every row in this store, reporting a table whose transaction failed.
@@ -104,6 +106,44 @@ mod tests {
         assert!(clear_all_in(&store).is_empty());
         assert!(ALL_TABLES.iter().all(|t| store.list(*t).is_empty()), "a durable table survived the erase");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_erase_list_names_every_table_variant() {
+        // Exhaustive match: a new Table variant fails to compile here until it is named, and then
+        // the assertion below fails until it is added to ALL_TABLES.
+        fn listed(table: Table) -> Table {
+            match table {
+                Table::HelperObjects => table,
+                Table::HelperKeys => table,
+                Table::LocalSettings => table,
+                Table::Watch => table,
+                Table::WatchOutbox => table,
+                Table::Keys => table,
+                Table::AccountSession => table,
+                Table::InstallPrefs => table,
+                Table::ProfilePins => table,
+                Table::AddedAt => table,
+                Table::MetaCache => table,
+                Table::EnrichCache => table,
+                Table::ImdbTmdb => table,
+                Table::SubtitleCache => table,
+                Table::CatalogCache => table,
+                Table::TrailerCache => table,
+                Table::TorrentEngine => table,
+            }
+        }
+        let every = [
+            Table::HelperObjects, Table::HelperKeys, Table::LocalSettings, Table::Watch,
+            Table::WatchOutbox, Table::Keys, Table::AccountSession, Table::InstallPrefs,
+            Table::ProfilePins, Table::AddedAt, Table::MetaCache, Table::EnrichCache,
+            Table::ImdbTmdb, Table::SubtitleCache, Table::CatalogCache, Table::TrailerCache,
+            Table::TorrentEngine,
+        ];
+        assert_eq!(every.len(), ALL_TABLES.len());
+        for table in every {
+            assert!(ALL_TABLES.contains(&listed(table)), "{table:?} is missing from ALL_TABLES");
+        }
     }
 
     #[test]

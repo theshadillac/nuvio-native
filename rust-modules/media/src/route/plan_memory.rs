@@ -21,16 +21,23 @@ pub(super) fn show_memory<'a>(
 }
 
 /// The remembered subtitle [`pick_subtitle`] actually consulted: none for this playback's own pick
-/// (a retry, or the viewer's Off chosen before playback) or when the server has a sidecar selected, which outranks memory. What a later
-/// re-match may hold the landing to.
+/// (a retry, or the viewer's Off chosen before playback) or when the server's selected sidecar stands
+/// ([`server_sidecar_stands`]), which outranks memory. What a later re-match may hold the landing to.
 pub(super) fn consulted_memory<'a>(
     item: &plx_data::metadata::PlayingItem, override_id: Option<i64>, memo: Option<&'a SubtitleMemo>,
 ) -> Option<&'a SubtitleMemo> {
-    memo.filter(|_| {
+    memo.filter(|memo| {
         override_id.is_none()
             && item.sub_choice == plx_data::metadata::SubPick::Server
-            && plx_data::metadata::server_selected_sidecar(item).is_none()
+            && !server_sidecar_stands(item, matches!(memo, SubtitleMemo::ForcedOnly { .. }))
     })
+}
+
+/// **Rung 2's test**: the server has a sidecar selected that the app draws, so it is what plays. Not a
+/// FORCED one under Forced only: that is the mode's own earlier pick, made for the audio of that time.
+pub(super) fn server_sidecar_stands(item: &plx_data::metadata::PlayingItem, forced_only: bool) -> bool {
+    plx_data::metadata::server_selected_sidecar(item)
+        .is_some_and(|s| !(forced_only && sub_traits(s).forced))
 }
 
 /// **Which of the three subtitle states a landing is in** ([`SubMode`]). A retry carries the mode
@@ -42,10 +49,33 @@ pub(super) fn landed_sub_mode(decision: Option<&SubDecision>, consulted: Option<
     if env.subtitle_override.is_some() {
         return if env.sub_mode == SubMode::ForcedOnly { SubMode::ForcedOnly } else { of_pick() };
     }
+    if decision.is_some_and(|d| d.source == SubPickSource::AutomaticForced) {
+        return SubMode::ForcedOnly;
+    }
     match (decision, consulted) {
         (Some(d), Some(SubtitleMemo::ForcedOnly { .. })) if d.source == SubPickSource::Memory => SubMode::ForcedOnly,
         _ => of_pick(),
     }
+}
+
+/// Fork Nuvio: whether a subtitle CHOICE stands on this landing — the viewer's pre-play pick, a
+/// retry's carried selection, or a remembered Off / Forced only — as distinct from the Off the
+/// ladder falls into because the item had no subtitle stream available yet. The player's
+/// late-addon poll auto-selects a sidecar only while no choice stands.
+pub(super) fn subtitle_choice_standing(
+    item: Option<&plx_data::metadata::PlayingItem>,
+    decision: Option<&SubDecision>,
+    consulted: Option<&SubtitleMemo>,
+    env: &ResolveEnv,
+) -> bool {
+    if env.subtitle_override.is_some() {
+        return true;
+    }
+    if item.is_some_and(|p| p.sub_choice != plx_data::metadata::SubPick::Server) {
+        return true;
+    }
+    matches!(consulted, Some(SubtitleMemo::Off | SubtitleMemo::ForcedOnly { .. }))
+        && decision.is_some_and(|d| d.source == SubPickSource::Memory)
 }
 
 /// The stream id of a remembered subtitle the ladder chose to draw.
@@ -61,7 +91,7 @@ pub(super) fn memory_subtitle_id(decision: Option<&SubDecision>) -> Option<i64> 
 ///     `Off` when nothing is to show), and the Part carries NO external stream at all. An external
 ///     may be another Home user's download (U24), or the viewer's own selected one that rung 2
 ///     cannot take (`server_selected_sidecar` wants a renderable sidecar: a PGS `.sup`, a VobSub, a
-///     format outside the allow-list, a keyless stream, all of which fall through to memory), and
+///     format outside the allow-list, a keyless stream, or a forced one under Forced only, all of which fall through to memory), and
 ///     moving the selection off a download makes PMS discard it (W5).
 ///
 /// A declined memory, a fall-through, a retry and a preview write nothing.

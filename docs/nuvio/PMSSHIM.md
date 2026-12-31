@@ -2,7 +2,7 @@
 
 This document explains how Nuvio Native's shim works end to end: what it is, how it starts, how a
 remote is key press turns into a Stremio addon call, and how the answer comes back as something
-PlxNative's unchanged UI and player can consume. It was audited against this checkout on
+Płyń's unchanged UI and player can consume. It was audited against this checkout on
 2026-11-29 (branch `nuvio-native`). Claims cite a file and symbol; the `:NN` line anchors were
 accurate when written and drift as source moves, so prefer the symbol when an anchor misses. The
 owner's device results are identified as such; a source reading is not a device proof.
@@ -14,7 +14,7 @@ walkthrough and the place where the current artwork/transport behaviour is state
 
 ## 1. What "the shim" is
 
-Nuvio Native reuses PlxNative's GPU UI, typed Plex data layer, session/preference layers and native
+Nuvio Native reuses Płyń's GPU UI, typed Plex data layer, session/preference layers and native
 player. Those layers speak the PMS REST dialect and plex.tv account dialect. Nuvio has no backend
 service that speaks either: addon config lives in the Nuvio account (Supabase), and catalogs,
 metadata and streams come from Stremio addons over HTTPS (`ARCHITECTURE.md:11-24`).
@@ -22,7 +22,7 @@ metadata and streams come from Stremio addons over HTTPS (`ARCHITECTURE.md:11-24
 The shim is the adapter that lets the unchanged client talk to that world. It has **three seams**:
 
 ```
-  UI / screens / data / player (upstream PlxNative, mostly unchanged)
+  UI / screens / data / player (upstream Płyń, mostly unchanged)
         │  PMS REST + plex.tv account REST over http://127.0.0.1:<port>
         ▼
   ┌──────────────────── one native process ────────────────────────────┐
@@ -55,7 +55,7 @@ The shim is the adapter that lets the unchanged client talk to that world. It ha
 
 The shim is **not** a Plex Media Server, a plex.tv service or a transcoder. It publishes upstream's
 wire identifiers unchanged (`X-Plex-*`, `ratingKey`, PMS routes, `plx_plex::plex::identity::PRODUCT`);
-rebranding never changes a byte on the wire (`docs/nuvio/AGENTS.md:13-22`).
+rebranding never changes a byte on the wire (`docs/nuvio/AGENTS.md`, "Brand and attribution").
 
 ## 2. Boot, address and lifecycle
 
@@ -81,7 +81,10 @@ Construction opens the key table, watch state and caches and builds the account
 `shim_core.rs:82-84`). Unless this is a synthetic boot, Continue Watching is merged from the Nuvio
 account at boot and again on profile switch (`shim_core.rs:85-98`; `shim_account.rs:675-703`). The pull is bounded to one per 15 minutes per
 profile: a relaunch inside that window reuses the durable watch rows instead of asking the account
-again (`WATCH_PULL_TTL` in `shim_pms.rs`).
+again (`WATCH_PULL_TTL` in `shim_pms.rs`). Returning the app to the foreground forces a pull past
+that window and starts a background My List revalidation
+(`nuvio::refresh_account_cloud()` -> `Shim::refresh_account_cloud`), so edits made on another
+device land without waiting out either cache window.
 
 **`Handle::shutdown`** stops accepting connections, drains in-flight HTTP requests, and joins
 the listener thread; then it drains the shim's detached workers (pulls, fills, hub builds, warms,
@@ -179,7 +182,10 @@ missing row stays empty rather than showing another profile's data or a stale co
 uses the same row: `saved_library(false)` seeds the in-memory cache from the durable mirror with a
 stale stamp and revalidates on a worker, so neither `warm()` nor the Watchlist's `/hubs/nuvio/list`
 read blocks Home on the account RPC. A confirmed add/remove bumps a revision that keeps an older
-in-flight revalidation from overwriting the new list.
+in-flight revalidation from overwriting the new list. On app foreground,
+`Account::revalidate_saved_library` forces one background My List pull while preserving the painted
+rows until it lands; if the serialized rows differ it bumps `content_generation`, so Home and an
+open Watchlist re-read.
 
 `/api/v2/user` always answers a local `Nuvio Native` user carrying the seated profile's `id` and
 `uuid` and the shim token, which is what makes upstream's preference-identity check resolve
@@ -209,8 +215,9 @@ sign-out alone.
 
 Normal boots keep the **Account** authority so a stored Nuvio sign-in seats a profile
 (`boot.rs:609-621`, `:1222-1225`, `:1275-1280`); only synthetic boots take the dev-PMS identity path
-to Home with nobody seated (`boot.rs:1217-1221`, `:1280-1317`). `docs/nuvio/AGENTS.md:87` is true for
-normal boots; synthetic boots are the deliberate exception (`nuvio_debug.rs:28-39`).
+to Home with nobody seated (`boot.rs:1217-1221`, `:1280-1317`). The ordinary-boot rule in
+`docs/nuvio/AGENTS.md` ("Verification and device work") holds for normal boots; synthetic boots
+are the deliberate exception (`nuvio_debug.rs:28-39`).
 
 ## 5. Catalogs, sections, hubs and search
 
@@ -290,7 +297,7 @@ Cinemeta + OpenSubtitles (`stremio/src/addons.rs:553-558`). A catalog page is a 
 
 ## 6. Identities: real ratingKeys and synthetic ranges
 
-PlxNative parses `ratingKey` as `i64`; Stremio and TMDB speak string ids. `Keys` maps every distinct
+Płyń parses `ratingKey` as `i64`; Stremio and TMDB speak string ids. `Keys` maps every distinct
 `Ident::{Title,Season,Episode}` to a number `FIRST_KEY + N` (`FIRST_KEY = 10_000`) in one JSON row
 in the store (`shim_store.rs:15-17`, `:30-95`). TMDB-derived rows get bounded synthetic ranges
 (`shim_pms.rs:64-78`, `:92-120`):
@@ -318,21 +325,44 @@ mirroring and addon id translation (`shim_pms.rs:721-723`, `:2929-2948`, `:3704-
 
 A detail read is built from addon metadata plus an optional TMDB enrichment: `MetaCache` holds one
 row per `(type,id)` (both kept 30 d, 1500 in-memory rows; every series open spawns a background
-episode-list revalidation — serve cached now, land fresh in place via the refresh generation —
-with the cached row as fallback while a failed fetch's stamp is inside its window) and `EnrichCache` holds cast,
+episode-list revalidation — serve cached now, land fresh in place via the refresh generation;
+an unchanged payload is not rewritten, only renewed once past half its 30-day clock, and its
+in-memory success stamp keeps `series_refresh_due` satisfied — with the
+cached row as fallback while a failed fetch's stamp is inside its window) and `EnrichCache` holds cast,
 extras, videos, related and collection rows for 30 d with 1500 in-memory rows
 (`shim_store.rs` `META_ROWS`/`ENRICH_ROWS`). Both are read-through: the RAM cap bounds the
 hot tier only, rows past it stay in redb under the store's 50 MiB budget and `get()` reads
 them back (republishing into RAM) instead of refetching; boot loads only the newest rows into
 RAM (`MetaCache::open_with_store`/`EnrichCache::open_with_store`, `get()` read-through guarded
 by a purge generation so an in-flight snapshot cannot resurrect a purged row). Enrichment is refreshed if an older
-row lacks the related shelf, the raw videos, or the TMDB vote (`Enrichment::is_complete`: a row
-written before the vote was kept has `score_fetched` false and refreshes once, while a
-fetched-without-vote row is complete and never refetches per open). Single-flight gates prevent a
-prefetch and the click that warmed it from issuing two addon/TMDB fetches (`shim_flight.rs:1-25`;
-`shim_pms.rs:8415`). TMDB is used **only** on detail pages and their children: cast, title logo,
-landscape `art`, trailers, More Like This, franchise collections and the audience score
+row lacks the related shelf, the raw videos, the TMDB vote, or a wide-cast keep
+(`Enrichment::is_complete`: a row written before the vote was kept has `score_fetched` false
+and refreshes once, a row written while cast was capped at ten has `cast_wide` false and
+refreshes once, while a fetched-without-vote row is complete and never refetches per open).
+Cast is kept at twenty billed names (`set_roles`; the synthetic detail row applies the same
+cap, and the addon-only `tags` path was already twenty). A narrow persisted record also does
+not answer a synthetic open — `synthetic_cached_row` declines `cast_wide: false` records so
+the live branch rebuilds them wide — and the play-read cast fill takes the budgeted fetch
+path for one. Single-flight gates prevent concurrent detail reads (the item, related and
+extras legs of one open) from issuing two addon/TMDB fetches for one title (`shim_flight.rs`;
+`shim_pms.rs::meta`; `addons_tmdb.rs::cached_json`). TMDB is used **only** on detail pages and
+their children: cast, title logo, landscape `art`, trailers, More Like This, franchise
+collections and the audience score
 (`TMDB.md:83-101`).
+
+The Related shelf holds **up to ten titles after de-duplication**: the page's own collection
+members (and the page itself) are removed from TMDB's recommendations before the ten-cap, on
+both the persisted-enrichment path and the fresh path, so a franchise title does not shrink to
+the handful of non-members that happened to land in TMDB's first ten. Page 1 alone can still
+leave a movie shelf short (14 of Casino Royale's first 20 recommendations are Bond films), so
+it tops up from TMDB's recommendations pages 2–3 (`top_up_related_movies`,
+`TmdbClient::recommendations_page`); fetched pages are remembered in the persisted related
+list on the cached path (the fresh path runs before any row exists to append to, so a
+first-ever open can pay pages 2–3 twice). Still short when TMDB's first sixty recommendations
+hold fewer than ten non-members, when a page fetch fails (the walk stops there rather than
+erroring), when TMDB is unconfigured, or when the collection itself could not be fetched and
+only the page itself is excluded. Shows get the own-title exclusion before the cap but no
+top-up. (The app's `related_rows` still dedups by ratingKey as a second belt.)
 
 Related and franchise-shelf cards are rendered from **TMDB alone**: `tmdb_recommendation_row` /
 `tmdb_show_recommendation_row` build each card from the TMDB answer the route already holds and never
@@ -381,29 +411,60 @@ TMDB vote. `TMDB.md` states the contract.
 
 This is the actual artwork behavior in the shipped code, which is narrower than some older prose:
 
-- A row's `thumb` is `poster_url(id, original)` (`shim_pms.rs:4067`, `:6386-6399`). It passes the
-  item's **own** id to `Backend::poster`; `AddonBackend::poster` rewrites only a literal `tt…` id
-  with at least seven digits to `https://btttr.cc/poster/imdb/poster-default/{id}.jpg?rs=RT`, and
-  returns the addon's original for every other id, including `tmdb:603`
-  (`shim_backend.rs:158-162`). `imdb_base` is **not** on this path. Tests:
-  `better_posters_apply_to_titles_from_other_catalogs` (`shim_backend.rs:192`) and
-  `the_items_own_id_is_the_poster_lookup_identity` (`shim_pms.rs:9285`).
+- A row's `thumb` is `poster_url(type, id, original)` in `shim_pms.rs`. It passes the
+  item's **own** id to `Backend::poster`; `AddonBackend::poster` rewrites a literal `tt…` id
+  with at least seven digits to the PostersPlus IMDb form
+  `https://postersplus.cc/poster?imdb_id={id}&{POSTERSPLUS_PORTRAIT_PARAMS}`, and `poster_url`
+  itself rewrites a `tmdb:<n>` id to the TMDB form
+  `https://postersplus.cc/poster?tmdb_id={n}&type={movie|series}&{POSTERSPLUS_PORTRAIT_PARAMS}`
+  (`shim_backend.rs` `postersplus_portrait_*_url`) — PostersPlus selects artwork and metadata
+  by TMDB id server-side, so a synthetic related/collection/detail card's poster needs no
+  IMDb pairing lookup and no network call to build, cold or warm; the URL is stable for the
+  title's life and the URL-keyed image cache reuses the one fetched image. The parameter set
+  is pinned in the URL (owner-chosen, expanded long names: no sash pill, Clean display mode
+  with a regular-weight `Genre ★ score` line, a poster-tinted fade top and bottom, the logo
+  low with a strong shadow, and PostersPlus' weighted score — Letterboxd-heavy movies,
+  Trakt/RT TV — instead of Rotten Tomatoes alone), so the public instance's operator settings
+  cannot drift the look. Every other id keeps the
+  addon's original. Either rewrite registers the original as the `/photo` fallback
+  (`register_poster_fallback`). `imdb_base` is **not** on this path. Tests:
+  `postersplus_applies_to_titles_from_other_catalogs` and `postersplus_url_builders_pin_both_shapes`
+  (`shim_backend.rs` poster tests) and `the_items_own_id_is_the_poster_lookup_identity` plus the
+  canonical-card pins in `poster_provider_tests` (`shim_pms.rs`).
+- The Continue Watching deck's first art rung is the Plex cover, read from Discover — and in
+  this fork the Discover base is this shim. `discover_cover` (`shim_pms.rs`) answers
+  `GET /library/metadata/{hex}` for an NVIO catalog hex with an `Image[]` `coverArt` entry
+  holding the title's PostersPlus landscape URL (`postersplus_landscape_url` in
+  `shim_backend.rs`: the dedicated 16:9 render with the logo already composited, RT-only
+  score). A deck card therefore draws that render directly instead of the app-side stamp of
+  its clearLogo over the backdrop; the composite remains the fallback rung when the cover
+  read or the render fails. Test: `a_discover_cover_read_answers_the_postersplus_landscape`
+  (`poster_provider_tests`).
 - `art` and `clearLogo` are built from the addon's `background` and `logo` verbatim
   (`preview_row`, `episode_row`); enrichment does not overwrite them. TMDB backdrops/logos are
   written only on **synthetic TMDB detail rows** (`tmdb_details_row`/`tmdb_show_details_row` via
-  `tmdb_image`/`tmdb_logo`). There is no linear "TMDB first, then BetterPosters, then metahub"
-  selector.
+  `tmdb_image`/`tmdb_logo`). There is no linear "TMDB first, then PostersPlus, then metahub"
+  selector. One exception is format, not source: the app's poster decoder ships JPEG/PNG/WebP
+  only, so a vector (`.svg`) wordmark is treated as absent at row build, in the TMDB logo pick,
+  in the enrichment backfill and at `/photo` (`drawable_logo`), and the title's raster wordmark
+  replaces it when any source has one. TMDB lists a vector ahead of the PNG on many films, which
+  is why this rule exists.
 - **The two surfaces a viewer names the same title across name ONE art identity.** A Continue
   Watching row and a single-key `/library/metadata/{rk}` response are stamped, response copy only,
   by `speak_pms_art`: `art`/`clearLogo`/`Image[]` become
   `/library/metadata/{title_rk}/art|clearLogo/{fnv1a(source URL)}`, hashed from the item's CURRENT
   in-memory meta (never a fetch, and never a stale watch snapshot), with the show's key for an
-  episode or season. A real PMS gives every surface that one shape; without it the detail page
+  episode or season; a synthetic-keyed row has no meta lookup, so its logo hashes from the
+  canonical record's header (the wordmark the synthetic detail row draws). A real PMS gives every surface that one shape; without it the detail page
   re-keyed its backdrop and clear logo when the item landed. `/photo` still resolves the row's
   absolute values, so serving is unchanged, and `thumb` (posters) stays the addon URL.
 - `UltraBlurColors` is derived from the poster actually chosen (`shim_pms.rs:4080`).
-- A missing TMDB logo omits `clearLogo` on a synthetic row instead of substituting the poster
-  (`shim_pms.rs:952-967`).
+- A missing TMDB logo on a synthetic row falls back to the same title's cached addon-meta
+  wordmark (the synthetic item leg fetches that one meta when TMDB named none and the IMDb
+  identity is known); with neither source the row omits `clearLogo` instead of substituting
+  the poster. A synthetic `/photo` clearLogo ask that arrives before any meta for the title
+  was seen answers retryable 503 rather than a latching 404. (`tmdb_logo`, `cached_meta_logo`,
+  `fill_synthetic_row_logo`, `synthetic_logo_unresolved` in `shim_pms.rs`.)
 
 The remaining PMS-shaped fields the client reads are answered from shim-owned state; fields that cannot be
 known from an addon are omitted rather than replaced with fake source data where possible. Known
@@ -458,7 +519,10 @@ alike); the deck-card baker ink-crops its decoded logo source in memory before c
    calling `Backend::streams_fetch` with batching, plus a `pmsshim-subs` thread
    (`shim_pms.rs:3736-3850`; `shim_backend.rs:169-185`).
 2. **Discovery and rank.** `ranked()` waits up to `stream_deadline` (60 s) and `stream_grace`
-   (2.5 s) after the first playable stream (`shim_core.rs:43-50`), then ranks by
+   (2.5 s) after the first playable stream (`shim_core.rs:43-50`) when subtitles are honored;
+   the play/decision read passes `honor_subs=false`, so it returns as soon as a playable stream
+   exists and late sidecars/markers land in the playing item through the player's background
+   `/nuvio/streams` poll instead of holding the open. It then ranks by
    `playable_url`, direct-first, resolution, audio-bad, seeders, HDR and size, capped at 200
    (`shim_media.rs:9-13`, `:25-49`, `:72-97`, `:3873-4038`). `ranked()` also promotes a
    still-offered source remembered from the last played position, including per-series carry for
@@ -468,7 +532,7 @@ alike); the deck-card baker ink-crops its decoded logo source in memory before c
    `id = ratingKey*1000 + index` and a `Part` whose `key` is `/library/parts/<pid>/…` and whose
    `file` is the release filename (not a filesystem path) (`shim_media.rs:334-416`, `:411`).
    Label guesses fill codec/resolution fields (`:353-393`); there are no addon-supplied chapter/intro/credit
-   markers and no `protocol` field in those rows. Fork Nuvio: a stream whose CONTAINER has a named opening or final credits chapter (common in BluRay REMUXes) contributes a PMS `Marker` row (Skip Intro / Up Next); whichever kind the chapter names did not supply is filled from IntroDB's public `/segments` reply (intro → intro, recap → its own `recap` marker with a "Skip Recap" pill, outro → credits), keyed by IMDb id + aired-order season/episode (`shim_introdb.rs`), then from SkipDB's outro as the last crowd-sourced fallback. Both crowd-sourced reads are warm-on-miss and cached off the metadata path, so the first read never waits and a file's own chapter still wins. The whole chapter list is also published as PMS `Chapter[]` rows, so the player's Chapters strip works for files that carry them — generic `Chapter N` titles do NOT become markers. The 10-second synthesized tail remains the last fallback of all.
+   markers and no `protocol` field in those rows. Fork Nuvio: a stream whose CONTAINER has a named opening or final credits chapter (common in BluRay REMUXes) contributes a PMS `Marker` row (Skip Intro / Up Next); whichever kind the chapter names did not supply is filled from IntroDB's public `/segments` reply (intro → intro, recap → its own `recap` marker with a "Skip Recap" pill, outro → credits), keyed by IMDb id + aired-order season/episode (`shim_introdb.rs`), then from SkipDB's outro as the last crowd-sourced fallback. Both crowd-sourced reads are warm-on-miss and cached off the metadata path, the play read publishes cache hits only, and a still-warming answer is appended to the playing item by the player's poll — so the first read never waits and a file's own chapter still wins. The whole chapter list is also published as PMS `Chapter[]` rows, so the player's Chapters strip works for files that carry them — generic `Chapter N` titles do NOT become markers. The 10-second synthesized tail remains the last fallback of all.
 4. **Real probe.** The app installs `prober()` (`app/nuvio.rs:303-329`, `:485-546`) backed by
    `plx_nuvio_probe::probe_url`, which opens a private curl transfer at byte 0, wraps it in AVIO and
    calls libavformat (`nuvio-probe/src/lib.rs:291-354`). There is no HEAD request.
@@ -530,13 +594,16 @@ Trailer candidates come from cached TMDB `videos` (trailers before teasers, YouT
 Cinemeta meta, then an IMDb-keyed fallback (`shim_pms.rs:4280-4446`), capped at 12. A clip's own key
 is `5B + parent + index*10B`, with DASH part `clip*1000+998` and muxed `+999` (`:78`, `:127-198`).
 
-Resolving a clip asks the persistent Node decipher child (`js-service/trailer-decipher.js`, spawned
-lazily, lifetime bounded by its stdin pipe; 10 s per-request cap, ≥300 ms pacing) and accepts
-only `https://` URLs from its JSON contract
+Resolving a clip asks the in-process innertube resolver (`shim_trailer/innertube.rs`, primed at
+boot with the visitor token on a background thread; one 10 s deadline per resolve, ≥300 ms pacing
+behind the process-wide gate) and accepts
+only `https://` URLs from the player answer
 (`shim_trailer.rs:128-206`, `:209-291`, `:436-543`). `LOGIN_REQUIRED` marks an id blocked for 6 h
-(`:270-315`). Results are cached for 30 min positive / 60 s negative with single-flight
+(`:270-315`). Results are cached for 30 min positive (evicted early when a publish fails entirely on open
+errors — dead signed URLs remint on the next attempt) / 60 s negative (protocol refusals only —
+transport failures are transient and uncached) with single-flight
 (`:545-625`). `publish_trailer` probes the DASH video in parallel with a ranged reachability check
-on both tracks (each verdict cached 60 s); a bad DASH pair falls back to a verified muxed row
+on both tracks (served verdicts cached 60 s, refusals never cached); a bad DASH pair falls back to a verified muxed row
 (`shim_pms.rs:4526-4655`, `:4921-4990`). `dash_manifest()` emits a static SegmentBase MPD whose
 BaseURLs are the signed googlevideo URLs (`:1141-1238`), which `plx_nuvio_dash` parses and
 `play-feed/src/dash.rs` demuxes as two seekable fMP4 sources (`nuvio-dash/src/lib.rs:1-20`;
@@ -575,10 +642,15 @@ A synthetic boot only clears its private store; it never unlinks a real install'
 `Store::open` runs maintenance when the file exists: purge expired TTL-envelope rows (the
 `MetaCache` table is exempt — its boot pass owns expiry by the row's own clock and re-envelopes
 legacy short envelopes to `at + hard TTL`, so purge-on-envelope alone cannot delete a live
-30-day series row at boot), shed oldest
-live cache rows, then compact, under a 50 MiB soft budget; durable rows are never shed and an
-over-budget durable-only file is logged and left intact (`nuvio-store/src/lib.rs:22-30`, `:147-164`,
-`:259-328`, `:339-360`). Unreadable canonical DB8-shaped records are quarantined as
+30-day series row at boot), compact first when the raw file is over the 50 MiB soft budget so
+redb's copy-on-write free pages are not mistaken for live data, then — only if the compacted
+file is still over budget — shed expired-envelope rows first (including `MetaCache` rows exempt
+from `purge_expired`), then live cache rows by far-cheapest-first priority (trailer, subtitles,
+series metas, movie metas, then enrichment and catalogs) and compact again; durable rows are
+never shed and an over-budget durable-only file is logged and left intact. Mid-session
+`enforce_budget` budgets all live stored bytes (durable plus cache) rather than the COW file
+length, so page churn cannot evict live rows while durable data still counts toward the same
+50 MiB budget (`nuvio-store/src/lib.rs:30-35`, `:260-287`, `:405-420`, `:465-520`, `:552-628`). Unreadable canonical DB8-shaped records are quarantined as
 `<id>.rejected-<millis>` and read as missing (`os/src/storage/redb_backend.rs:86-120`, `:186-199`).
 Legacy `keys.tsv`, `watch.json`, `meta-cache.jsonl`, `enrich-cache.jsonl` and `nuvio-session.json`
 are one-time migration inputs only (`shim_store.rs:69-77`, `:192-199`, `:425-436`, `:577-587`;
@@ -592,10 +664,12 @@ Two precise caveats the older prose glosses over:
   `open()` still accepts the pre-envelope raw-JSON rows written by earlier builds (`decode_cached`),
   deletes ones past the hard TTL by the row's own `at`, and rewrites live ones under an envelope
   running to `at + hard TTL` — including enveloped rows whose legacy envelope expires sooner;
-  no stored-data migration was needed. The row's own `at` remains authoritative for freshness:
-  series rows revalidate their episode list in the background on every open, with a
-  failed revalidation stamped (`META_SERIES_REFRESH_AFTER` window) so opens serve stale inside
-  the window instead of refetching.
+  no stored-data migration was needed. The row's own `at` remains authoritative for expiry and
+  boot ranking: series rows revalidate their episode list in the background on every open, with
+  a failed revalidation stamped (`META_SERIES_REFRESH_AFTER` window) so opens serve stale
+  inside the window instead of refetching; an identical revalidation skips the large row
+  rewrite until the clock is past half its 30-day TTL (an in-memory success stamp still clears
+  `series_refresh_due`), so opening a show no longer churns a ~1 MiB redb write per refresh.
 - `SubtitleCache`'s durable `durable_get`/`durable_put` are compiled to no-ops under `#[cfg(test)]`
   (`shim_subtitle_cache.rs:75-101`). `CatalogCache` still no-ops them by default, but a thread-local
   test store (`shim_catalog_cache.rs:20-30`, `:74-103`) lets the one real restart test close and reopen
@@ -650,8 +724,8 @@ their suites directly from `rust-modules/` — `cargo test --lib -p plx_pmsshim`
 `-p plx_nuvio_store` (with `PATH` set to the cargo bin; the pinned toolchain in
 `rust-modules/rust-toolchain.toml` applies) — plus
 `make check-nodef` for the shipping feature set; an ARM `make` is required before claiming the target
-still builds (`docs/nuvio/AGENTS.md:81-90`). The two ignored engine tests run through
-`tools/host-engine-check.sh`. Device results belong to the owner and are recorded in
+still builds (`docs/nuvio/AGENTS.md`, "Verification and device work"). The two ignored engine tests need a loopback seeder fixture (see `TORRENT-ENGINE.md` §8).
+Device results belong to the owner and are recorded in
 `VALIDATION.md`, `MERGE-AUDIT.md` and `HANDOFF.md`; this document does not add a device claim.
 
 ## 14. What the shim deliberately does not do

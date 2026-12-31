@@ -395,6 +395,12 @@ pub struct MetadataImage {
     url: String,
 }
 
+#[derive(Deserialize, Default)]
+pub struct ExternalGuid {
+    #[serde(default, deserialize_with = "de_str")]
+    pub id: String,
+}
+
 /// The movie/show/season/episode item. Missing fields default (Plex omits optionals).
 #[derive(Deserialize, Default)]
 pub struct Metadata {
@@ -443,6 +449,8 @@ pub struct Metadata {
     /// `shim_release::FIELD`): `theaters`, `coming YYYY-MM-DD` or `coming`. Empty everywhere else.
     #[serde(rename = "plynuvioRelease", default, deserialize_with = "de_str")]
     pub plynuvio_release: String,
+    #[serde(rename = "Guid", default, deserialize_with = "de_vec")]
+    pub guids: Vec<ExternalGuid>,
     #[serde(default)]
     pub title: String,
     /// PMS's edition label, kept separate from the title (e.g. Director's Cut).

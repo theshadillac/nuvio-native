@@ -146,24 +146,14 @@ and 6 for a 2026 movie instead of 433 and 54; the live picker showed **Torrentio
 2026 movie. Every source is still a torrent/magnet,
 and the shim deliberately drops all torrent
 and magnet streams when `p2p_enabled` is false (`shim_media::playable_url` / `rank`). A plain host
-build has no `libsbengine.so` in `pkg/`, so the Streams pill correctly says "No playable streams
-found" — that is the engine gate, not a missing addon.
+build does not start the (compiled-in, seedpipe) engine — the facade's host posture — so the
+Streams pill correctly says "No playable streams found" for torrent-only addons. That is the
+engine gate, not a missing addon.
 
-Stage the already-built HOST engine to exercise the picker:
-
-```sh
-python3 tools/nuvio-sim.py --host-engine --keep --trigger detail=10005
-```
-
-`--host-engine` makes a private app dir of symlinks to `pkg/` plus
-`build/sbengine-host/libsbengine.so`; the ARM library `make deploy` ships is untouched. The detail
-pill then shows a bounded **Torrentio** source count for a Cinemeta movie, and pressing an episode
-still (`detail.episodes.still.0` on a show page) opens the same picker carrying that episode's
-ratingKey. Build the host engine with `tools/host-engine-check.sh --build-only` if
-`build/sbengine-host/libsbengine.so` is missing.
-
-Listing sources is hermetic — it is an addon HTTP read. **Picking a source is not**: it opens the
-real engine against public peers. Do not press a source row unless that is intended.
+`--host-engine` no longer stages a `.so` (seedpipe is compiled in); it arms the `nuvioengine`
+trigger so that host boot starts the engine before the shim reads its P2P setting. That lets a
+host scene exercise the P2P gate and list torrent-marker rows without downloading payload. The
+TV loop remains the device proof path.
 
 ## What this does NOT prove
 
@@ -242,10 +232,21 @@ plane or device frame rate.
 - `tests/nuvio-public-addons.json` — tracked public addon URLs.
 - `tools/nuvio-sim.py` — the one-command agent driver.
 - `tools/nuvio-sim-scenes.py` — host-first runner for the generated fork and upstream scene sets.
+  `--gate` is what `make check-scenes` runs: the behavior scenes whose evidence is a log line or an
+  a11y id, without the host engine, the fixture MP4 or an fps floor, so it is decidable on any
+  checkout that can build the simulator.
 - `tools/nuvio-fixture-addon.py` — loopback Stremio addon for checks that need a real ratingKey
   (subtitles drill-down, clear logo, resume, trailers); see `tests/nuvio-fork-scenes.json`. `--link-fault
   '^/stream/@attempts=1,kind=503,min_start=0'` fails the first stream fan-out per item so the
   detail picker's Retry row can be driven end to end (`fork-streams-retry` in the fork scenes).
-  Stremio paths have no page start, so `min_start` must be 0.
-- `Makefile` — `sim-nuvio` / `sim-nuvio-linux` targets (fork-marked).
+  Stremio paths have no page start, so `min_start` must be 0. `--trailer <ytId>` (repeatable) puts
+  that id in every item's meta `trailer_streams`, which is how the age-gate search fallback is
+  driven on the host: name ids YouTube refuses anonymously and the resolve walk has to search.
+- `Makefile` — `sim-nuvio` / `sim-nuvio-linux` targets (fork-marked). `make check-scenes` is
+  fork-owned and drives the `--gate` subset of `tests/nuvio-fork-scenes.json`.
+- `/tmp/plxnative-nuvioaccount[=<name>]` — the seed that makes a per-profile Settings scene
+  possible: a sealed boot has no account, and Playback's rows are the seated profile's own picks,
+  so without a seat the page is read-only and the Audio Conversion picker cannot open. The seed is
+  memory-only (no session row, no account request; the shim's own account stays signed out) and is
+  read by `src/dev/scenarios.rs` + the boot arm in `src/app/boot.rs`.
 - `docs/nuvio/MERGE-AUDIT.md` — exact upstream surface for this feature.

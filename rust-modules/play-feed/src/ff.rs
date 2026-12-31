@@ -19,7 +19,18 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 pub use plx_media_codecs::ffi::*;
 
-fn audio_declaration_mismatch(declared: u8, actual: u8, ac3_encode: bool) -> bool {
+#[path = "receiver.rs"]
+pub(crate) mod receiver;
+#[path = "receiver_carrier.rs"]
+pub(crate) mod receiver_carrier;
+
+// Fork Nuvio: both exemptions ride this check — the AC-3 encode lane and upstream's HBR carrier.
+fn audio_declaration_mismatch(declared: u8, actual: u8, ac3_encode: bool, hbr_carrier: bool) -> bool {
+    // HBR receiver passthrough intentionally declares `"AC3 PLUS"` (code 2) as the timing carrier
+    // for DTS-HD / TrueHD; PCM (code 5) describes decoded output for a compressed input.
+    if hbr_carrier {
+        return false;
+    }
     // PCM describes decoded output; the container still carries the compressed input.
     // Fork Nuvio: so does an AC-3 declaration on the encode lane — the app encodes the
     // source itself, so declaring AC-3 over a DTS container is the design, not a lie.
@@ -30,14 +41,17 @@ fn audio_declaration_mismatch(declared: u8, actual: u8, ac3_encode: bool) -> boo
 fn pcm_output_does_not_mismatch_the_compressed_source() {
     for codec in ["ac3", "eac3", "aac", "dts"] {
         let actual = crate::audio_payload_codec(codec).unwrap().1;
-        assert!(!audio_declaration_mismatch(5, actual, false), "{codec} is decoded before PCM is fed");
-        assert!(!audio_declaration_mismatch(actual, actual, false));
+        assert!(!audio_declaration_mismatch(5, actual, false, false), "{codec} is decoded before PCM is fed");
+        assert!(!audio_declaration_mismatch(actual, actual, false, false));
     }
-    assert!(audio_declaration_mismatch(2, 3, false));
-    assert!(!audio_declaration_mismatch(0, 3, false));
+    assert!(audio_declaration_mismatch(2, 3, false, false));
+    assert!(!audio_declaration_mismatch(0, 3, false, false));
     // Fork Nuvio: AC-3 declared over a DTS source mismatches only off the encode lane.
-    assert!(audio_declaration_mismatch(1, 4, false));
-    assert!(!audio_declaration_mismatch(1, 4, true), "the encode lane declares its own output");
+    assert!(audio_declaration_mismatch(1, 4, false, false));
+    assert!(!audio_declaration_mismatch(1, 4, true, false), "the encode lane declares its own output");
+    assert!(audio_declaration_mismatch(2, 4, false, false));
+    assert!(!audio_declaration_mismatch(2, 4, false, true), "HBR AC3 PLUS carrier matches DTS-HD");
+    assert!(!audio_declaration_mismatch(2, 0, false, true), "HBR AC3 PLUS carrier matches TrueHD");
 }
 
 /// Captured by the media composition and moved into one demux worker. Authorization is checked
@@ -88,10 +102,9 @@ pub fn set_pcm_out(f: Option<crate::ff_pcm::PcmOut>, lossy: bool) {
     });
     PCM_OUT.store(v, Ordering::Relaxed);
 }
-fn pcm_lossy() -> bool {
+pub(crate) fn pcm_lossy() -> bool {
     PCM_OUT.load(Ordering::Relaxed) & PCM_LOSSY_BIT != 0
 }
-
 // Fork Nuvio: the Load declared AC-3 for audio the app encodes itself (the route's AC-3
 // encode lane, Audio Conversion = AC-3 5.1), so a lossy stream is the app's to decode AND
 // encode here, never native and never the stereo PCM lane. Set beside `set_pcm_out` at the
@@ -103,7 +116,7 @@ pub fn set_ac3_encode(on: bool) {
 fn ac3_encode() -> bool {
     AC3_ENCODE.load(Ordering::Relaxed)
 }
-fn pcm_out() -> Option<crate::ff_pcm::PcmOut> {
+pub(crate) fn pcm_out() -> Option<crate::ff_pcm::PcmOut> {
     let v = PCM_OUT.load(Ordering::Relaxed);
     (v != 0).then(|| crate::ff_pcm::PcmOut {
         channels: (v & 0xff) as u32,
@@ -111,6 +124,59 @@ fn pcm_out() -> Option<crate::ff_pcm::PcmOut> {
         rate: ((v >> 16) & 0xffff) as u32,
         source_rate: (v >> PCM_SOURCE_SHIFT) as u32,
     })
+}
+
+/// Receiver passthrough lane for the current Load.
+static RECEIVER_MODE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+const RECEIVER_STANDARD: u8 = 0;
+const RECEIVER_DTS_CORE: u8 = 1;
+const RECEIVER_HBR_DTS: u8 = 2;
+const RECEIVER_HBR_TRUEHD: u8 = 3;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ReceiverMode {
+    Standard,
+    DtsCore,
+    HbrDts,
+    HbrTrueHd,
+}
+
+impl ReceiverMode {
+    pub(crate) const fn is_passthrough(self) -> bool {
+        !matches!(self, Self::Standard)
+    }
+
+    pub(crate) const fn is_dts_core(self) -> bool {
+        matches!(self, Self::DtsCore)
+    }
+
+    pub(crate) const fn is_hbr(self) -> bool {
+        matches!(self, Self::HbrDts | Self::HbrTrueHd)
+    }
+}
+
+/// Set by `start_bufferfeed` beside the Load, before the demuxer is spawned.
+pub fn set_receiver_plan(plan: &plx_playback_contract::feed::ReceiverAudioPlan) {
+    let v = match plan {
+        plx_playback_contract::feed::ReceiverAudioPlan::Standard => RECEIVER_STANDARD,
+        plx_playback_contract::feed::ReceiverAudioPlan::DtsCore { .. } => RECEIVER_DTS_CORE,
+        plx_playback_contract::feed::ReceiverAudioPlan::HbrDts { .. } => RECEIVER_HBR_DTS,
+        plx_playback_contract::feed::ReceiverAudioPlan::HbrTrueHd { .. } => RECEIVER_HBR_TRUEHD,
+    };
+    RECEIVER_MODE.store(v, Ordering::Relaxed);
+}
+
+pub(crate) fn receiver_mode() -> ReceiverMode {
+    match RECEIVER_MODE.load(Ordering::Relaxed) {
+        RECEIVER_DTS_CORE => ReceiverMode::DtsCore,
+        RECEIVER_HBR_DTS => ReceiverMode::HbrDts,
+        RECEIVER_HBR_TRUEHD => ReceiverMode::HbrTrueHd,
+        _ => ReceiverMode::Standard,
+    }
+}
+
+pub(crate) fn receiver_is_dts_core() -> bool {
+    receiver_mode().is_dts_core()
 }
 
 /// PURE: read an [`AVDOVIDecoderConfigurationRecord`] out of the raw side-data bytes.
@@ -542,6 +608,9 @@ pub struct HlsNet {
     /// playlist): the stream state one segment leaves for the next. Rides here because this is the
     /// one value every segment fetch of the session is lent.
     pub carry: Option<SegmentCarry>,
+    /// Fork Nuvio: CMAF/fMP4 initialization-segment bytes, keyed by origin+path, fetched once per
+    /// session.
+    pub maps: std::collections::HashMap<String, Arc<Vec<u8>>>,
 }
 
 /// What a Live TV segment hands the next one of the SAME playlist. A recording is the tuner's
@@ -1975,11 +2044,16 @@ pub extern "C" fn read_cb(op: *mut c_void, dst: *mut u8, n: c_int) -> c_int {
                     let cut = cs
                         .body_failure()
                         .is_some_and(|f| matches!(f.rc, 18 | 55 | 56 | 92));
-                    // An unsized body is a progressive transcode (`start.mkv`): PMS answers a
-                    // Range with 200 and starts another transcoder on the same session (#1329).
-                    // Mark the heal failed without sending the GET; the player stops the session
-                    // the reopen would have restarted.
-                    if direct_play && unsized_reopen_refused(s.size, cut) {
+                    // A known length, still inside it. An unsized body is a progressive transcode
+                    // (`start.mkv`): PMS answers a Range with 200 and starts another transcoder on
+                    // the same session (#1329). The socket arm already refuses that cut
+                    // (`may_heal_at_offset`). Mark the heal failed without sending the GET; the
+                    // player stops the session the reopen would have restarted.
+                    if direct_play && cut && curl_cut_may_reopen(s.size, s.off) && s.heal.take(s.off) {
+                        if cs.seek(s.off) {
+                            continue;
+                        }
+                    } else if direct_play && unsized_reopen_refused(s.size, cut) {
                         cs.note_reopen_unsent(s.off);
                     }
                 }
@@ -3475,6 +3549,111 @@ pub unsafe fn packet_to_annexb(
 
 static DIAG_FIRST: AtomicBool = AtomicBool::new(true);
 
+/// Open-time gate for receiver passthrough: verifies the demuxed audio codec, playback rate,
+/// and (when known, `>= 0`) FFmpeg `AV_PROFILE_DTS_HD_*` profile.
+fn receiver_open_ok(
+    mode: ReceiverMode,
+    codec_name: &str,
+    codec_profile: c_int,
+    speed_permille: i32,
+) -> Result<(), &'static str> {
+    if !mode.is_passthrough() {
+        return Ok(());
+    }
+    if speed_permille != crate::shared::RATE_NORMAL {
+        return Err("receiver passthrough requires 1x playback rate");
+    }
+    match mode {
+        ReceiverMode::Standard => Ok(()),
+        ReceiverMode::DtsCore => {
+            if codec_name == "dts" {
+                Ok(())
+            } else {
+                Err("receiver DTS core requires a DTS audio stream")
+            }
+        }
+        ReceiverMode::HbrDts => {
+            if codec_name != "dts" {
+                return Err("receiver HBR DTS requires a DTS audio stream");
+            }
+            // Bundled FFmpeg has no dca parser so codecpar.profile is often AV_PROFILE_UNKNOWN
+            // (-99); consult it only when >= 0 (FFmpeg 9.1 AV_PROFILE_DTS_HD_HRA=50, MA=60,
+            // MA_X=61, MA_X_IMAX=62). Packet bytes still verify the EXSS syncword.
+            if codec_profile >= 0 && !matches!(codec_profile, 50 | 60 | 61 | 62) {
+                return Err("DTS track profile is core-only, not DTS-HD");
+            }
+            Ok(())
+        }
+        ReceiverMode::HbrTrueHd => {
+            if codec_name == "truehd" {
+                Ok(())
+            } else {
+                Err("receiver HBR TrueHD requires a TrueHD audio stream")
+            }
+        }
+    }
+}
+
+/// Open-time gate for receiver DTS 5.1 core passthrough: requires an actual DTS audio track
+/// running at 1x speed; any other codec or playback speed fails with `ReceiverPackRefused`.
+#[cfg(test)]
+fn receiver_dts_core_open_ok(codec_name: &str, speed_permille: i32) -> bool {
+    receiver_open_ok(ReceiverMode::DtsCore, codec_name, -99, speed_permille).is_ok()
+}
+
+/// Pack a single demuxed DTS audio access unit into an IEC 61937 Type-11 burst for receiver
+/// passthrough (stripping any DTS-HD extension via [`dts_core_packet`]).
+pub(crate) fn pack_receiver_dts_core_packet(
+    raw: &[u8],
+    forced_refusal: bool,
+) -> Result<Vec<u8>, &'static str> {
+    if forced_refusal {
+        return Err("ff: receiver DTS core packing refused (devtrigger)");
+    }
+    dts_core_packet(raw)
+        .as_deref()
+        .and_then(receiver::dts_iec61937)
+        .ok_or("ff: receiver DTS core packing refused — missing or unsupported 48 kHz core")
+}
+
+/// Pack one demuxed DTS-HD packet into HBR carrier chunks, verifying the EXSS substream syncword
+/// (`0x64 0x58 0x20 0x25`) on the first packet so a core-only track mislabelled by PMS fails with
+/// `ReceiverPackRefused` and withdraws HBR to the regular audio path (#1784).
+pub(crate) fn pack_receiver_hbr_dts_packet(
+    packer: &mut receiver::DtsHd,
+    exss_verified: &mut bool,
+    raw: &[u8],
+    pts: i64,
+    forced_refusal: bool,
+) -> Result<Vec<(i64, Vec<u8>)>, &'static str> {
+    if forced_refusal {
+        return Err("ff: receiver HBR DTS packing refused (devtrigger)");
+    }
+    let core = dts_core_packet(raw)
+        .ok_or("ff: receiver HBR DTS refused — missing or unsupported DTS core")?;
+    if !*exss_verified {
+        if !receiver::dts_has_exss(raw, core.len()) {
+            return Err("ff: receiver HBR DTS refused — no DTS-HD EXSS substream after core");
+        }
+        *exss_verified = true;
+    }
+    packer.push(raw, &core, pts)
+}
+
+/// Pack one demuxed TrueHD access unit into HBR MAT carrier chunks; any error returns a typed
+/// `ReceiverPackRefused` message (never `DtsCoreMissing`).
+pub(crate) fn pack_receiver_hbr_truehd_packet(
+    packer: &mut receiver::Mat,
+    raw: &[u8],
+    pts: i64,
+    forced_refusal: bool,
+) -> Result<Vec<(i64, Vec<u8>)>, &'static str> {
+    if forced_refusal {
+        return Err("ff: receiver HBR TrueHD MAT packing refused (devtrigger)");
+    }
+    packer.au(raw, pts)
+}
+
 /// Extract one DTS core access unit, dropping the DTS-HD extension substream. Matroska and
 /// MOV demux return the complete packet; our bundled FFmpeg 9.0 has neither the dca parser nor
 /// dca_core BSF enabled. The core size is the 14-bit FSIZE + 1 from its normalized header
@@ -3598,6 +3777,30 @@ mod dts_core_tests {
         invalid[6] = 0;
         invalid[7] = 0;
         assert!(dts_core_packet(&invalid).is_none());
+    }
+
+    #[test]
+    fn receiver_dts_core_packet_packing_handles_core_hd_and_refusals() {
+        assert!(super::receiver_dts_core_open_ok("dts", crate::shared::RATE_NORMAL));
+        assert!(!super::receiver_dts_core_open_ok("ac3", crate::shared::RATE_NORMAL));
+        assert!(!super::receiver_dts_core_open_ok("dts", 1250));
+
+        let frame = include_bytes!("../../../tests/fixtures/dts-core-frame.dts");
+        let burst = super::pack_receiver_dts_core_packet(frame, false).expect("valid 48 kHz core");
+        assert_eq!(burst.len(), 2048);
+        assert_eq!(&burst[..6], &[0x72, 0xF8, 0x1F, 0x4E, 0x0B, 0x00]);
+        let pd = u16::from_le_bytes([burst[6], burst[7]]);
+        assert_eq!(pd as usize, frame.len() * 8);
+
+        let mut hd = frame.to_vec();
+        hd.extend_from_slice(&[0x64, 0x58, 0x20, 0x25, 0x11, 0x22, 0x33, 0x44]);
+        let hd_burst = super::pack_receiver_dts_core_packet(&hd, false)
+            .expect("DTS-HD core extracted and packed");
+        assert_eq!(hd_burst, burst, "HD extension must be stripped before IEC 61937 packing");
+
+        assert!(super::pack_receiver_dts_core_packet(frame, true).is_err(), "devtrigger refusal");
+        assert!(super::pack_receiver_dts_core_packet(&[0x64, 0x58, 0x20, 0x25], false).is_err());
+        assert!(super::pack_receiver_dts_core_packet(&frame[..frame.len() - 1], false).is_err());
     }
 
     #[test]
@@ -4423,6 +4626,65 @@ fn hls_fetch_text(
         .map_err(|_| HlsExit::Failed("playlist is not UTF-8"))
 }
 
+/// Fork Nuvio: fetch a CMAF/fMP4 initialization segment once per HLS session (bounded), reusing
+/// the same transport slot as playlists and media segments. It returns before any media segment
+/// open, so the plaintext socket is free; the bytes are then prepended to every media segment
+/// from that map.
+fn hls_fetch_init(
+    resource: &crate::hls::Resource,
+    auth: &crate::hls::InheritedAuth,
+    aq: *mut AuQueue,
+    net: &mut HlsNet,
+    cap: usize,
+) -> Result<Arc<Vec<u8>>, HlsExit> {
+    let key = format!("{}{}", resource.origin.base(), resource.path);
+    if let Some(bytes) = net.maps.get(&key) {
+        return Ok(Arc::clone(bytes));
+    }
+    let request_path = auth
+        .request_path(resource)
+        .map_err(|_| HlsExit::Failed("HLS init segment credential rejected"))?;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let (mut src, size, _landed) = hls_open_source(
+        resource,
+        &request_path,
+        aq,
+        net,
+        Some(deadline),
+        &mut plx_base::checkpoint::NoCheckpoint,
+    )
+    .map_err(|error| match error {
+        HlsExit::Aborted => HlsExit::Aborted,
+        _ => HlsExit::Failed("HLS init segment open failed"),
+    })?;
+    if size > cap as i64 {
+        return Err(HlsExit::Failed("HLS init segment exceeds size cap"));
+    }
+    let mut body = Vec::with_capacity(if size > 0 { size as usize } else { 4096 });
+    let mut chunk = [0u8; 16 * 1024];
+    loop {
+        let n = hls_source_read(&mut src, aq, &mut chunk, Some(deadline), net.observer.as_ref())
+            .map_err(|error| match error {
+                HlsExit::Aborted => HlsExit::Aborted,
+                _ => HlsExit::Failed("HLS init segment fetch failed"),
+            })?;
+        if n == 0 {
+            break;
+        }
+        if body.len().saturating_add(n) > cap {
+            return Err(HlsExit::Failed("HLS init segment exceeds size cap"));
+        }
+        body.extend_from_slice(&chunk[..n]);
+    }
+    if !hls_body_complete(size, body.len() as i64) {
+        return Err(HlsExit::Failed("HLS init segment body ended before Content-Length"));
+    }
+    hls_recycle_src(src, net);
+    let bytes = Arc::new(body);
+    net.maps.insert(key, Arc::clone(&bytes));
+    Ok(bytes)
+}
+
 /// Sleep `duration` (never past `absolute_deadline`) in 50 ms slices, consulting `checkpoint` as
 /// its `next_check` falls due. A recheck never moves the wait's end; a stop returns
 /// [`UNLATCHED_STOP`], which a caller with a runtime replaces with the reason it latched.
@@ -4504,6 +4766,26 @@ impl Drop for HlsInput {
 /// is also why the stream index is written `#0` rather than the discovered one: it is the video
 /// stream, and every consumer of that field treats it that way.
 static HLS_LAST_VIDEO: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(u64::MAX);
+static HLS_LAST_AUDIO: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(u64::MAX);
+
+unsafe fn log_hls_audio_change(acp: *const AVCodecParameters, adts: Option<(u8, u8)>) {
+    let (id, hz) = ((*acp).codec_id, (*acp).sample_rate);
+    let (fi, ch) = match adts {
+        Some((fi, ch)) => (i32::from(fi), i32::from(ch)),
+        None => (-1, (*acp).ch_layout.nb_channels),
+    };
+    let key = ((id as u64 & 0xffff) << 48)
+        | ((hz as u64 & 0xff_ffff) << 24)
+        | (((fi as u8) as u64) << 16)
+        | (ch as u64 & 0xffff);
+    if HLS_LAST_AUDIO.swap(key, Ordering::Relaxed) == key {
+        return;
+    }
+    let cname = std::ffi::CStr::from_ptr(avcodec_get_name(id)).to_string_lossy();
+    plx_base::eventlog::log(&format!(
+        "ff: hls audio codec={cname} rate={hz} freq_idx={fi} ch={ch}"
+    ));
+}
 
 unsafe fn log_hls_video_change(fmt: *mut AVFormatContext, duration_ns: i64) {
     let streams = (*fmt).streams;
@@ -4549,9 +4831,23 @@ unsafe fn hls_input(
     transport_watchdog: TransportWatchdog,
     mut acquisition: AcquisitionRuntime,
     net: &HlsNet,
+    prefix: Option<&[u8]>,
 ) -> Result<HlsInput, HlsExit> {
     let request_started = acquisition.request_started();
     acquisition.enter(Phase::Body);
+    // Fork Nuvio: prepend the CMAF/fMP4 init segment through the AVIO's prefix buffer.
+    let prefix_len = prefix.map_or(0usize, |bytes| bytes.len());
+    // The fMP4 init segment is served through the AVIO's prefix buffer in front of the media
+    // segment body; the declared size includes it so short-body detection stays exact.
+    let size = if prefix_len > 0 && size >= 0 {
+        size.saturating_add(prefix_len as i64)
+    } else {
+        size
+    };
+    let mut bounce = Vec::with_capacity(prefix_len);
+    if let Some(bytes) = prefix {
+        bounce.extend_from_slice(bytes);
+    }
     let mut input = HlsInput {
         state: Box::new(AvioState {
             src,
@@ -4568,7 +4864,8 @@ unsafe fn hls_input(
             reserve_deadline,
             transport_watchdog: Some(transport_watchdog),
             acquisition: Some(acquisition),
-            bounce: Vec::new(),
+            // Fork Nuvio: `bounce` now starts with any CMAF/fMP4 init segment prefix.
+            bounce,
             bounce_pos: 0,
             parked_at_end: false,
             body_silence: BODY_SILENCE,
@@ -4765,6 +5062,7 @@ pub struct HlsSegmentOutput {
     pub transfer: SegmentTransfer,
     pub video_width: i32,
     pub video_height: i32,
+    pub audio_rate_hz: i32,
     pub video_tail_ns: i64,
     pub audio_tail_ns: Option<i64>,
     pub video_pts_dropped: usize,
@@ -4807,6 +5105,13 @@ pub unsafe fn hls_demux_segment(
     let path = auth
         .request_path(&segment.resource)
         .map_err(|_| HlsExit::Failed("segment credential rejected"))?;
+    // Fork Nuvio: fetch the init segment (if this is CMAF/fMP4) before the media segment takes
+    // the transport slot. Its bytes are cached on the HlsNet for the whole session.
+    let init_prefix = match &segment.init {
+        Some(map) => Some(hls_fetch_init(&map.resource, auth, aq, net, 8 * 1024 * 1024)?),
+        None => None,
+    };
+    let init_len = init_prefix.as_ref().map_or(0usize, |bytes| bytes.len());
     let scope = carry_scope(segment).to_owned();
     let live = net.carry.is_some();
     let carried = net
@@ -4942,7 +5247,18 @@ pub unsafe fn hls_demux_segment(
         }
     };
     let body_started = std::time::Instant::now();
-    let mut input = hls_input(src, net.observer.clone(), size, aq, reserve_deadline, transport_watchdog, runtime, net)?;
+    // Fork Nuvio: hand the fMP4 init prefix to the AVIO input alongside the media segment.
+    let mut input = hls_input(
+        src,
+        net.observer.clone(),
+        size,
+        aq,
+        reserve_deadline,
+        transport_watchdog,
+        runtime,
+        net,
+        init_prefix.as_ref().map(|bytes| bytes.as_slice()),
+    )?;
     let probe_done = std::time::Instant::now();
     let streams = (*input.fmt).streams;
     let vi = av_find_best_stream(
@@ -4981,6 +5297,21 @@ pub unsafe fn hls_demux_segment(
     if !plx_playback_contract::demux::hls_accepts_codecs(&vcodec, None) {
         return Err(HlsExit::Failed("HLS segment video codec is not supported"));
     }
+    // Fork Nuvio: CMAF/fMP4 media packets are length-prefixed with avcC/hvcC extradata in the
+    // init segment; MPEG-TS packets carry Annex-B start codes. Decide once, never per packet.
+    let v_extradata: &[u8] = if (*vcp).extradata.is_null() || (*vcp).extradata_size <= 0 {
+        &[]
+    } else {
+        std::slice::from_raw_parts((*vcp).extradata, (*vcp).extradata_size as usize)
+    };
+    let fmp4_framing = segment.init.is_some()
+        || NalInput::of_extradata(v_extradata) == NalInput::LengthPrefixed;
+    let (fmp4_params, fmp4_nal_len) = if fmp4_framing {
+        parse_extradata((*vcp).extradata, (*vcp).extradata_size.max(0) as usize, is_hevc)
+    } else {
+        (Vec::new(), 4)
+    };
+    let mut dv_area = DvActiveArea::new((*vcp).width, (*vcp).height);
     // Fork Nuvio: HEVC and AC-3/E-AC-3 are as playable through this reader as they are on the
     // progressive path; only AAC needs ADTS reframing, the other two arrive as whole frames.
     let (aac_adts, audio_codec, audio_rate) = if ai >= 0 {
@@ -4998,8 +5329,10 @@ pub unsafe fn hls_demux_segment(
             return Err(HlsExit::Failed("HLS segment audio codec is not supported"));
         }
         let aac = acodec.eq_ignore_ascii_case("aac");
+        let adts = aac.then(|| adts_params(acp)).flatten();
+        log_hls_audio_change(acp, adts);
         (
-            aac.then(|| adts_params(acp)).flatten(),
+            adts,
             acodec.into_owned(),
             (*acp).sample_rate,
         )
@@ -5071,7 +5404,21 @@ pub unsafe fn hls_demux_segment(
             };
             let raw_pkt =
                 std::slice::from_raw_parts((*input.pkt).data, (*input.pkt).size.max(0) as usize);
-            let is_key = if is_hevc {
+            // Fork Nuvio: fMP4 NALs are length-prefixed; convert them to Annex-B before framing.
+            let is_key = if fmp4_framing {
+                packet_to_annexb(
+                    (*input.pkt).data,
+                    (*input.pkt).size.max(0) as usize,
+                    fmp4_nal_len,
+                    is_hevc,
+                    false,
+                    &mut dv_area,
+                    (*input.pkt).flags & AV_PKT_FLAG_KEY != 0,
+                    &fmp4_params,
+                    &mut aubuf,
+                )
+                .is_key()
+            } else if is_hevc {
                 annexb_hevc_access_unit(raw_pkt, &mut params.hevc, &mut aubuf)
                     .map_err(HlsExit::Failed)?
             } else {
@@ -5217,7 +5564,8 @@ pub unsafe fn hls_demux_segment(
         .map(|at| at.duration_since(request_started).as_millis())
         .unwrap_or_default();
     let transfer = SegmentTransfer {
-        bytes: input.state.body_bytes,
+        // Fork Nuvio: the init prefix is not media-body bytes; report the segment body transferred.
+        bytes: input.state.body_bytes.saturating_sub(init_len as u64),
         active_us: input.state.body_active_us,
         total_us: request_started.elapsed().as_micros().max(1) as u64,
         audio_expected: ai >= 0 && FEED_AUDIO.load(Ordering::Relaxed),
@@ -5260,6 +5608,7 @@ pub unsafe fn hls_demux_segment(
         transfer,
         video_width,
         video_height,
+        audio_rate_hz: audio_rate,
         video_tail_ns,
         audio_tail_ns,
         video_pts_dropped,
@@ -5289,6 +5638,7 @@ fn hls_feed_segment(
     // first video AU is accepted by the active queue; a rejected candidate and a failed first push
     // must remain invisible to the video-plane actuator.
     let mut raster_published = false;
+    let mut audio_rate_published = false;
     let mut parked = false;
     for au in &output.aus {
         let queue = if au.es == 1 { aq } else { aqa };
@@ -5324,6 +5674,10 @@ fn hls_feed_segment(
             PUSHED_ANY.store(true, Ordering::Relaxed);
             session.media().publish(DemuxEffect::VideoTailNs(au.pts_ns));
         } else {
+            if !audio_rate_published && output.audio_rate_hz > 0 {
+                session.media().publish(DemuxEffect::NativeAudioRate { hz: output.audio_rate_hz });
+                audio_rate_published = true;
+            }
             session.media().publish(DemuxEffect::AudioTailNs(au.pts_ns));
         }
     }
@@ -6630,6 +6984,7 @@ pub fn hls_stall_abort_outcome(
             transfer,
             video_width: 0,
             video_height: 0,
+            audio_rate_hz: 0,
             video_tail_ns: -1,
             audio_tail_ns: None,
             video_pts_dropped: 0,
@@ -6955,12 +7310,14 @@ fn hls_demux(
     // otherwise log nothing at all. Cleared here rather than on teardown: this is the one place
     // that runs exactly once per HLS demux, whatever ended the previous one.
     HLS_LAST_VIDEO.store(u64::MAX, Ordering::Relaxed);
+    HLS_LAST_AUDIO.store(u64::MAX, Ordering::Relaxed);
     if let Some(start) = abr.as_ref() {
         session.media().publish(DemuxEffect::AbrHlsStart {
             kbps: i64::from(start.initial_kbps()),
         });
     }
-    let mut net = HlsNet { hs, curl: None, range: transport.range, credential_gate: transport.credential_gate, observer: session.observer(), carry: None };
+    // Fork Nuvio: per-session CMAF/fMP4 init-map cache.
+    let mut net = HlsNet { hs, curl: None, range: transport.range, credential_gate: transport.credential_gate, observer: session.observer(), carry: None, maps: Default::default() };
     let mut cursor = hls_cursor_open(origin, path, aq, &mut net, true, None)?;
     if abr.is_some() {
         session.media().publish(DemuxEffect::AbrHlsDeclared {
@@ -7992,12 +8349,53 @@ pub fn demux(
                 } else {
                     None
                 };
+                // Playback speed: this session's Load declared PCM, so the audio must be decoded,
+                // stretched and fed as PCM. A stream with no bundled decoder cannot honour it — the
+                // engine refused the speed at Load (`player::session_rate`), so this is a guard.
+                let speed_permille = session.clock().applied_rate_permille();
+                let receiver_mode = receiver_mode();
+                if receiver_mode.is_passthrough() && ai >= 0 && FEED_AUDIO.load(Ordering::Relaxed) {
+                    let acp = stream_codecpar(*streams.add(ai as usize));
+                    let name_ptr = avcodec_get_name((*acp).codec_id);
+                    let name: std::borrow::Cow<'_, str> = if name_ptr.is_null() {
+                        std::borrow::Cow::Borrowed("")
+                    } else {
+                        std::ffi::CStr::from_ptr(name_ptr).to_string_lossy()
+                    };
+                    if let Err(why) = receiver_open_ok(receiver_mode, name.as_ref(), (*acp).profile, speed_permille) {
+                        session.media().record(&format!(
+                            "ff: receiver passthrough ({receiver_mode:?}) refused — {why} (codec={name} profile={} rate={speed_permille})",
+                            (*acp).profile
+                        ));
+                        session.media().publish(DemuxEffect::FailFault(DemuxFault::ReceiverPackRefused));
+                        session.media().publish(DemuxEffect::IoFailed);
+                        avformat_close_input(&mut fmt);
+                        free_avio(avio);
+                        break;
+                    }
+                    match receiver_mode {
+                        ReceiverMode::DtsCore => {
+                            session.media().record("ff: receiver DTS core IEC 61937 packing on (DTS-HD extensions discarded)");
+                        }
+                        ReceiverMode::HbrDts => {
+                            session.media().record("ff: receiver HBR DTS-HD IEC 61937 packing on");
+                        }
+                        ReceiverMode::HbrTrueHd => {
+                            session.media().record("ff: receiver HBR TrueHD MAT IEC 61937 packing on");
+                        }
+                        ReceiverMode::Standard => {}
+                    }
+                }
+                let mut hbr_dts_packer = (receiver_mode == ReceiverMode::HbrDts).then(receiver::DtsHd::default);
+                let mut hbr_dts_exss_verified = false;
+                let mut hbr_truehd_packer = (receiver_mode == ReceiverMode::HbrTrueHd).then(receiver::Mat::default);
                 // Native DTS: the set's own decoder takes the core. Not when the Load declared the lossy PCM,
-                // which is the app decoding DTS itself (`pcm_dec` below, `Caps::app_decodes_lossy_track`).
+                // which is the app decoding DTS itself (`pcm_dec` below, `Caps::app_decodes_lossy_track`),
+                // and not when receiver passthrough owns the lane.
                 // Fork Nuvio: avcodec_get_name can return NULL for an unnamed id, and
                 // CStr::from_ptr(NULL) is UB; a nameless track is not DTS, so this wanted-codec
                 // test fails closed without synthesising a name it could match.
-                let dts_audio = ai >= 0 && !pcm_lossy() && !ac3_encode() && { // Fork Nuvio: the AC-3 encode lane decodes DTS in the app too, never native
+                let dts_audio = ai >= 0 && !pcm_lossy() && !ac3_encode() && !receiver_mode.is_passthrough() && { // Fork Nuvio: the AC-3 encode lane decodes DTS in the app too, never native
                     let name_ptr = avcodec_get_name(
                         (*stream_codecpar(*streams.add(ai as usize))).codec_id
                     );
@@ -8007,16 +8405,12 @@ pub fn demux(
                 if dts_audio {
                     session.media().record("ff: DTS core extraction on (DTS-HD extensions discarded)");
                 }
-                // Playback speed: this session's Load declared PCM, so the audio must be decoded,
-                // stretched and fed as PCM. A stream with no bundled decoder cannot honour it — the
-                // engine refused the speed at Load (`player::session_rate`), so this is a guard.
-                let speed_permille = session.clock().applied_rate_permille();
                 // App-decoded audio (FLAC, ALAC, LPCM, and the lossy rows of `devcaps::APP_DECODED` the attempt decodes in the app): decode to the PCM the
                 // Load declared, or refuse the stream — the Load and the file must agree, or the
                 // panel plays the wrong pitch. Not at a speed: that session's Load declares the
                 // speed decoder's own PCM (`engine::app_pcm_for_rate`), `SpeedDecoder` below decodes
                 // it too, and the two must never both decode one stream.
-                let app_decoded = if ai >= 0 {
+                let app_decoded = if ai >= 0 && !receiver_mode.is_passthrough() {
                     // Fork Nuvio: avcodec_get_name can return NULL for an unnamed id, and
                     // CStr::from_ptr(NULL) is UB; "" matches no app-decoded entry, so a nameless
                     // track simply has no app decoder instead of synthesising a matchable name.
@@ -8040,7 +8434,7 @@ pub fn demux(
                 // PMS's `pcm`): refuse it the way an open refusal ends. Fed raw, the TV would play
                 // it as the declared S16/S32 — noise, with no error to recover from.
                 if ai >= 0 && pcm_load_feeds_raw(
-                    pcm_out().is_some(), FEED_AUDIO.load(Ordering::Relaxed), app_decoded.is_some(),
+                    pcm_out().is_some(), FEED_AUDIO.load(Ordering::Relaxed), app_decoded.is_some() || receiver_mode.is_dts_core(),
                 ) {
                     // Fork Nuvio: avcodec_get_name can return NULL for an unnamed id, and
                     // CStr::from_ptr(NULL) is UB; "unknown" keeps this refusal sentence readable,
@@ -8107,9 +8501,14 @@ pub fn demux(
                 // continuous clock; every other app-decoded codec keeps its source-derived pts.
                 let reframe_opus_pcm = app_decoded.as_deref() == Some("opus") && !ac3_encode(); // Fork Nuvio: the encode lane stamps from its encoder sample clock (anchored once on the first packet), so the sparse Opus pts never reach a later AU
                 let mut opus_clock = opus_reframe::OpusReframe::new();
+                let audio_rate_hz = if ai >= 0 {
+                    (*stream_codecpar(*streams.add(ai as usize))).sample_rate
+                } else {
+                    0
+                };
                 if let Some((fi, ch)) = aac_adts {
                     session.media().record(&format!(
-                        "ff: AAC → ADTS reframing on (freq_idx={fi} ch={ch})"
+                        "ff: AAC → ADTS reframing on (freq_idx={fi} ch={ch} rate={audio_rate_hz})"
                     ));
                 }
                 let mut speed_dec = if ai >= 0 && speed_permille != crate::shared::RATE_NORMAL {
@@ -8122,6 +8521,25 @@ pub fn demux(
                 } else {
                     None
                 };
+                if ai >= 0
+                    && native_rate_fed(
+                        FEED_AUDIO.load(Ordering::Relaxed),
+                        receiver_mode,
+                        dts_audio,
+                        pcm_dec.is_some(),
+                        speed_permille != crate::shared::RATE_NORMAL || speed_dec.is_some(),
+                    )
+                {
+                    session.media().publish(DemuxEffect::NativeAudioRate { hz: audio_rate_hz });
+                    if aac_adts.is_none() {
+                        let acp = stream_codecpar(*streams.add(ai as usize));
+                        let name = std::ffi::CStr::from_ptr(avcodec_get_name((*acp).codec_id))
+                            .to_string_lossy();
+                        session.media().record(&format!(
+                            "ff: native audio codec={name} rate={audio_rate_hz}"
+                        ));
+                    }
+                }
                 let dur = fmt_duration(fmt);
                 if dur > 0 {
                     session.media().publish(DemuxEffect::DurationNs(dur.saturating_mul(1000)));
@@ -8246,7 +8664,7 @@ pub fn demux(
                 // still gets its ProbeActual retry.
                 let enc_exempt = ac3_encode()
                     && plx_os::devcaps::app_decoded_by_ffmpeg_name(&a_name).map_or(false, |e| e.lossy);
-                let mismatch_a = audio_declaration_mismatch(declared_a, actual_a, enc_exempt);
+                let mismatch_a = audio_declaration_mismatch(declared_a, actual_a, enc_exempt, receiver_mode.is_hbr());
                 if mismatch_v || mismatch_a {
                     // The conditional probe's answer: what the file REALLY is, in the Load's own
                     // code space, for every axis that lied. The pump's one-shot retry reloads with
@@ -8290,6 +8708,7 @@ pub fn demux(
                         pcm_dec.is_some(),
                         speed_permille == crate::shared::RATE_NORMAL,
                         speed_dec.is_some(),
+                        receiver_mode,
                     ) {
                         let channels = u32::try_from((*acp).ch_layout.nb_channels).unwrap_or(0);
                         session.media().record(&format!(
@@ -8532,6 +8951,12 @@ pub fn demux(
                         // Fork Nuvio: a seek starts a new content timeline; the Opus AU clock
                         // must re-anchor at the next decoded block, not continue the old count.
                         opus_clock.reset();
+                        if let Some(packer) = hbr_dts_packer.as_mut() {
+                            *packer = receiver::DtsHd::default();
+                        }
+                        if let Some(packer) = hbr_truehd_packer.as_mut() {
+                            *packer = receiver::Mat::default();
+                        }
                         session.media().publish(DemuxEffect::FirstAudioPts(i64::MIN));
                     }
                     let r = av_read_frame(fmt, pkt);
@@ -8554,6 +8979,32 @@ pub fn demux(
                                     aqa_p, au.as_ptr(), au.len() as c_int, au_pts, 1, 2, audio_push_gate(aq_p, headroom.video_reach_ns()),
                                     || state.drain_wire(),
                                 );
+                            }
+                        }
+                        if reached_eof {
+                            let tail_chunks = if let Some(packer) = hbr_dts_packer.as_mut() {
+                                packer.finish()
+                            } else if let Some(packer) = hbr_truehd_packer.as_mut() {
+                                packer.finish()
+                            } else {
+                                Vec::new()
+                            };
+                            let gate = audio_push_gate(aq_p, headroom.video_reach_ns());
+                            for (chunk_pts, chunk) in tail_chunks {
+                                if crate::aq::aq_push_gated(
+                                    aqa_p,
+                                    chunk.as_ptr(),
+                                    chunk.len() as c_int,
+                                    chunk_pts,
+                                    1,
+                                    2,
+                                    gate,
+                                    || state.drain_wire(),
+                                ) != 0
+                                {
+                                    break;
+                                }
+                                session.media().publish(DemuxEffect::AudioTailNs(chunk_pts));
                             }
                         }
                         break;
@@ -8818,6 +9269,91 @@ pub fn demux(
                                     ),
                                 }
                             }
+                        } else if receiver_mode == ReceiverMode::DtsCore {
+                            let raw = std::slice::from_raw_parts((*pkt).data, (*pkt).size.max(0) as usize);
+                            #[cfg(feature = "devtriggers")]
+                            let forced_refusal = plx_base::devtrig::flag("receiverpackrefuse");
+                            #[cfg(not(feature = "devtriggers"))]
+                            let forced_refusal = false;
+                            let burst = match pack_receiver_dts_core_packet(raw, forced_refusal) {
+                                Ok(burst) => burst,
+                                Err(msg) => {
+                                    session.media().record(msg);
+                                    session.media().publish(DemuxEffect::FailFault(DemuxFault::ReceiverPackRefused));
+                                    session.media().publish(DemuxEffect::IoFailed);
+                                    av_packet_unref(pkt);
+                                    break;
+                                }
+                            };
+                            crate::aq::aq_push_gated(
+                                aqa_p, burst.as_ptr(), burst.len() as c_int, pts, 1, 2, gate,
+                                || state.drain_wire(),
+                            )
+                        } else if receiver_mode == ReceiverMode::HbrDts {
+                            let raw = std::slice::from_raw_parts((*pkt).data, (*pkt).size.max(0) as usize);
+                            #[cfg(feature = "devtriggers")]
+                            let forced_refusal = plx_base::devtrig::flag("receiverpackrefuse");
+                            #[cfg(not(feature = "devtriggers"))]
+                            let forced_refusal = false;
+                            let chunks = match pack_receiver_hbr_dts_packet(
+                                hbr_dts_packer.as_mut().expect("HbrDts packer initialized"),
+                                &mut hbr_dts_exss_verified,
+                                raw,
+                                pts,
+                                forced_refusal,
+                            ) {
+                                Ok(chunks) => chunks,
+                                Err(msg) => {
+                                    session.media().record(msg);
+                                    session.media().publish(DemuxEffect::FailFault(DemuxFault::ReceiverPackRefused));
+                                    session.media().publish(DemuxEffect::IoFailed);
+                                    av_packet_unref(pkt);
+                                    break;
+                                }
+                            };
+                            let mut push_rc = 0;
+                            for (chunk_pts, chunk) in chunks {
+                                push_rc = crate::aq::aq_push_gated(
+                                    aqa_p, chunk.as_ptr(), chunk.len() as c_int, chunk_pts, 1, 2, gate,
+                                    || state.drain_wire(),
+                                );
+                                if push_rc != 0 {
+                                    break;
+                                }
+                            }
+                            push_rc
+                        } else if receiver_mode == ReceiverMode::HbrTrueHd {
+                            let raw = std::slice::from_raw_parts((*pkt).data, (*pkt).size.max(0) as usize);
+                            #[cfg(feature = "devtriggers")]
+                            let forced_refusal = plx_base::devtrig::flag("receiverpackrefuse");
+                            #[cfg(not(feature = "devtriggers"))]
+                            let forced_refusal = false;
+                            let chunks = match pack_receiver_hbr_truehd_packet(
+                                hbr_truehd_packer.as_mut().expect("HbrTrueHd packer initialized"),
+                                raw,
+                                pts,
+                                forced_refusal,
+                            ) {
+                                Ok(chunks) => chunks,
+                                Err(msg) => {
+                                    session.media().record(msg);
+                                    session.media().publish(DemuxEffect::FailFault(DemuxFault::ReceiverPackRefused));
+                                    session.media().publish(DemuxEffect::IoFailed);
+                                    av_packet_unref(pkt);
+                                    break;
+                                }
+                            };
+                            let mut push_rc = 0;
+                            for (chunk_pts, chunk) in chunks {
+                                push_rc = crate::aq::aq_push_gated(
+                                    aqa_p, chunk.as_ptr(), chunk.len() as c_int, chunk_pts, 1, 2, gate,
+                                    || state.drain_wire(),
+                                );
+                                if push_rc != 0 {
+                                    break;
+                                }
+                            }
+                            push_rc
                         } else if dts_audio {
                             let raw = std::slice::from_raw_parts((*pkt).data, (*pkt).size.max(0) as usize);
                             let Some(core) = dts_core_packet(raw) else {
@@ -9177,7 +9713,8 @@ mod packet_framing_tests;
 mod hls_live_tests;
 
 /// Pure gate deciding whether a demuxed audio stream is natively fed to Starfish (`Opus` / `Dts`)
-/// rather than decoded to PCM by the app (`pcm_out` / `pcm_dec`) or time-stretched off 1x.
+/// rather than decoded to PCM by the app (`pcm_out` / `pcm_dec`), time-stretched off 1x, or
+/// carried via receiver passthrough (`DtsCore` / `HbrDts` / `HbrTrueHd`).
 fn native_audio_fed_for(
     codec_name: &str,
     feed_audio: bool,
@@ -9185,38 +9722,76 @@ fn native_audio_fed_for(
     has_pcm_dec: bool,
     normal_rate: bool,
     has_speed_dec: bool,
+    receiver_mode: ReceiverMode,
 ) -> Option<native_audio::Kind> {
-    if !feed_audio || pcm_declared || has_pcm_dec || !normal_rate || has_speed_dec {
+    if !feed_audio
+        || pcm_declared
+        || has_pcm_dec
+        || !normal_rate
+        || has_speed_dec
+        || receiver_mode.is_passthrough()
+    {
         return None;
     }
     native_audio::Kind::from_ffmpeg_name(codec_name)
 }
 
+/// Whether the progressive demuxer hands compressed audio to the TV's own decoder at the
+/// stream's native sample rate — the only case the #951/#1822 rate ceiling governs.
+fn native_rate_fed(
+    feed_audio: bool,
+    receiver_mode: ReceiverMode,
+    dts_audio: bool,
+    app_pcm: bool,
+    speed: bool,
+) -> bool {
+    feed_audio && receiver_mode == ReceiverMode::Standard && !dts_audio && !app_pcm && !speed
+}
+
 #[cfg(test)]
 mod native_audio_fed_tests {
-    use super::{native_audio, native_audio_fed_for};
+    use super::{native_audio, native_audio_fed_for, native_rate_fed, ReceiverMode};
 
     #[test]
-    fn native_audio_fed_for_gates_on_pcm_rate_and_codec() {
+    fn native_rate_fed_only_for_standard_unmodified_native_audio() {
+        assert!(native_rate_fed(true, ReceiverMode::Standard, false, false, false));
+        assert!(!native_rate_fed(false, ReceiverMode::Standard, false, false, false));
+        for mode in [ReceiverMode::DtsCore, ReceiverMode::HbrDts, ReceiverMode::HbrTrueHd] {
+            assert!(!native_rate_fed(true, mode, false, false, false), "{mode:?}");
+        }
+        assert!(!native_rate_fed(true, ReceiverMode::Standard, true, false, false));
+        assert!(!native_rate_fed(true, ReceiverMode::Standard, false, true, false));
+        assert!(!native_rate_fed(true, ReceiverMode::Standard, false, false, true));
+    }
+
+    #[test]
+    fn native_audio_fed_for_gates_on_pcm_rate_receiver_and_codec() {
         assert_eq!(
-            native_audio_fed_for("opus", true, false, false, true, false),
+            native_audio_fed_for("opus", true, false, false, true, false, ReceiverMode::Standard),
             Some(native_audio::Kind::Opus)
         );
         assert_eq!(
-            native_audio_fed_for("dts", true, false, false, true, false),
+            native_audio_fed_for("dts", true, false, false, true, false, ReceiverMode::Standard),
             Some(native_audio::Kind::Dts)
         );
         for other in ["ac3", "eac3", "aac", "flac", "pcm_s16le", "dca", ""] {
             assert_eq!(
-                native_audio_fed_for(other, true, false, false, true, false),
+                native_audio_fed_for(other, true, false, false, true, false, ReceiverMode::Standard),
                 None,
                 "{other:?}"
             );
         }
-        assert_eq!(native_audio_fed_for("dts", false, false, false, true, false), None);
-        assert_eq!(native_audio_fed_for("dts", true, true, false, true, false), None);
-        assert_eq!(native_audio_fed_for("dts", true, false, true, true, false), None);
-        assert_eq!(native_audio_fed_for("dts", true, false, false, false, false), None);
-        assert_eq!(native_audio_fed_for("dts", true, false, false, true, true), None);
+        assert_eq!(native_audio_fed_for("dts", false, false, false, true, false, ReceiverMode::Standard), None);
+        assert_eq!(native_audio_fed_for("dts", true, true, false, true, false, ReceiverMode::Standard), None);
+        assert_eq!(native_audio_fed_for("dts", true, false, true, true, false, ReceiverMode::Standard), None);
+        assert_eq!(native_audio_fed_for("dts", true, false, false, false, false, ReceiverMode::Standard), None);
+        assert_eq!(native_audio_fed_for("dts", true, false, false, true, true, ReceiverMode::Standard), None);
+        for mode in [ReceiverMode::DtsCore, ReceiverMode::HbrDts, ReceiverMode::HbrTrueHd] {
+            assert_eq!(
+                native_audio_fed_for("dts", true, false, false, true, false, mode),
+                None,
+                "receiver passthrough ({mode:?}) feeds PCM/AC3-PLUS carrier, never native DTS"
+            );
+        }
     }
 }

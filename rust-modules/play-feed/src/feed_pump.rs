@@ -626,6 +626,12 @@ pub fn dv_stand_down(feed: &mut FeedResources) {
     }
 }
 
+pub fn viewer_holds_startup(feed: &mut FeedResources) {
+    if let Some(eng) = feed.engine() {
+        eng.startup_user_held = true;
+    }
+}
+
 /// The native audio watchdog ([`crate::native_stall`]): the pipeline took the Load and a few
 /// access units of a watched native track (surround Opus or native DTS), then stopped
 /// accepting with both our queues full, feeding open, and no picture. True when it fired, with the
@@ -846,22 +852,15 @@ pub fn tick_load(feed: &mut FeedResources, mt: &MainThread, now: u32,
         // before AAC is present produced silent initial playback that recovered only after a seek
         // (the seek path already primed both lanes). Progressive initial play keeps its proven
         // immediate-start behavior.
-        // Fork Nuvio: the one-gate startup contract (924ff0274, PLAYBACK.md): Play and
-        // Resume both hold until Starfish has accepted the profile's depth. A fresh
-        // foreground film load (Initial profile) primes like a resume instead of
-        // issuing Play at loadCompleted and ramping in front of the viewer; seek
-        // reloads and previews keep their existing starts.
-        let prime_first = prime_before_play(eng.rebase_pending, segmented_hls)
-            || eng.prime_profile == crate::prime_profile::PrimeProfile::Initial;
         if eng.startup_controlled {
-            // The common runner owns the first Play. A seek, a segmented stream and a
-            // fresh film load wait for the prime proof; a preview issues it immediately.
-            eng.startup_immediate_play = !prime_first;
+            // The common runner owns the first Play. A progressive source is ready to issue it
+            // immediately; a seek or segmented stream still waits for the existing prime proof.
+            eng.startup_immediate_play = !prime_before_play(eng.rebase_pending, segmented_hls);
             eng.prime_play = true;
             if !eng.startup_immediate_play {
                 log("SMP loadCompleted (priming before Play)");
             }
-        } else if prime_first {
+        } else if prime_before_play(eng.rebase_pending, segmented_hls) {
             eng.prime_play = true;
             log("SMP loadCompleted (priming before Play)");
         } else {
@@ -915,10 +914,12 @@ pub fn tick_load(feed: &mut FeedResources, mt: &MainThread, now: u32,
     // callback, `crate::sf_event`); a report that is not the declared 48 kHz
     // stereo, or none within speed_deadline_ms of loadCompleted, means this television
     // does not take app-fed PCM the way the 3.9.3 set does — fall back to 1x rather than play
-    // silence or a drifting sound. Video-only Loads (the `noaudio` trigger) have no audio to judge.
+    // silence or a drifting sound. Video-only Loads (either a video-only source or the `noaudio`
+    // trigger) have no audio to judge.
     if FEED_SHARED.applied_rate_permille.load(Relaxed) != crate::shared::RATE_NORMAL
         && eng.stage >= Stage::Playing
         && !no_audio
+        && !FEED_SHARED.load_no_audio.load(Acquire)
         && FEED_TX.seek_to_ns.load(Relaxed) < 0
     {
         match FEED_SHARED.speed_audio_verdict.load(Relaxed) {
@@ -1839,6 +1840,7 @@ fn attempt_facts(failure_sample: FailureSample) -> plx_playback_contract::readou
         flags.demux_failed, flags.demux_io_failed, flags.load_failed, flags.load_timed_out,
     );
     let requested_kbps = FEED_SHARED.dg_abr_kbps.load(Relaxed);
+    let native_audio_rate_hz = FEED_SHARED.dg_native_audio_rate.load(Relaxed);
     let facts = AttemptFacts {
         started: Some(FEED_TX.started.load(Relaxed)),
         playing_observed: None,
@@ -1866,6 +1868,7 @@ fn attempt_facts(failure_sample: FailureSample) -> plx_playback_contract::readou
         seen_frame: Some(reported_frame),
         frames: reported_frame.then_some(FEED_SHARED.frames.load(Relaxed)),
         raster: (width > 0 && height > 0).then_some((width, height)),
+        native_audio_rate_hz: (native_audio_rate_hz > 0).then_some(native_audio_rate_hz),
         display_aspect: (aspect_num > 0 && aspect_den > 0).then_some((aspect_num, aspect_den)),
         pipeline_stage: (stage > 0).then_some(stage),
         pipeline_error: (pipeline_error != 0).then_some(pipeline_error),
@@ -1919,6 +1922,19 @@ mod tests {
         assert_eq!(native_attempt_facts().position_ns, Some(90_000_000_000),
             "a reload armed at 90 s reads 90 s until its first frame");
         FEED_SHARED.reset_session();
+    }
+
+    #[test]
+    fn attempt_facts_maps_native_audio_rate_zero_to_none_and_positive_to_some() {
+        let _serial = plx_base::testlock::serial();
+        FEED_SHARED.reset_session();
+        assert_eq!(native_attempt_facts().native_audio_rate_hz, None);
+        FEED_SHARED.dg_native_audio_rate.store(48_000, Relaxed);
+        assert_eq!(native_attempt_facts().native_audio_rate_hz, Some(48_000));
+        FEED_SHARED.dg_native_audio_rate.store(-1, Relaxed);
+        assert_eq!(native_attempt_facts().native_audio_rate_hz, None);
+        FEED_SHARED.reset_session();
+        assert_eq!(native_attempt_facts().native_audio_rate_hz, None);
     }
 
     /// The landing rule over its facts (#1313, #1436): the clock and the runway always, the fresh

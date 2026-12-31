@@ -7,6 +7,9 @@ use super::client::QueryBuilder;
 pub struct StreamChoice {
     pub index: usize,
     pub label: String,
+    /// The stream's file name when the addon or its text supplied one. Shown as the row's title;
+    /// `label` is the technical summary used as a fallback when no name is known.
+    pub filename: Option<String>,
     pub addon: Option<String>,
     pub name: Option<String>,
     pub description: Option<String>,
@@ -35,6 +38,47 @@ pub struct StreamList {
     pub failed: bool,
     #[serde(default, rename = "retryAfterMs")]
     pub retry_after_ms: u32,
+    /// The ranked sidecars the shim has so far. The player's background poll appends
+    /// the late ones to the playing item; the pickers ignore them.
+    #[serde(default)]
+    pub subtitles: Vec<StreamSubtitle>,
+    #[serde(default, rename = "subtitlesComplete")]
+    pub subtitles_complete: bool,
+    /// The crowd markers (IntroDB/SkipDB) the shim's caches can already answer, in
+    /// PMS shape. The player's poll appends them live; the pickers ignore them.
+    #[serde(default)]
+    pub markers: Vec<StreamMarker>,
+    #[serde(default, rename = "markersComplete")]
+    pub markers_complete: bool,
+}
+
+/// One crowd marker in a [`StreamList`] answer, in the shim's PMS shape. Its own
+/// cloneable mirror of the models marker (which carries no `Clone`): the player
+/// poll converts it at the append site.
+#[derive(Clone, Default, Debug, PartialEq, serde::Deserialize)]
+#[serde(default)]
+pub struct StreamMarker {
+    #[serde(rename = "type")]
+    pub kind: String,
+    #[serde(rename = "startTimeOffset")]
+    pub start_time_offset: i64,
+    #[serde(rename = "endTimeOffset")]
+    pub end_time_offset: i64,
+    #[serde(rename = "final")]
+    pub is_final: bool,
+}
+
+/// One ranked sidecar in a [`StreamList`] answer: the delivery key/codec mirror the
+/// Stream row the decision built for it, so a late append is the same row.
+#[derive(Clone, Default, Debug, PartialEq, serde::Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct StreamSubtitle {
+    pub id: i64,
+    pub lang: String,
+    pub title: Option<String>,
+    pub selected: bool,
+    pub key: Option<String>,
+    pub codec: Option<String>,
 }
 
 /// The `machineIdentifier` the in-process Nuvio backend answers as (`pmsshim`'s `MACHINE_ID`).
@@ -53,10 +97,13 @@ impl Client {
     /// finished list, never `None`. `None` is the shim's refusal, which the player's `…` menu
     /// keeps a Streams/Retry drill-in for in the Quality row's place, so answering it for a Plex
     /// title took that title's only quality control away.
-    pub fn nuvio_streams(&self, rk: &str, retry: bool) -> Option<StreamList> {
+    pub fn nuvio_streams(&self, rk: &str, retry: bool, duration_ms: i64) -> Option<StreamList> {
         if !self.is_nuvio() { return Some(StreamList { complete: true, ..StreamList::default() }); }
         let mut q = QueryBuilder::new("/nuvio/streams").str("ratingKey", rk);
         if retry { q = q.int("retry", 1); }
+        // The playing file's probed duration, for the poll's marker parse; 0 (unknown)
+        // sends nothing and the shim falls back to its row duration.
+        q = q.opt_int("durationMs", duration_ms);
         let path = q.build();
         serde_json::from_slice(&self.get_bytes(&path)?).ok()
     }
@@ -218,9 +265,95 @@ mod tests {
         let sid = crate::plex::register_for_test("plex-not-nuvio", "127.0.0.1", 1, "token", "plex-not-nuvio-client");
         let client = crate::plex::client_for(sid).expect("registered");
         assert!(!client.is_nuvio(), "rig: an ordinary Plex server");
-        let list = client.nuvio_streams("103799", false).expect("an answer, not a refusal");
+        let list = client.nuvio_streams("103799", false, 0).expect("an answer, not a refusal");
         assert!(list.streams.is_empty(), "a Plex server has no Nuvio streams");
         assert!(list.complete, "and nothing more is coming, so the menu stops polling");
         assert!(!list.failed && !list.faulted, "and nothing failed");
+    }
+}
+
+#[cfg(test)]
+mod wire_format_tests {
+    use super::*;
+
+    #[test]
+    fn stream_list_deserializes_the_shims_wire_fields() {
+        let raw = serde_json::json!({
+            "ratingKey": 123,
+            "complete": true,
+            "faulted": true,
+            "failed": true,
+            "retryAfterMs": 2500,
+            "subtitlesComplete": true,
+            "subtitlesFaulted": false,
+            "markersComplete": true,
+            "markers": [
+                {"type": "intro", "startTimeOffset": 1000, "endTimeOffset": 2000, "final": true}
+            ],
+            "streams": [{
+                "index": 3,
+                "label": "1080p",
+                "filename": "Movie.1080p.mkv",
+                "addon": "Torrentio",
+                "name": "Torrentio\n1080p",
+                "description": "Movie.1080p.mkv",
+                "height": 1080,
+                "hdr": "Sdr",
+                "videoCodec": "h264",
+                "audioCodec": "aac",
+                "sizeBytes": 123456,
+                "bitrateKbps": 4500,
+                "seeders": 42
+            }],
+            "subtitles": [{
+                "id": 7,
+                "lang": "en",
+                "title": "English",
+                "selected": true,
+                "key": "/library/streams/7.srt",
+                "codec": "srt"
+            }]
+        });
+        let list: StreamList = serde_json::from_value(raw).expect("wire JSON parses");
+        assert!(list.complete);
+        assert!(list.faulted);
+        assert!(list.failed);
+        assert_eq!(list.retry_after_ms, 2500);
+        assert!(list.subtitles_complete);
+        assert!(list.markers_complete);
+        assert_eq!(list.markers.len(), 1);
+        assert_eq!(list.markers[0].kind, "intro");
+        assert_eq!((list.markers[0].start_time_offset, list.markers[0].end_time_offset), (1000, 2000));
+        assert!(list.markers[0].is_final);
+        let stream = &list.streams[0];
+        assert_eq!(stream.index, 3);
+        assert_eq!(stream.label, "1080p");
+        assert_eq!(stream.filename.as_deref(), Some("Movie.1080p.mkv"));
+        assert_eq!(stream.addon.as_deref(), Some("Torrentio"));
+        assert_eq!(stream.height, Some(1080));
+        assert_eq!(stream.video_codec.as_deref(), Some("h264"));
+        assert_eq!(stream.audio_codec.as_deref(), Some("aac"));
+        assert_eq!(stream.size_bytes, Some(123456));
+        assert_eq!(stream.bitrate_kbps, Some(4500));
+        assert_eq!(stream.seeders, Some(42));
+        let sub = &list.subtitles[0];
+        assert_eq!(sub.id, 7);
+        assert_eq!(sub.lang, "en");
+        assert_eq!(sub.title.as_deref(), Some("English"));
+        assert!(sub.selected);
+        assert_eq!(sub.key.as_deref(), Some("/library/streams/7.srt"));
+        assert_eq!(sub.codec.as_deref(), Some("srt"));
+    }
+
+    #[test]
+    fn absent_optional_fields_keep_their_defaults() {
+        let list: StreamList = serde_json::from_value(serde_json::json!({"complete": false})).unwrap();
+        assert!(!list.complete);
+        assert!(list.streams.is_empty());
+        assert!(!list.faulted);
+        assert!(!list.failed);
+        assert_eq!(list.retry_after_ms, 0);
+        assert!(!list.subtitles_complete);
+        assert!(!list.markers_complete);
     }
 }

@@ -9,10 +9,37 @@ The earlier 146-step gates — all ok (app 1491, `plx_media` 2501, `plx_screens`
 1667 and `plx_plex` 839; Python harness 753 tests) — and the `ci/test_disk_budget.py` flake an
 earlier run hit and a later pass removed are summarised here; the dated sections below record
 those runs without repeating every per-crate figure. The current
-stable release is v0.1.2 and the shipping engine is v0.1.5 after the reverted v0.1.7 migration. A count in a dated
+stable release is v0.1.7 and the shipping engine is vendored seedpipe 1.5.2. A count in a dated
 section is evidence for that tree, not for today's — rerun `make check` before claiming a pass.
 The stable-install high-bitrate playback and RAM measurements, and the buffer-sizing comparison
 that came out of them, are recorded in a dated section below.
+
+### Post-v0.1.7 improvement slices (2026-12-21)
+
+Focused host evidence for these slices (no `make check` run for the whole slice set):
+
+- HLS CMAF/fMP4: `plx_play_feed` `a_cmaf_playlist_attaches_its_map_and_accepts_m4s_segments` 1/0;
+  `plx_nuvio_probe` hls 6/0; `plx_pmsshim` `shim_livetv` 29/0 (including the CMAF rewrite and
+  clear-key SAMPLE-AES TS tests: SCEP removal, video+AAC segment, HEVC refusal).
+- Sidecar subtitle drift/persistence: `plx_plex` subtitle 17/0; `plx_media` subsync 11/0
+  (including `a_drifting_sidecar_aligns_with_a_linear_rate_correction`).
+- Foreground cloud refresh: `plx_pmsshim` `watch_pull_window_tests` 2/0 and
+  `a_foreground_pull_compares_the_rows_it_replaces` 1/0; app `account_content_tests` 2/0.
+- Torrent loopback proof: `plx_stremio`
+  `a_loopback_peer_serves_payload_through_the_facade` 1/0 (real tracker+BEP peer on loopback,
+  exact payload and downloaded counter). Device/memory evidence is still owed on the TV.
+- Trailer timings: `plx_pmsshim` trailer 110/0 (1 ignored); the `search_ms`/`press_ms`/
+  `fallback_ms`/`walk_ms` fields make the TV fallback latency measurable; the set's latency is
+  still unmeasured.
+- Cross-machine reproducibility: `ci/build-ffmpeg.sh` normalizes FFmpeg's recorded configure string
+  to `/plx-ndk`; rebuilding against a symlinked NDK at a second path produced byte-identical
+  shipped shared libraries (sha256 match) and the post-install guard rejects a leaking build.
+- Gates: `ci/check-list-caps.py`, `ci/check-module-layers.py`, `ci/check-deps.sh`, `make check-nodef`,
+  `python3 -m unittest ci.test_ci_workflows` (107 tests), and `python3 tools/fork-file-owner.py --audit`
+  all pass. The owner smoke-tested the deployed stable release build on the TV on 2026-12-21
+  (HLS/Live TV playback, subtitle sync, foreground cloud refresh, general use) and reported
+  all good. Quantitative TV-only metrics (trailer fallback latency, mid-film `MemAvailable`)
+  remain unmeasured.
 
 ### Agent host loop (2026-11-26, uncommitted)
 
@@ -29,10 +56,11 @@ host libraries. A local H.264/AAC file served through `tests/serve_fixtures.py` 
 and HUD position advancing 1 s → 17 s under `clocksink`, with the player HUD captured. No TV,
 Nuvio sign-in, Plex account or household redb was touched. Torrentio's own stream endpoint was read
 directly: the bare endpoint returned 433 streams for `tt33764258`, the tracked configured
-`qualityfilter=…|limit=2` endpoint 9; with `--host-engine` staging the host `libsbengine.so`,
-the live Streams pill showed **Torrentio · 8** for a 2026 movie, and an episode still opened the
-same picker carrying that episode's ratingKey (the plain host build correctly drops every torrent
-source when p2p is off). The recipe is
+`qualityfilter=…|limit=2` endpoint 9; with the then-current host engine enabled (at that date
+`--host-engine` staged the host `libsbengine.so`; today the same flag arms `nuvioengine` and
+starts the compiled-in seedpipe), the live Streams pill showed **Torrentio · 8** for a 2026
+movie, and an episode still opened the same picker carrying that episode's ratingKey (the plain
+host build correctly drops torrent-only sources when p2p is off). The recipe is
 `docs/nuvio/SIM-LOOP.md`. This is host evidence only — no decoder, no video plane, no device claim.
 The counts are a **dated live snapshot** of public addons, not a gate: re-running them today can
 return different numbers, so treat them as an illustration of the picker, not a release check.
@@ -41,6 +69,37 @@ Every durable record now lives in one `nuvio.redb` (no DB8 helper, no permission
 self-heal for unreadable canonical records and a 50 MiB cache-only soft budget. The 0.10.0
 stable package built from `84a00aa68` was deployed with `make FLAVOR=stable RELEASE=1 deploy`
 (`verify-deploy: 50 files match`) and the owner confirmed it works.
+
+### Age-gated trailer search fallback (2026-12-14, uncommitted)
+
+YouTube's anonymous age gate is permanent per id, so a title whose whole metadata trailer list is
+red-band had nothing to play. When the resolve walk refuses every metadata candidate the shim now
+searches YouTube for the title (one `youtubei/v1/search` POST through the innertube resolver),
+ranks the answer for what each hit is (naming the film and being a trailer first, music videos and
+scene clips last), and walks those ids through the same block map, decipher cache, quality scan and
+publish gate. Design and device log evidence: `docs/nuvio/TRAILERS.md` §§1, 8.
+
+Host evidence (`make sim-nuvio-linux` + `nuviolive`, three tiles pressed per title, every Part
+requested and scored by HTTP status): Showgirls chip 0 keeps its own `wGvXwCU7i10` (1080p), chip 1
+substitutes the restored French trailer `n_EiSpPjOFM`, chip 2 `4Ui0mBoIXig` ("Showgirls | Trailer"),
+all three `http=200` and three different uploads; Irreversible chips play the 2K-restoration
+official trailer, a German dub and a 2019 trailer, all `http=200`; Jigsaw's chips all land on the
+one anonymously playable Jigsaw trailer, each `http=200` — YouTube surfaces no other Jigsaw upload,
+so the ranking cannot invent a teaser. `plx_pmsshim`'s unit suite includes the fallback walk
+(searched id publishes, healthy title never searches, refused tile substitutes on its own key, two
+tiles keep different copies, a chip whose copy a sibling shows substitutes, a copy that another chip
+plays is reused rather than 404'd, a dead remembered substitute is replaced, a resolved-but-
+unpublishable own copy substitutes, ten gated chips reach ten searched copies, synthetic-key query).
+The resolver's own payload parsing and ranking are pinned by unit fixtures plus the
+`#[ignore]`d live smoke above, not by a stub child.
+
+Device evidence, owner-run: Irreversible's two gated chips play two different videos (confirmed on
+the set), and Goodfellas' second and third chips are both refused metadata ids that each substituted
+and served their Part as an MPD. The fallback's **latency on the television has never been
+measured** — the trailer lines carry `search_ms`, `press_ms`, `fallback_ms` and `walk_ms`, so
+a device run can measure it, but the extra resolve time on a gated title is still a host
+observation only. Autoplay and full-trailer modes are
+still TV-only behaviours for the reasons in `tests/nuvio-fork-scenes.json`.
 
 ### Pre-release TV gate (2026-11-27, uncommitted)
 
@@ -133,7 +192,9 @@ The owner confirmed on the LG `45UR7500PSC` (webOS 10.3.1, board `K8LPN_DVB`):
   Settings, addons, My List and watch state, the startup-prime 1.2× rate and 3 s floor, the
   3 s progressive hold's `reason=time`, the 30 s deadline-only `/decision`, the two-level
   Streams picker's native playback and slide animation, the HUD logo on device, the
-  last-played-source resume, and the in-app reset.
+  last-played-source resume, and the in-app reset. (The startup-prime and `reason=time` items
+  describe what that build did; both mechanisms were removed afterwards on the owner's
+  direction — see `MERGE-AUDIT.md` — so this line is a dated observation, not current policy.)
 - The cold first detail open now meets the ≤800 ms target, and the dedicated
   `plx_nuvio_probe` sim-probe comparison is done. No new phase figures were captured in this
   update; the `ms=1439…2061` figures below belong to the earlier snapshot.
@@ -493,8 +554,9 @@ The old fork's `204ad687f` (in the `3c4bfd60..41cf768f` push) fixed three measur
 costs, two of which were missing from this tree: the per-slot identity hash and moving the decoded
 pixel copy off the render thread onto the worker. Both are now ported into
 `rust-modules/src/app/adapters/poster.rs` with a hash regression test. The oversized-art cap from
-that commit was already present, and the 750 ms focus dwell from the companion `41cf768f` is
-present as `WARM_DWELL_MS`; the companion's off-band shelf cull was restored separately in
+that commit was already present, and the 750 ms focus dwell from the companion `41cf768f` was
+present as `WARM_DWELL_MS` (since removed with the focus warm; see `MERGE-AUDIT.md`); the
+companion's off-band shelf cull was restored separately in
 `1dbb472aa` and is in `ui/src/cards/shelf.rs`.
 
 Simulator, uncapped mode (the only mode where late frames are rare enough to resolve), same
